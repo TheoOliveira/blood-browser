@@ -34,7 +34,7 @@ priv fn bits(mods: u32) -> u32 {
 
 /// Whether the window's own fields have the keyboard.
 pub fn App.typing(a: App) -> bool {
-    if a.bar is .Some(_) || a.renaming || a.find is .Some(_) { return true }
+    if a.bar is .Some(_) || a.renaming || a.naming != 0 || a.find is .Some(_) || a.explaining() is .Some(_) { return true }
     match a.current() { .Some(i) => a.tabs[i].dialog is .Some(_), .None => false }
 }
 
@@ -44,7 +44,9 @@ pub fn App.shortcut(mut a: App, key: i32, mods: u32) -> bool {
     if key == ui.engine.HOST_KEY_ESCAPE && m == 0 {
         if a.drag is .Some(_) { a.drag = .None; return true }
         if a.menu is .Some(_) { a.menu = .None; return true }
+        if a.explaining() is .Some(_) { a.sheet = .None; return true }
         if a.renaming { a.renaming = false; return true }
+        if a.naming != 0 { a.named_folder(); return true }
         if a.bar is .Some(_) { a.bar = .None; return true }
         if a.find is .Some(_) { a.close_find(); return true }
         if a.current() is .Some(i) {
@@ -58,7 +60,9 @@ pub fn App.shortcut(mut a: App, key: i32, mods: u32) -> bool {
     if m == 0 && a.typing() {
         if key == ui.engine.HOST_KEY_ENTER {
             if a.bar is .Some(b) { let at = b.picked; a.choose(at); return true }
+            if a.explaining() is .Some(_) { a.sheet = .None; return true }
             if a.renaming { a.renaming = false; return true }
+            if a.naming != 0 { a.named_folder(); return true }
             if a.find is .Some(_) { a.seek(1); return true }
             if a.current() is .Some(i) { a.answer_dialog(i, true) }
             return true
@@ -152,7 +156,7 @@ priv fn point(a: App, h: Hand, pane: u64) -> str {
 /// The pane whose page takes the pointer: the one a drag began in, else the one below.
 pub fn App.under(a: App, h: Hand) -> Option<u64> {
     if h.held is .Some(id) { return (a.spaces[a.space].panes.find_index { p => p == id }) }
-    if a.bar is .Some(_) || a.menu is .Some(_) || a.dragging() || a.on_find(h) || a.on_permit(h) { return .None }
+    if a.bar is .Some(_) || a.menu is .Some(_) || a.explaining() is .Some(_) || a.widening || a.dragging() || a.on_find(h) || a.on_permit(h) { return .None }
     let .Some(k) = a.pane_at(h.x, h.y) else { return .None }
     let .Some(i) = a.at(a.spaces[a.space].panes[k]) else { return .None }
     if a.tabs[i].dialog is .Some(_) || !a.tabs[i].error.is_empty() || !(a.tabs[i].life is .Live) { return .None }
@@ -198,6 +202,7 @@ pub fn App.pressed(mut a: App, mut h: Hand, mods: u32) -> bool {
     if mods & CTRL != 0 { a.middle(h) }
     let .Some(i) = a.at(id) else { return false }
     a.renaming = false
+    a.named_folder()
     a.close_find()
     let near = std.f32.abs(h.x - h.click_x) < 5.0 && std.f32.abs(h.y - h.click_y) < 5.0
     h.clicks = if near && a.now_ns < h.click_ns + DOUBLE_NS { h.clicks % 3 + 1 } else { 1 }

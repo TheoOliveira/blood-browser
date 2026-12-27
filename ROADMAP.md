@@ -22,10 +22,11 @@ quando foi visto funcionando.
 - [x] Permissões por site (localização e notificações) com pergunta na tela, e o menu do endereço para mudar de ideia
 - [ ] Câmera e microfone: o motor ainda não tem nenhum dos dois, então não há o que permitir
 - [x] Aviso de site sem HTTPS
-- [ ] Detalhes do certificado
+- [x] Detalhes do certificado, no menu do endereço
 - [x] Escolher arquivos para enviar em formulários (com `zenity` ou `kdialog`)
 - [x] Arrastar abas: reordenar, fixar, favoritar e levar para outro espaço
-- [ ] Pastas de abas; largura da barra ajustável
+- [x] Pastas de abas; largura da barra ajustável
+- [ ] Pastas: arrastar a pasta inteira, para outra posição ou outro espaço
 - [x] Abas de terminal, com o shell do computador
 - [ ] Terminal: imagens, emojis e escrita chinesa, que a letra da janela ainda não tem; perguntar antes de sair do
       Seiva com algo rodando
@@ -69,5 +70,5 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 ## A seguir
 
 1. Vídeo: experimentar o MSE, o próximo passo do [estudo](apps/desktop/docs/video.md)
-2. Detalhes do certificado
-3. Pastas de abas e largura da barra ajustável
+2. Tela cheia, tela de ajustes e atalhos configuráveis
+3. Importar o histórico do Chrome e do Firefox

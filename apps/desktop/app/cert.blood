@@ -1,0 +1,118 @@
+/// What protects the connection to a site, for showing. The engine checked the certificate before it
+/// loaded anything; nothing is decided here.
+namespace seiva
+
+pub struct Cert {
+    origin: str
+    subject: str
+    issuer: str
+    names: Vec<str>
+    /// In seconds since 1970.
+    from: i64
+    until: i64
+    protocol: str
+    cipher: str
+    group: str
+}
+
+priv const CERTS_CAP: u64 = 20
+priv const NAMES_SHOWN: u64 = 6
+
+/// The certificate in the engine's account of a response, if it came over TLS from the site itself.
+pub fn cert_from(r: std.json.Value) -> Option<Cert> {
+    let .Some(d) = r.get_view("securityDetails") else { return .None }
+    let origin = origin_of(field(r, "url"))
+    if origin.is_empty() { return .None }
+    let names: Vec<str> = []
+    if d.get_view("sanList") is .Some(all) { for i in 0..all.len() { if all.at_view(i) is .Some(n) { names.push(n.as_str() ?? "") } } }
+    .Some(Cert {
+        origin, names, subject: field(d, "subjectName"), issuer: field(d, "issuer")
+        from: seconds(d, "validFrom"), until: seconds(d, "validTo")
+        protocol: field(d, "protocol"), cipher: field(d, "cipher"), group: field(d, "keyExchangeGroup")
+    })
+}
+
+priv fn seconds(d: std.json.Value, key: str) -> i64 { match d.get_view(key) { .Some(x) => x.as_i64() ?? 0, .None => 0 } }
+
+/// The document that was on its way is in tab `i`. One that came from a cache has no certificate of its own,
+/// so the last one of that site stays.
+pub fn App.keep_cert(mut a: App, i: u64) {
+    if a.sheet == .Some(a.tabs[i].id) { a.sheet = .None }
+    let .Some(c) = std.mem.replace(mut a.tabs[i].arrived, Option<Cert>.None) else { return }
+    if c.origin != origin_of(a.tabs[i].url) { return }
+    a.tabs[i].certs.retain { o => o.origin != c.origin }
+    a.tabs[i].certs.push(move c)
+    if a.tabs[i].certs.len() > CERTS_CAP { let _ = a.tabs[i].certs.remove(0) catch { std.NotFound {} => return } }
+}
+
+/// The certificate of the site on show in this tab.
+pub fn Tab.cert(t: Tab) -> Option<Cert> {
+    let origin = origin_of(t.url)
+    for c in t.certs { if c.origin == origin { return .Some(c.clone()) } }
+    .None
+}
+
+/// Shows what protects the page on show.
+pub fn App.explain(mut a: App) {
+    let .Some(i) = a.current() else { return }
+    if origin_of(a.tabs[i].url).is_empty() || !a.tabs[i].error.is_empty() { a.say("Esta página não é um site"); return }
+    a.sheet = .Some(a.tabs[i].id)
+}
+
+/// The tab whose card is on show: only ever the one in front.
+pub fn App.explaining(a: App) -> Option<u64> {
+    let .Some(id) = a.sheet else { return .None }
+    let .Some(i) = a.current() else { return .None }
+    if a.tabs[i].id == id && a.tabs[i].error.is_empty() { .Some(i) } else { .None }
+}
+
+/// The connection in a sentence.
+pub fn Tab.connection(t: Tab) -> str {
+    if is_exposed(t.url) { return "A conexão não é protegida. Quem estiver na mesma rede pode ler ou mudar o que você envia e recebe." }
+    if !t.url.starts_with("https://") { return "Este site está no seu próprio computador." }
+    if t.cert() is .None { return "A conexão é criptografada. Recarregue a página para ver o certificado." }
+    "A conexão é criptografada, e o certificado do site foi conferido."
+}
+
+/// Whether `name`, which may begin in `*.`, is a name of `host`.
+priv fn covers(name: str, host: str) -> bool {
+    if !name.starts_with("*.") { return lower(name) == host }
+    let dot = host.find(".") catch { _ => return false }
+    lower(name[1..name.len()].clone()) == host[dot..host.len()]
+}
+
+/// The certificate as labels and values.
+pub fn Cert.lines(c: Cert) -> Vec<(str, str)> {
+    // A certificate may name dozens of sites. The one on show comes first.
+    let host = c.origin.replace("https://", "").split(":")[0].clone()
+    let sorted = [n.clone() for n in c.names if covers(n, host)]
+    for n in c.names { if !covers(n, host) { sorted.push(n.clone()) } }
+    let names = ""
+    for k in 0..std.num.min(sorted.len(), NAMES_SHOWN) { names = if k == 0 { sorted[k].clone() } else { "$names, ${sorted[k]}" } }
+    if c.names.len() > NAMES_SHOWN { names = "$names e mais ${c.names.len() - NAMES_SHOWN}" }
+    let cipher = if c.group.is_empty() { c.cipher.clone() } else { "${c.cipher}, com ${c.group}" }
+    let all: [(str, str); 6] = [
+        ("Emitido para", c.subject.clone())
+        ("Emitido por", c.issuer.clone())
+        ("Válido", "de ${date(c.from)} a ${date(c.until)}")
+        ("Vale para", names)
+        ("Protocolo", c.protocol.clone())
+        ("Criptografia", cipher)
+    ]
+    [(l.clone(), v.clone()) for (l, v) in all if !v.is_empty()]
+}
+
+/// `7/3/2027`, in UTC.
+pub fn date(at: i64) -> str {
+    // Counted in eras of 400 years that begin in March, so that a leap day comes last.
+    let days = (if at >= 0 { at } else { at - 86_399 }) / 86_400 + 719_468
+    let era = (if days >= 0 { days } else { days - 146_096 }) / 146_097
+    let doe = days - era * 146_097
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let day = doy - (153 * mp + 2) / 5 + 1
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    let year = yoe + era * 400 + (if month <= 2 { 1 } else { 0 })
+    "$day/$month/$year"
+}

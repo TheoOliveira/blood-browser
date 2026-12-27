@@ -37,6 +37,8 @@ SEIVA_DATA=$(mktemp -d) out/seiva exemplo.com
 | `view.blood` | desenha o estado |
 | `input.blood` | atalhos, e teclado e mouse levados à página |
 | `drag.blood` | arrastar abas |
+| `folders.blood` | as pastas de abas fixadas |
+| `cert.blood` | a conexão e o certificado do site, para mostrar |
 | `permits.blood` | o que cada site pode: localização e notificações |
 | `marks.blood` | favoritos importados |
 | `page.blood` | o que se pede à página: busca, zoom, PDF, menus |

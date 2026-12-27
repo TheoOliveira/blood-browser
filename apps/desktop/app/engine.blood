@@ -112,9 +112,9 @@ priv fn App.reset(mut a: App, i: u64) {
     let t = std.mem.replace(mut a.tabs[i], Tab { id: 0, url: "" })
     if t.shot is .Some(s) { a.stale.push(s.image) }
     a.drop_videos(t.id)
-    let Tab { id, url, title, shelf, space, seen_ns, secret, term, cwd, .. } = move t
+    let Tab { id, url, title, shelf, space, seen_ns, secret, folder, term, cwd, .. } = move t
     if term { a.shells.retain { s => s.tab != id }; title = "" }
-    a.tabs[i] = Tab { id, url, title, shelf, space, seen_ns, secret, term, cwd }
+    a.tabs[i] = Tab { id, url, title, shelf, space, seen_ns, secret, folder, term, cwd }
 }
 
 /// Sends the focused tab to `url`.
@@ -522,6 +522,7 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
             let tab = a.tabs[i].id
             a.drop_videos(tab)
             a.moved(i, field(f, "url"))
+            a.keep_cert(i)
             if field(f, "url") != "about:blank" { a.veil(i) }
             a.attend(i)
             a.tabs[i].touched = false
@@ -531,6 +532,11 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
             let .Some(q) = p.get_view("request") else { return }
             a.tabs[i].asked = field(q, "url")
             a.tabs[i].request = field(p, "requestId")
+        }
+        "Network.responseReceived" => {
+            if field(p, "frameId") != a.tabs[i].target || field(p, "type") != "Document" { return }
+            let .Some(r) = p.get_view("response") else { return }
+            a.tabs[i].arrived = cert_from(r)
         }
         // Only a link's navigation: one the window asked for gets its answer.
         "Network.loadingFailed" => {
@@ -607,6 +613,7 @@ pub fn App.engine_lost(mut a: App, heard: bool) {
     a.secret_rules.clear()
     a.waiting.clear()
     a.menu = .None
+    a.sheet = .None
     a.find = .None
     for d in mut a.fetching { if d.state is .Running { d.state = .Stopped } }
     for i in 0..a.tabs.len() {

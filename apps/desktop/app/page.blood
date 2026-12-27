@@ -127,6 +127,15 @@ pub fn App.tab_menu(mut a: App, id: u64, h: Hand) {
     let items: Vec<Item> = []
     if !a.tabs[i].secret {
         if !(a.tabs[i].shelf is .Pinned) { items.push(Item { label: "Fixar neste espaço", does: .Shelve { tab: id, shelf: .Pinned } }) }
+        if a.tabs[i].folder != 0 { items.push(Item { label: "Tirar da pasta", does: .File { tab: id, folder: 0 } }) }
+        // Folders are of a space, and a favorite may be asked about from any. The menu is no place for a long list.
+        let n: u64 = 0
+        for f in a.folders {
+            if f.space != a.space || f.id == a.tabs[i].folder || n >= 5 { continue }
+            n += 1
+            items.push(Item { label: "Mover para ${short_name(f.name)}", does: .File { tab: id, folder: f.id } })
+        }
+        items.push(Item { label: "Nova pasta com esta aba", does: .NewFolder { tab: id } })
         if !(a.tabs[i].shelf is .Favorite) { items.push(Item { label: "Pôr nos favoritos", does: .Shelve { tab: id, shelf: .Favorite } }) }
         if !(a.tabs[i].shelf is .Today) { items.push(Item { label: "Soltar para as abas de hoje", does: .Shelve { tab: id, shelf: .Today } }) }
     }
@@ -158,5 +167,9 @@ pub fn App.pick_item(mut a: App, at: u64) {
         .Shelve { tab, shelf } => { let (t, s) = (tab, shelf); a.shelve(t, s) }
         .Close { tab } => { let t = tab; a.close(t) }
         .Rule { name } => a.turn_rule(name)
+        .File { tab, folder } => { let (t, f) = (tab, folder); a.file(t, f) }
+        .NewFolder { tab } => { let t = tab; a.new_folder(t) }
+        .NameFolder { folder } => a.naming = folder
+        .DropFolder { folder } => { let f = folder; a.drop_folder(f) }
     }
 }

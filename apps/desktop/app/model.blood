@@ -78,7 +78,15 @@ pub struct Tab {
     term: bool = false
     /// The folder its shell is in.
     cwd: str = ""
+    /// The folder it is in, among the pinned tabs. 0 for none.
+    folder: u64 = 0
+    /// The certificate of a document on its way, and those of the sites this page went through.
+    arrived: Option<Cert> = .None
+    certs: Vec<Cert> = []
 }
+
+/// A named group of pinned tabs. `id` is never 0.
+pub struct Folder { id: u64, name: str, space: u64, open: bool = true }
 
 @derive(Copy, Eq, Show)
 pub struct Viewport { w: u32 = 0, h: u32 = 0, scale: f32 = 1.0 }
@@ -149,6 +157,11 @@ pub enum Pick {
     Shelve { tab: u64, shelf: Shelf }
     Close { tab: u64 }
     Rule { name: str }
+    /// Into a folder; 0 takes the tab out of the one it is in.
+    File { tab: u64, folder: u64 }
+    NewFolder { tab: u64 }
+    NameFolder { folder: u64 }
+    DropFolder { folder: u64 }
 }
 
 @derive(Copy, Eq)
@@ -216,6 +229,15 @@ pub struct App {
     clipboard: Option<str> = .None
     /// The space's name is being edited.
     renaming: bool = false
+    folders: Vec<Folder> = []
+    /// The folder whose name is being edited, or 0.
+    naming: u64 = 0
+    /// How wide the user made the sidebar.
+    side_w: f32 = SIDEBAR_W
+    /// Its edge is being dragged.
+    widening: bool = false
+    /// The tab whose connection is explained in a card.
+    sheet: Option<u64> = .None
     toast: str = ""
     toast_ns: u64 = 0
     link: bool = false
@@ -259,7 +281,10 @@ pub struct App {
 pub struct Frame { tab: u64, jpeg: Vec<u8> }
 
 pub const SEARCH: str = "https://html.duckduckgo.com/html/?q="
+/// How wide the sidebar starts, and how far it goes.
 pub const SIDEBAR_W: f32 = 244.0
+priv const SIDEBAR_LEAST: f32 = 190.0
+priv const SIDEBAR_MOST: f32 = 460.0
 pub const MARGIN: f32 = 8.0
 priv const HISTORY_CAP: u64 = 1000
 priv const CLOSED_CAP: u64 = 25
@@ -351,11 +376,15 @@ pub fn App.toggle_split(mut a: App) {
     }
 }
 
-/// The tabs of the sidebar from top to bottom.
+/// The tabs of the sidebar from top to bottom. A closed folder hides its own, except those on show.
 pub fn App.order(a: App) -> Vec<u64> {
     let ids: Vec<u64> = []
     for t in a.tabs { if t.shelf is .Favorite { ids.push(t.id) } }
-    for t in a.tabs { if t.shelf is .Pinned && t.space == a.space { ids.push(t.id) } }
+    for f in a.folders {
+        if f.space != a.space { continue }
+        for t in a.tabs { if t.folder == f.id && (f.open || a.shows(t.id)) { ids.push(t.id) } }
+    }
+    for t in a.tabs { if t.shelf is .Pinned && t.space == a.space && t.folder == 0 { ids.push(t.id) } }
     // The newest on top.
     for k in 0..a.tabs.len() {
         let t: view Tab = a.tabs[a.tabs.len() - 1 - k]
@@ -426,6 +455,7 @@ pub fn App.shelve(mut a: App, id: u64, shelf: Shelf) {
     if a.tabs[i].secret { a.say("Abas privadas não ficam guardadas"); return }
     a.tabs[i].shelf = if a.tabs[i].shelf == shelf { .Today } else { shelf }
     a.tabs[i].space = a.space
+    a.tabs[i].folder = 0
     a.unsaved = true
 }
 
@@ -452,6 +482,7 @@ pub fn App.remove_space(mut a: App) {
         let s = a.tabs[i].space
         if s == gone { a.tabs[i].space = into } else if s > gone { a.tabs[i].space = s - 1 }
     }
+    for f in mut a.folders { if f.space == gone { f.space = into } else if f.space > gone { f.space -= 1 } }
     let _ = a.spaces.remove(gone) catch { std.NotFound {} => return }
     a.space = into
     a.unsaved = true
@@ -478,10 +509,18 @@ pub fn App.tick(mut a: App, now_ns: u64) -> bool {
     changed
 }
 
+/// The width of the sidebar in this window: a page keeps some room however wide the user made it.
+pub fn App.side(a: App) -> f32 { std.f32.max(std.f32.min(a.side_w, a.window.w.to_f32() - 300.0), SIDEBAR_LEAST) }
+
+pub fn App.widen(mut a: App, to: f32) {
+    a.side_w = std.f32.floor(std.f32.max(std.f32.min(to, SIDEBAR_MOST), SIDEBAR_LEAST))
+    a.unsaved = true
+}
+
 /// Where the shown pages go, in points.
 pub fn App.areas(a: App) -> Vec<Area> {
     let n = a.spaces[a.space].panes.len()
-    let left = if a.sidebar { SIDEBAR_W } else { MARGIN }
+    let left = if a.sidebar { a.side() } else { MARGIN }
     let w = std.f32.max(a.window.w.to_f32() - left - MARGIN, 40.0)
     let h = std.f32.max(a.window.h.to_f32() - MARGIN * 2.0, 40.0)
     if n < 2 { return [Area { x: left, y: MARGIN, w, h }] }
@@ -661,7 +700,10 @@ pub fn commands() -> Vec<Command> {
         Command { act: .Rename, label: "Renomear este espaço" }
         Command { act: .Recolor, label: "Trocar a cor deste espaço" }
         Command { act: .RemoveSpace, label: "Apagar este espaço (as abas vão para o anterior)" }
+        Command { act: .NewFolder, label: "Nova pasta de abas" }
+        Command { act: .Narrow, label: "Voltar a barra lateral à largura inicial" }
         Command { act: .Site, label: "Permissões deste site" }
+        Command { act: .Certificate, label: "Ver a conexão e o certificado deste site" }
         Command { act: .Marks, label: "Ver os favoritos importados" }
         Command { act: .ImportMarks, label: "Importar favoritos do Chrome, Firefox e outros" }
         Command { act: .ChooseMarks, label: "Importar favoritos de um arquivo HTML" }

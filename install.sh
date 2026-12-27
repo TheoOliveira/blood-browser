@@ -194,7 +194,7 @@ test "$missing" = 0 || exit 1
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/blood-browser.XXXXXXXX")
 if ! blood --version 2>/dev/null | grep -Fq "blood $version "; then
-    curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 60 -o "$work/install" \
+    curl -fsSL --proto '=https' --proto-redir '=https' --retry 6 --max-time 60 -o "$work/install" \
         "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
     (
         cd "$work"

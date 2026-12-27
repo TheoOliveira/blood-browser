@@ -36,11 +36,15 @@ SEIVA_DATA=$(mktemp -d) out/seiva exemplo.com
 | `model.blood` | o estado: abas, espaços, histórico, barra de comando. Sem E/S |
 | `view.blood` | desenha o estado |
 | `input.blood` | atalhos, e teclado e mouse levados à página |
+| `drag.blood` | arrastar abas |
+| `permits.blood` | o que cada site pode: localização e notificações |
+| `marks.blood` | favoritos importados |
 | `page.blood` | o que se pede à página: busca, zoom, PDF, menus |
 | `shield.blood` | o bloqueio de anúncios e rastreadores |
 | `video.blood` | os vídeos da página: o que ela pede e onde aparecem ([estudo](docs/video.md)) |
 | `mse.blood` | os vídeos que a página monta por JavaScript (MSE) |
 | `player.blood` | os processos `ffprobe` e `ffmpeg` por trás dos vídeos |
+| `pull.blood` | busca os vídeos pelo motor, porque esses processos não têm rede |
 | `voice.c` | o som dos vídeos, no compasso da imagem |
 | `cage.blood`, `cage.c` | o isolamento desses processos |
 | `engine.blood` | o protocolo DevTools |
@@ -53,6 +57,8 @@ SEIVA_DATA=$(mktemp -d) out/seiva exemplo.com
 - As páginas chegam como imagens JPEG (`Page.startScreencast`) e viram texturas.
 - `model`, `view` e `engine` não fazem E/S: mensagens para o motor se juntam em `App.out`, pedidos ao sistema em `App.errands`, e `main` os executa. Por isso os testes rodam sem janela.
 - Um segundo `seiva` sobre os mesmos dados entrega seus links ao primeiro, pelo FIFO `links`, e sai.
+- O motor obedece às permissões, mas nunca pergunta. `permits.blood` põe em cada página um script que segura o pedido até a janela responder; o script não decide nada, quem decide é a regra dada ao motor (`Browser.setPermission`). Quadros de outros sites não podem pedir.
+- A localização vem do GeoClue, pelo programa `where-am-i` (no Ubuntu, pacote `geoclue-2-demo`), e só depois do sim. As notificações saem por `notify-send`.
 - Com o navegador fechado, `session.json` pode ser editado à mão.
 
 O ícone é `assets/seiva.svg`; `assets/seiva.png` é o mesmo em 256 px. Depois de mudar um, exporte o outro.

@@ -139,6 +139,8 @@ pub fn App.pull_heard(mut a: App, n: u64, b: [u8]) {
 }
 
 priv fn App.refuse(mut a: App, k: u64, why: str) {
+    // Too late to say why: it would be read as part of the video.
+    if a.pulls[k].answered { a.pulls[k].state = .Over; return }
     a.pulls[k].out.push_str("HTTP/1.1 $why\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
     a.pulls[k].state = .Over
 }
@@ -199,35 +201,42 @@ pub fn App.pull_paused(mut a: App, i: u64, p: std.json.Value) {
     let .Some(k) = known else { a.tell(i, .Nothing, "Fetch.failRequest", "{\"requestId\":${quoted(job)},\"errorReason\":\"Aborted\"}"); return }
     a.pulls[k].job = job.clone()
     a.pulls[k].status = number(p, "responseStatusCode")
-    let (kind, length, range) = ("", "", "")
+    let (kind, length, range, there) = ("", "", "", "")
     if p.get_view("responseHeaders") is .Some(l) {
         for x in 0..l.len() {
             let .Some(h) = l.at_view(x) else { break }
             match lower(field(h, "name")) {
                 "content-type" => kind = lower(field(h, "value"))
                 "content-length" => length = field(h, "value")
+                "location" => there = field(h, "value")
                 "content-range" => range = field(h, "value")
                 _ => {}
             }
         }
     }
     let status = a.pulls[k].status
-    if status >= 300 && status < 400 { return }
-    if status == 416 || status >= 400 { a.pull_done(k); if !a.pulls[k].answered { a.refuse(k, "$status Error") } else { a.pulls[k].state = .Over }; return }
+    // Somewhere else. FFmpeg asks again for that address, so that it is judged like any other.
+    if status >= 300 && status < 400 {
+        a.pull_done(k)
+        if a.pulls[k].answered || there.is_empty() { a.refuse(k, "502 Bad Gateway"); return }
+        a.refuse(k, "302 Found\r\nLocation: ${header_long(moved_by_us(url, there))}")
+        return
+    }
+    if status == 416 || status >= 400 { a.pull_done(k); a.refuse(k, "$status Error"); return }
     if status == 206 {
         let slash = range.find("/") catch { _ => range.len() }
         a.pulls[k].total = if slash < range.len() { (try std.num.parse_u64(range[slash + 1..range.len()])).ok() } else { .None }
     } else if (std.num.parse_u64(length) catch { _ => 0 }) > WHOLE { a.pull_done(k); a.refuse(k, "502 Too Large"); return }
-    // Addresses inside it count from where it was really found.
-    if !a.pulls[k].answered && url != a.pulls[k].url && a.may_fetch(i, url) {
-        a.pull_done(k)
-        a.refuse(k, "302 Found\r\nLocation: ${header_long(by_us(url))}")
-        return
-    }
     if kind.contains("mpegurl") { a.pulls[k].list = true }
     a.pulls[k].state = .Body
     let id = a.pulls[k].n
     a.tell(i, .Body { n: id }, "Fetch.getResponseBody", "{\"requestId\":${quoted(job)}}")
+}
+
+/// Where an answer from `url` sends us, as FFmpeg gets it. It works out the rest of a partial address.
+pub fn moved_by_us(url: str, there: str) -> str {
+    if !there.starts_with("//") { return by_us(there) }
+    by_us("${if url.starts_with("https://") { "https:" } else { "http:" }}$there")
 }
 
 priv fn header_long(s: str) -> str { for i in 0..s.len() { if s.byte(i) <= 32 || s.byte(i) == 127 { return "" } }; s.clone() }
@@ -276,7 +285,7 @@ pub fn App.pull_body(mut a: App, n: u64, r: std.json.Value) {
 pub fn App.pull_lost(mut a: App, tab: u64, n: u64, turn: u64) {
     let .Some(k) = a.pulls.find_index { p => p.n == n && p.tab == tab && p.turn == turn } else { return }
     if a.pulls[k].state != .Engine || !a.pulls[k].job.is_empty() { return }
-    if a.pulls[k].answered { a.pulls[k].state = .Over } else { a.refuse(k, "502 Bad Gateway") }
+    a.refuse(k, "502 Bad Gateway")
 }
 
 /// Fetches on where FFmpeg has taken most of what there was.

@@ -25,7 +25,8 @@ enum { S16LE = 3, PLAYBACK = 1 };
 
 enum { BLOCK = 960, ROOM = 1 << 21 };       // 5 ms, and 11 s
 static const int64_t PER_MS = 192;          // bytes
-static const int64_t SHOWN_US = 25000;      // from a picture's arrival until it is on the screen
+static const int64_t SHOWN_US = 125000;     // from the first picture's arrival: 100 ms to spare, as in
+                                            // `player.blood`, and 25 until it is on the screen
 
 static int64_t now_us(void) {
     struct timespec t;

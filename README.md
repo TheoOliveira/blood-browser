@@ -77,6 +77,9 @@ Quer só a página? `Ctrl+S` e a barra lateral some.
 - **Envio de arquivos** em formulários, com a janela de escolha do seu sistema.
 - **Bloqueio de anúncios e rastreadores** conhecidos, que você pode desligar em um site.
 - **Cadeado** quando o site usa HTTPS, **aviso** quando não usa.
+- **Permissões por site.** Localização e notificações só com o seu sim. O ícone ao lado do endereço mostra o que cada site pode e deixa mudar.
+- **Arrastar abas** para reordenar, fixar, favoritar ou levar a outro espaço.
+- **Favoritos do outro navegador.** `Ctrl+T`, `>importar`, e os do Chrome, do Firefox ou de um arquivo HTML entram na busca. `*` lista só eles.
 - **Botão direito** em páginas, links e abas. Salvar a página em PDF. Abrir em outro navegador quando precisar.
 
 <a id="peso"></a>
@@ -176,7 +179,7 @@ O que vem pela frente, e em que ordem, está no [ROADMAP](ROADMAP.md). O que o m
 └───────────┘    a página, em imagens   └───────────────┘
 ```
 
-São dois programas. O **motor** busca, interpreta e desenha as páginas. A **janela** cuida de tudo o que você toca: abas, espaços, atalhos, sessão. Eles conversam pelo protocolo DevTools em um pipe, então nenhuma porta de rede é aberta. A interface é desenhada na placa de vídeo pelo pacote `ui` do Blood, e parada ela não gasta processador.
+São dois programas. O **motor** busca, interpreta e desenha as páginas. A **janela** cuida de tudo o que você toca: abas, espaços, atalhos, sessão. Eles conversam pelo protocolo DevTools em um pipe, sem abrir porta de rede. A única porta que a janela abre, só neste computador e com senha, leva os vídeos ao `ffmpeg`, que não tem rede própria. A interface é desenhada na placa de vídeo pelo pacote `ui` do Blood, e parada ela não gasta processador.
 
 | Onde | O quê |
 | --- | --- |

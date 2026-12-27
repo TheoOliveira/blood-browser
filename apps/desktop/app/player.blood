@@ -40,6 +40,10 @@ pub struct Player {
     began_ns: u64 = 0
 }
 
+/// The first picture stays this much longer, so that the next ones are there before their time. `voice.c`
+/// waits as long.
+priv const SPARE_NS: u64 = 100_000_000
+
 /// When the picture that is being read should be on show.
 priv fn Player.due_ns(p: Player) -> u64 { if p.pictures == 0 { 0 } else { p.began_ns + (p.pictures.to_f64() / p.fps * 1.0e9).to_u64() } }
 
@@ -107,7 +111,7 @@ pub fn App.read_players(mut a: App, mut all: Vec<Player>) -> bool needs { Os, ui
                 p.got = 0
                 a.videos[k].w = p.w
                 a.videos[k].h = p.h
-                if p.pictures == 0 { first = .Some((p.tab, p.id)); p.began_ns = a.now_ns }
+                if p.pictures == 0 { first = .Some((p.tab, p.id)); p.began_ns = a.now_ns + SPARE_NS }
                 a.video_frame(k, p.from + p.pictures.to_f64() / p.fps, p.pictures == 0)
                 p.pictures += 1
                 taken += 1

@@ -16,8 +16,13 @@ O YouTube em si ainda não foi testado: ele recusa a máquina de teste, que fica
 3. O motor pinta o lugar do vídeo de verde puro. A janela torna esse verde transparente e põe o vídeo **por baixo**
    da página. Assim os botões e legendas do site ficam por cima, e rolagem e cortes valem para o vídeo.
 
-No MSE, a página busca o vídeo e o entrega em pedaços. O script os corta em trechos com começo e fim conhecidos, a
-janela os guarda, e dois `ffmpeg` sem rede nenhuma os decodificam, um para a imagem e outro para o som. (`app/mse.blood`)
+O `ffmpeg` não tem rede. Ele pensa falar com um *proxy*, que é a janela, em uma porta deste computador que só abre com
+uma senha sorteada a cada execução. A janela faz a página pedir o vídeo ao motor, em pedaços de até 2 MB, e recolhe a
+resposta antes que a página a veja. Assim os cookies, o bloqueio de anúncios e os certificados são os do motor, em cada
+segmento e em cada redirecionamento. (`app/pull.blood`)
+
+No MSE, a página busca o vídeo e o entrega em partes. O script as corta em trechos com começo e fim conhecidos, a
+janela os guarda, e dois `ffmpeg` os decodificam, um para a imagem e outro para o som. (`app/mse.blood`)
 
 A janela mostra cada quadro na sua hora. O tocador pergunta ao PulseAudio quanto falta para uma amostra ser ouvida e
 entra no ponto em que a imagem está, por isso os dois seguem o mesmo relógio.
@@ -36,13 +41,14 @@ Visto na tela, no Linux com X11 e placa de vídeo emulada, com vídeos de teste 
 - Som só depois de um gesto na página, como nos outros navegadores
 - Os processos terminam ao pausar, navegar, fechar a aba e até se a janela for morta
 - Uma página da web não consegue ler arquivos do disco, nem buscar vídeo nos hosts bloqueados
-- Na internet: o vídeo da página [HTML Video](https://www.w3schools.com/html/html5_video.asp) do W3Schools e um HLS público da Mux, pelo FFmpeg e pelo hls.js
+- Vídeo que redireciona para outro endereço
+- Na internet: o vídeo de exemplo do [W3Schools](https://www.w3schools.com/html/html5_video.asp) e um HLS público da Mux, pelo FFmpeg e pelo hls.js
 - Sem FFmpeg instalado, ou sem como isolá-lo, um aviso; o vídeo falha como antes
 
 | Medida, 1280×720 a 30 quadros por segundo, exibido em 800×450 | |
 | --- | ---: |
 | Quadros mostrados | cerca de 27 por segundo |
-| Som em relação à imagem | até 36 ms de diferença |
+| Som em relação à imagem | até 60 ms de diferença, na maioria das medições até 40 ms |
 | `ffmpeg` | cerca de 17% de um núcleo, 95 MB; no MSE são dois, 155 MB |
 | Tocador do som | cerca de 1% de um núcleo, 11 MB |
 | Motor | cerca de 3% de um núcleo |
@@ -57,7 +63,7 @@ A placa emulada ocupa quase três núcleos para desenhar a janela. Com uma placa
 - No MSE, a troca de qualidade para o vídeo por 0,2 a 0,4 s
 - `<audio>`, e `<video>` dentro de `<iframe>`
 - Tela cheia, velocidade, legendas `<track>`, `requestVideoFrameCallback`, vídeo em `<canvas>`
-- Vídeo que exige cookies: o FFmpeg faz o pedido sem eles
+- Vídeo de outro endereço, quando a regra `connect-src` do site (CSP) não permite que a página o busque
 - Escolha de qualidade no HLS: fica a primeira da lista
 - Mudar o volume ou saltar reinicia o `ffmpeg`, com 0,1 a 0,2 s de pausa
 - Ao rolar, a faixa do vídeo pode piscar em verde por um quadro
@@ -67,38 +73,35 @@ A placa emulada ocupa quase três núcleos para desenhar a janela. Com uma placa
 
 ## Limites de segurança
 
-O FFmpeg busca o vídeo por fora do motor. O certificado HTTPS é verificado no endereço inicial, mas não nos
-segmentos de um HLS, e um redirecionamento escapa do bloqueio de anúncios.
-
-Como ele recebe dados da internet, roda isolado pelo próprio Linux (Landlock e seccomp), sem permissão especial nem
+Como o FFmpeg lê dados que vêm da internet, roda isolado pelo próprio Linux (Landlock e seccomp), sem permissão especial nem
 outro programa. Se o sistema não consegue isolar, o vídeo não toca: precisa do Linux 5.13, com Landlock ligado.
 
 | O `ffmpeg` e o `ffprobe` isolados | |
 | --- | --- |
-| Podem | ler `/usr`, as bibliotecas, os certificados e a configuração de DNS; ler o vídeo local que a página citou; abrir conexões de rede |
-| Não podem | ler a pasta pessoal ou os dados do Seiva; criar, mudar ou apagar arquivos; ver a memória ou o ambiente de outros programas, ou mandar sinais a eles; falar com som, D-Bus e X11; usar mais de 2 GB de memória |
+| Podem | ler `/usr` e as bibliotecas; ler o vídeo local que a página citou; falar com a porta da janela, quando o vídeo vem da internet |
+| Não podem | alcançar a internet, a rede local ou outro serviço desta máquina; ler a pasta pessoal ou os dados do Seiva; criar, mudar ou apagar arquivos; ver a memória ou o ambiente de outros programas, ou mandar sinais a eles; falar com som, D-Bus e X11; usar mais de 2 GB de memória |
 
 Cada linha de "não podem" foi tentada de dentro do isolamento e recusada. O que ele **não** cobre:
 
-- **A rede**, nos arquivos diretos e no HLS sem MSE. Um `ffmpeg` invadido ainda alcança a internet, a rede local e os serviços desta máquina. Fechar isso pede
-  que o motor busque os dados, o que também resolve cookies, bloqueio e certificados.
-- Em Linux anterior ao 6.7, ele poderia esperar conexões em uma porta, mas não aceitá-las.
+- **Linux anterior ao 6.7** não sabe limitar as portas. Ali, um `ffmpeg` invadido ainda poderia abrir conexões TCP
+  enquanto toca um arquivo direto ou HLS. No MSE e nos arquivos locais ele não tem rede em nenhuma versão.
+- Pela porta da janela, um `ffmpeg` invadido pode pedir outros endereços em nome da página que está tocando, com os
+  cookies dela, como a própria página poderia. O bloqueio de anúncios e as regras do site continuam valendo.
 - Um defeito no próprio núcleo do Linux.
 
 ## O tamanho do que falta
 
-O vídeo ocupa cerca de 1700 linhas, 780 delas de JavaScript. As estimativas abaixo são palpites a partir dele.
+O vídeo ocupa cerca de 2100 linhas, 780 delas de JavaScript. As estimativas abaixo são palpites a partir dele.
 
 | Parte | Linhas | Risco | Muda o motor? |
 | --- | ---: | --- | --- |
-| 1. Buscar pelo motor, com cookies, bloqueio e certificado, e tirar a rede do FFmpeg | 300 a 500 | médio | não |
-| 2. `<audio>`, `<iframe>`, velocidade, tela cheia | 400 a 600 | baixo | não |
-| 3. Um decodificador que fica vivo (libav ou processo próprio), para saltos e volume sem pausa | 800 a 1200 | médio | não |
-| 4. Decodificação pela placa (VA-API, VideoToolbox) sem copiar cada quadro | 600 a 1000 | alto | não, mas muda o pacote `ui` |
-| 5. macOS, Windows e Wayland | 300 a 600 | médio | não |
-| 6. DRM (Widevine) | — | licença do Google | fora do alcance |
+| 1. `<audio>`, `<iframe>`, velocidade, tela cheia | 400 a 600 | baixo | não |
+| 2. Um decodificador que fica vivo (libav ou processo próprio), para saltos e volume sem pausa | 800 a 1200 | médio | não |
+| 3. Decodificação pela placa (VA-API, VideoToolbox) sem copiar cada quadro | 600 a 1000 | alto | não, mas muda o pacote `ui` |
+| 4. macOS, Windows e Wayland | 300 a 600 | médio | não |
+| 5. DRM (Widevine) | — | licença do Google | fora do alcance |
 
 A dúvida que resta no MSE é se o JavaScript interpretado aguenta o player do YouTube. Se não aguentar, o caminho é o JIT
 que já está no `ROADMAP.md`, e não o vídeo.
 
-**Ordem:** 1, 2 e 3, depois o resto.
+**Ordem:** 1 e 2, depois o resto.

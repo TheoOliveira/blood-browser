@@ -53,6 +53,8 @@ pub struct Tab {
     adopted: bool = false
     /// Lives in a throwaway profile, and leaves nothing behind here either.
     secret: bool = false
+    /// The newest picture of a page with videos, encoded: it is cut anew when they move.
+    paper: Vec<u8> = []
     /// The page was told to block advertising.
     shield: bool = false
 }
@@ -209,6 +211,7 @@ pub struct App {
     trusted: Vec<str> = []
     /// Newest last. Finished ones stay until dismissed.
     fetching: Vec<Download> = []
+    videos: Vec<Video> = []
 }
 
 pub struct Frame { tab: u64, jpeg: Vec<u8> }
@@ -411,7 +414,7 @@ pub fn App.tick(mut a: App, now_ns: u64) -> bool {
     if !a.toast.is_empty() && now_ns >= a.toast_ns { a.toast = ""; changed = true }
     for i in 0..a.tabs.len() {
         if a.shows(a.tabs[i].id) { a.tabs[i].seen_ns = now_ns; continue }
-        if a.tabs[i].life is .Live && !a.tabs[i].touched && !a.tabs[i].loading && now_ns > a.tabs[i].seen_ns + SLEEP_NS {
+        if a.tabs[i].life is .Live && !a.tabs[i].touched && !a.tabs[i].loading && !a.video_playing(a.tabs[i].id) && now_ns > a.tabs[i].seen_ns + SLEEP_NS {
             a.sleep(i)
             changed = true
         }

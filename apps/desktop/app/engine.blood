@@ -106,6 +106,7 @@ pub fn App.sleep(mut a: App, i: u64) {
 priv fn App.reset(mut a: App, i: u64) {
     let t = std.mem.replace(mut a.tabs[i], Tab { id: 0, url: "" })
     if t.shot is .Some(s) { a.stale.push(s.image) }
+    a.drop_videos(t.id)
     let Tab { id, url, title, shelf, space, seen_ns, secret, .. } = move t
     a.tabs[i] = Tab { id, url, title, shelf, space, seen_ns, secret }
 }
@@ -286,6 +287,7 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
             a.tell(i, .Nothing, "Page.setInterceptFileChooserDialog", "{\"enabled\":true}")
             let marks = quoted(SELECTION)
             a.tell(i, .Nothing, "Page.addScriptToEvaluateOnNewDocument", "{\"source\":$marks}")
+            a.watch_videos(i)
             a.shield(i)
             a.sync()
             if a.tabs[i].adopted {
@@ -451,6 +453,8 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
         "Page.frameNavigated" => {
             let .Some(f) = p.get_view("frame") else { return }
             if !field(f, "parentId").is_empty() { return }
+            let tab = a.tabs[i].id
+            a.drop_videos(tab)
             a.moved(i, field(f, "url"))
             a.tabs[i].touched = false
         }
@@ -462,6 +466,7 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
             let many = field(p, "mode") == "selectMultiple"
             a.errands.push(.ChooseFiles { tab: a.tabs[i].id, node: number(p, "backendNodeId"), many })
         }
+        "Runtime.bindingCalled" => if field(p, "name") == BINDING { a.video_said(i, field(p, "payload")) }
         "Page.javascriptDialogClosed" => a.tabs[i].dialog = .None
         "Inspector.targetCrashed" => a.crashed(i)
         _ => {}

@@ -32,12 +32,14 @@ SEIVA_DATA=$(mktemp -d) out/seiva exemplo.com
 
 | Arquivo em `app/` | |
 | --- | --- |
-| `main.blood` | abre a janela, inicia o motor e espera os dois. É o único que toca o sistema |
+| `main.blood` | abre a janela, inicia o motor e espera os dois. Com `player.blood`, é o único que toca o sistema |
 | `model.blood` | o estado: abas, espaços, histórico, barra de comando. Sem E/S |
 | `view.blood` | desenha o estado |
 | `input.blood` | atalhos, e teclado e mouse levados à página |
 | `page.blood` | o que se pede à página: busca, zoom, PDF, menus |
 | `shield.blood` | o bloqueio de anúncios e rastreadores |
+| `video.blood` | os vídeos da página: o que ela pede e onde aparecem ([estudo](docs/video.md)) |
+| `player.blood` | os processos `ffprobe` e `ffmpeg` por trás dos vídeos |
 | `engine.blood` | o protocolo DevTools |
 | `store.blood` | a sessão em disco |
 | `seiva_tests.blood` | os testes |

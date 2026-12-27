@@ -113,7 +113,7 @@ cd apps/desktop
 seiva exemplo.com
 ```
 
-Opcional: `zenity` ou `kdialog`, para escolher arquivos ao enviar formulários.
+Opcional: `zenity` ou `kdialog`, para escolher arquivos ao enviar formulários; `ffmpeg`, para [vídeos](apps/desktop/docs/video.md) (experimental).
 
 Se `seiva` não for encontrado, ponha `~/.local/bin` no seu `PATH`. Com o Seiva já aberto, chamá-lo de novo com um endereço abre a página na mesma janela.
 

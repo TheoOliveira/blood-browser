@@ -404,3 +404,114 @@ test "advertising is blocked before a page loads, except where the user lets it"
     a.trust()
     assert said(mut a).contains("doubleclick")
 }
+
+/// Speaks for the page's script: `m` is JSON.
+priv fn page_says(mut a: App, m: str) {
+    hear(mut a, "{\"method\":\"Runtime.bindingCalled\",\"params\":{\"name\":\"__seivaVideo\",\"payload\":${quoted(m)},\"executionContextId\":1},\"sessionId\":\"S\"}")
+}
+
+priv const PROBED: str = "{\"streams\":[{\"codec_type\":\"video\",\"width\":1280,\"height\":720,\"avg_frame_rate\":\"30000/1001\",\"disposition\":{\"attached_pic\":0}},{\"codec_type\":\"audio\"}],\"format\":{\"duration\":\"20.5\"}}"
+
+/// A live page with one known video, its box 640 by 360 at (10, 20).
+priv fn with_video() -> App {
+    let a = live()
+    page_says(mut a, "{\"op\":\"load\",\"id\":1,\"run\":1,\"url\":\"https://v.test/a.mp4\",\"agent\":\"Seiva\"}")
+    page_says(mut a, "{\"op\":\"place\",\"id\":1,\"run\":1,\"x\":10,\"y\":20,\"w\":640,\"h\":360,\"fit\":\"contain\"}")
+    a.video_probed(0, PROBED)
+    let _ = said(mut a)
+    a
+}
+
+test "a video is known, played, followed and ended" {
+    let a = with_video()
+    assert a.videos[0].natural.w == 1280 && a.videos[0].natural.sound
+    assert a.videos[0].natural.seconds == 20.5
+    page_says(mut a, "{\"op\":\"play\",\"id\":1,\"run\":2,\"from\":4.5,\"still\":false,\"volume\":0.5}")
+    assert a.video_playing(a.tabs[0].id)
+    let args = std.text.join(decode_args(a, a.videos[0], 640, 360, true), " ")
+    assert args.contains("-ss 4500ms")
+    assert args.contains("-re -i https://v.test/a.mp4")
+    assert args.contains("volume=0.5")
+    assert args.contains("-tls_verify 1")
+    assert args.contains("-referer https://a.test/ ")
+    a.video_frame(0, 4.5, true)
+    assert said(mut a).contains("(1,2,'going')")
+    a.video_over(0, 100)
+    assert said(mut a).contains("(1,2,'end')")
+    assert !a.video_playing(a.tabs[0].id)
+}
+
+test "a video on disk goes to FFmpeg by its path" {
+    let a = with_video()
+    a.videos[0].url = "file:///tmp/meu%20v%C3%ADdeo%20100%25.mp4"
+    let args = decode_args(a, a.videos[0], 640, 360, true)
+    assert args.contains("file:/tmp/meu vídeo 100%.mp4")
+    assert std.text.join(args, " ").contains("-protocol_whitelist file ")
+}
+
+test "a muted video has no sound, and a still is one picture" {
+    let a = with_video()
+    page_says(mut a, "{\"op\":\"play\",\"id\":1,\"run\":2,\"from\":0,\"still\":false,\"volume\":0}")
+    assert !std.text.join(decode_args(a, a.videos[0], 640, 360, true), " ").contains("pipe:4")
+    page_says(mut a, "{\"op\":\"play\",\"id\":1,\"run\":3,\"from\":0,\"still\":true,\"volume\":1}")
+    let args = std.text.join(decode_args(a, a.videos[0], 640, 360, true), " ")
+    assert args.contains("-frames:v 1") && !args.contains("pipe:4") && !args.contains("-re ")
+    assert !a.video_playing(a.tabs[0].id)
+}
+
+test "a page cannot make FFmpeg read the disk, reach a blocked host or send headers of its own" {
+    let a = live()
+    for url in ["file:///etc/passwd", "concat:/etc/passwd", "ftp://a.test/x", "https://a.test/\\r\\nX: y", "https://x.doubleclick.net/a.mp4", "-i"] {
+        page_says(mut a, "{\"op\":\"load\",\"id\":1,\"run\":1,\"url\":\"$url\",\"agent\":\"a\\r\\nX: y\"}")
+        assert a.videos.len() == 1
+        assert a.videos[0].known is .Failed
+        assert a.videos[0].agent.is_empty()
+    }
+    page_says(mut a, "{\"op\":\"play\",\"id\":1,\"run\":2,\"from\":0,\"volume\":1}")
+    assert !a.videos[0].wanted
+    for junk in ["", "[]", "{\"op\":\"place\",\"id\":9}", "{\"op\":\"load\"}"] { page_says(mut a, junk) }
+}
+
+test "the videos go away with their page" {
+    let a = with_video()
+    hear(mut a, "{\"method\":\"Page.frameNavigated\",\"params\":{\"frame\":{\"id\":\"T\",\"url\":\"https://b.test/\"}},\"sessionId\":\"S\"}")
+    assert a.videos.is_empty()
+}
+
+test "a video partly off the page is cut, and one that fits is whole" {
+    let a = with_video()
+    let page = Area { x: 244.0, y: 8.0, w: 1000.0, h: 800.0 }
+    a.videos[0].w = 640
+    a.videos[0].h = 360
+    assert a.videos[0].cut(1.0, page) == .Some(Cut { x: 0, y: 0, w: 640, h: 360, to: Area { x: 10.0, y: 20.0, w: 640.0, h: 360.0 } })
+    a.videos[0].place = Area { x: 10.0, y: -100.0, w: 640.0, h: 360.0 }
+    assert a.videos[0].cut(1.0, page) == .Some(Cut { x: 0, y: 100, w: 640, h: 260, to: Area { x: 10.0, y: 0.0, w: 640.0, h: 260.0 } })
+    a.videos[0].place = Area { x: 10.0, y: -400.0, w: 640.0, h: 360.0 }
+    assert a.videos[0].cut(1.0, page) is .None
+    // Taller than the picture: bars above and below, or the sides cut off.
+    a.videos[0].place = Area { x: 0.0, y: 0.0, w: 640.0, h: 720.0 }
+    assert a.videos[0].cut(1.0, page) == .Some(Cut { x: 0, y: 0, w: 640, h: 360, to: Area { x: 0.0, y: 180.0, w: 640.0, h: 360.0 } })
+    a.videos[0].fit = .Cover
+    assert a.videos[0].cut(1.0, page) == .Some(Cut { x: 160, y: 0, w: 320, h: 360, to: Area { x: 0.0, y: 0.0, w: 640.0, h: 720.0 } })
+}
+
+test "the key colour becomes transparent only where the video is" {
+    let a = with_video()
+    a.videos[0].w = 2
+    a.videos[0].h = 1
+    a.videos[0].place = Area { x: 0.0, y: 0.0, w: 3.0, h: 1.0 }
+    // The key, half black over the key, white, and the key outside the video.
+    let px: Vec<u8> = [0, 255, 0, 255, 0, 127, 0, 255, 255, 255, 255, 255, 0, 255, 0, 255]
+    a.punch(a.tabs[0].id, mut px, 4, 1)
+    assert px[3] == 0
+    assert px[4] == 0 && px[5] == 0 && px[7] == 128
+    assert px[8] == 255 && px[11] == 255
+    assert px[13] == 255 && px[15] == 255
+}
+
+test "a turned video swaps its sides, and a cover picture is no video" {
+    let n = natural_of("{\"streams\":[{\"codec_type\":\"video\",\"width\":500,\"height\":500,\"disposition\":{\"attached_pic\":1}},{\"codec_type\":\"video\",\"width\":1920,\"height\":1080,\"avg_frame_rate\":\"0/0\",\"side_data_list\":[{\"rotation\":-90}]}],\"format\":{}}")
+    assert n == .Some(Natural { w: 1080, h: 1920, fps: 30.0, seconds: 0.0, sound: false })
+    assert natural_of("{\"streams\":[{\"codec_type\":\"audio\"}]}") is .None
+    assert natural_of("") is .None
+}

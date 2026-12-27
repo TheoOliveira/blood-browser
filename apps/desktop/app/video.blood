@@ -1,0 +1,567 @@
+/// Video, which the engine neither fetches nor decodes. A script stands in for the page's players and
+/// says what they want; FFmpeg decodes (see `player.blood`); the window shows the pictures under the
+/// page, where the page is painted in a colour that is then made transparent. So the page's own
+/// buttons stay on top of the video, and its scrolling and clipping apply to it.
+namespace seiva
+
+/// How far a video's file is known.
+@derive(Copy, Eq, Show)
+pub enum Known { No, Asked, Yes, Failed }
+
+/// What the file says about itself.
+@derive(Copy, Eq, Show)
+pub struct Natural { w: u32 = 0, h: u32 = 0, fps: f64 = 30.0, seconds: f64 = 0.0, sound: bool = false }
+
+pub struct Video {
+    tab: u64
+    id: u64
+    url: str
+    agent: str = ""
+    known: Known = .No
+    natural: Natural = Natural {}
+    /// Counts what the page asked of this video. An answer to an older wish is ignored.
+    run: u64 = 0
+    /// Pictures are wanted: all from `from` on, or that one alone.
+    wanted: bool = false
+    still: bool = false
+    from: f64 = 0.0
+    /// 0 when muted.
+    volume: f64 = 1.0
+    /// Its box in the page's own pixels, from the corner of the viewport.
+    place: Area = Area {}
+    fit: Fit = .Contain
+    /// The newest picture, and the visible part of it in the window's memory.
+    pixels: Vec<u8> = []
+    w: u32 = 0
+    h: u32 = 0
+    image: ui.ImageId = ui.ImageId.none()
+    /// The part in `image` is out of date.
+    stale: bool = false
+    told_ns: u64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum Fit { Contain, Cover, Fill }
+
+/// The part of a picture to show, in its own pixels, and where it goes, in points from the page's corner.
+@derive(Copy, Eq, Show)
+pub struct Cut { x: u32, y: u32, w: u32, h: u32, to: Area }
+
+priv const VIDEOS_CAP: u64 = 32
+/// Larger pictures cost more to move than they show.
+priv const WIDEST: f64 = 1920.0
+priv const TOLD_GAP_NS: u64 = 250_000_000
+pub const BINDING: str = "__seivaVideo"
+
+/// Stands in for the players of the page. The colour is `KEY`, which `punch` looks for.
+pub const PLAYERS: str = r#"(() => {
+const say = window.__seivaVideo;
+delete window.__seivaVideo;
+if (!say || window !== window.top) return;
+const all = new Map(), known = new WeakMap(), KEY = 'rgb(0, 255, 0)';
+let next = 1, acted = false, timer = 0, due = 0;
+const tell = (op, s, more) => say(JSON.stringify({ op, id: s.id, run: s.run, ...more }));
+const fire = (s, ...names) => { for (const n of names) s.el.dispatchEvent(new Event(n)) };
+const oops = (name, text) => new DOMException(text, name);
+for (const t of ['pointerdown', 'mousedown', 'keydown']) addEventListener(t, e => { if (e.isTrusted) acted = true }, true);
+
+const source = el => {
+  if (el.hasAttribute('src')) return el.src;
+  for (const c of el.querySelectorAll('source')) if (c.src && (!c.type || el.canPlayType(c.type))) return c.src;
+  return '';
+};
+const playable = url => /^(https?|file):/.test(url);
+/// The state of a video this script plays, or nothing: `blob:` addresses need Media Source Extensions.
+const mine = el => {
+  if (!(el instanceof HTMLVideoElement)) return null;
+  const s = known.get(el);
+  return s && s.url ? s : playable(source(el)) ? load(el) : null;
+};
+const load = el => {
+  let s = known.get(el);
+  if (!s) known.set(el, s = { el, id: next++, run: 0 });
+  hide(s);
+  for (const k of s.sized || []) el.style.removeProperty(k);
+  if (s.waits) settle(s, oops('AbortError', 'The video was replaced'));
+  Object.assign(s, { url: '', w: 0, h: 0, length: NaN, ready: 0, time: 0, at: 0, running: false, paused: true, ended: false, seeking: false, error: null, waits: [], sent: '', sized: [] });
+  s.run++;
+  const url = source(el);
+  if (!playable(url)) { if (all.delete(s.id)) tell('gone', s); return null }
+  s.url = url;
+  all.set(s.id, s);
+  tell('load', s, { url, agent: navigator.userAgent });
+  if (!timer) timer = setInterval(tick, 250);
+  return s;
+};
+const now = s => {
+  const t = s.running ? s.time + (performance.now() - s.at) / 1000 : s.time;
+  return s.length > 0 ? Math.min(t, s.length) : t;
+};
+const settle = (s, bad) => { for (const [yes, no] of s.waits.splice(0)) bad ? no(bad) : yes() };
+/// Asks for pictures from the current place on, or for that one alone while paused.
+const start = s => {
+  if (!s.ready) return;
+  s.time = now(s);
+  s.running = false;
+  s.run++;
+  place(s);
+  tell('play', s, { from: s.time, still: s.paused, volume: s.el.muted ? 0 : s.el.volume });
+};
+const soon = s => { clearTimeout(s.later); s.later = setTimeout(() => start(s), 80) };
+
+const show = s => {
+  if (s.shown) return;
+  const st = s.el.style;
+  s.shown = ['background', 'object-position'].map(k => [k, st.getPropertyValue(k), st.getPropertyPriority(k)]);
+  st.setProperty('background', KEY, 'important');
+  // Moves the cover out of the box.
+  st.setProperty('object-position', '-99999px 0', 'important');
+};
+const hide = s => {
+  if (s.bar) s.bar.box.remove(), s.bar = null;
+  if (!s.shown) return;
+  for (const [k, v, p] of s.shown) v ? s.el.style.setProperty(k, v, p) : s.el.style.removeProperty(k);
+  s.shown = null;
+};
+/// The engine lays a video out as 300 by 150 where the page leaves its size open. Gives it its own.
+const size = s => {
+  const r = s.el.getBoundingClientRect(), c = getComputedStyle(s.el), st = s.el.style;
+  s.sized = [];
+  const set = (k, v) => { if (!st.getPropertyValue(k)) { st.setProperty(k, v); s.sized.push(k) } };
+  if (r.width === 300 && r.height === 150 && !s.el.hasAttribute('width') && !s.el.hasAttribute('height')) set('width', s.w + 'px');
+  if (c.aspectRatio === 'auto') set('aspect-ratio', s.w + ' / ' + s.h);
+};
+const place = s => {
+  const r = s.el.getBoundingClientRect(), c = getComputedStyle(s.el), n = k => parseFloat(c[k]) || 0;
+  const x = r.left + n('borderLeftWidth') + n('paddingLeft'), y = r.top + n('borderTopWidth') + n('paddingTop');
+  const w = r.right - n('borderRightWidth') - n('paddingRight') - x, h = r.bottom - n('borderBottomWidth') - n('paddingBottom') - y;
+  const on = s.el.isConnected && w > 0 && h > 0 && c.visibility !== 'hidden';
+  const to = on ? { x, y, w, h, fit: c.objectFit } : { x: 0, y: 0, w: 0, h: 0, fit: 'contain' };
+  const text = JSON.stringify(to);
+  if (text !== s.sent) { s.sent = text; tell('place', s, to) }
+  return on ? to : null;
+};
+
+/// The engine draws no controls, so a page that asks for the browser's gets these.
+const clock = t => { t = Math.floor(t || 0); const m = Math.floor(t / 60) % 60, h = Math.floor(t / 3600), p = n => String(n).padStart(2, '0'); return h ? h + ':' + p(m) + ':' + p(t % 60) : m + ':' + p(t % 60) };
+const make = (css, parent, text) => { const e = document.createElement('div'); e.style.cssText = css; if (text) e.textContent = text; if (parent) parent.appendChild(e); return e };
+const controls = (s, to) => {
+  const want = to && s.el.controls && s.ready && (s.paused || performance.now() - (s.moved || 0) < 2500);
+  if (!want) { if (s.bar) s.bar.box.remove(), s.bar = null; return }
+  let b = s.bar;
+  if (!b) {
+    const box = make('position:absolute;z-index:2147483645;height:36px;display:flex;align-items:center;background:rgba(0,0,0,.62);color:#fff;font:13px sans-serif;user-select:none');
+    b = s.bar = { box };
+    b.play = make('width:64px;text-align:center;cursor:pointer', box);
+    b.time = make('white-space:nowrap;padding-right:12px', box);
+    b.line = make('flex:1;height:36px;display:flex;align-items:center;cursor:pointer', box);
+    b.done = make('height:4px;background:#e5484d;width:0', make('width:100%;height:4px;background:rgba(255,255,255,.35)', b.line));
+    b.sound = make('width:72px;text-align:center;cursor:pointer', box);
+    b.play.onclick = () => s.paused ? s.el.play().catch(() => {}) : s.el.pause();
+    b.sound.onclick = () => { s.el.muted = !s.el.muted; tick() };
+    b.line.onclick = e => { const r = b.line.getBoundingClientRect(); if (s.length > 0 && isFinite(s.length)) s.el.currentTime = (e.clientX - r.left) / r.width * s.length };
+    box.onmousemove = () => s.moved = performance.now();
+    document.documentElement.appendChild(box);
+  }
+  const put = (e, k, v) => { if (e[k] !== v) e[k] = v };
+  put(b.box.style, 'left', to.x + scrollX + 'px'); put(b.box.style, 'top', to.y + scrollY + to.h - 36 + 'px'); put(b.box.style, 'width', to.w + 'px');
+  put(b.play, 'textContent', s.paused ? 'Tocar' : 'Pausar');
+  put(b.sound, 'textContent', s.el.muted ? 'Mudo' : 'Som');
+  put(b.time, 'textContent', clock(now(s)) + (isFinite(s.length) ? ' / ' + clock(s.length) : ''));
+  put(b.done.style, 'width', s.length > 0 && isFinite(s.length) ? Math.round(now(s) / s.length * 100) + '%' : '0%');
+};
+const tick = () => { for (const s of all.values()) { if (!s.el.isConnected && !s.paused) s.el.pause(); controls(s, place(s)) } };
+const follow = () => { for (const s of all.values()) if (s.shown) place(s) };
+addEventListener('scroll', follow, true);
+addEventListener('resize', follow, true);
+addEventListener('mousemove', e => { const s = known.get(e.target); if (s) { const seen = s.bar; s.moved = performance.now(); if (!seen) tick() } }, true);
+addEventListener('click', e => { const s = known.get(e.target); if (s && s.url && s.el.controls && !e.defaultPrevented) s.paused ? s.el.play().catch(() => {}) : s.el.pause() });
+addEventListener('volumechange', e => { const s = known.get(e.target); if (s && s.url && !s.paused) soon(s) }, true);
+
+const hear = {
+  meta(s, w, h, length) {
+    Object.assign(s, { w, h, length: length > 0 ? length : Infinity, ready: 4 });
+    size(s);
+    fire(s, 'durationchange', 'loadedmetadata', 'loadeddata', 'canplay', 'canplaythrough');
+    if (s.el.autoplay && s.paused) s.el.play().catch(() => {});
+    if (!s.paused || !s.el.poster || s.time) start(s);
+  },
+  /// The first picture of a run is there.
+  going(s) {
+    s.at = performance.now();
+    s.running = !s.paused;
+    show(s);
+    if (s.seeking) { s.seeking = false; fire(s, 'timeupdate', 'seeked') }
+    if (s.running) { settle(s); fire(s, 'playing') }
+    tick();
+  },
+  time(s, t) { if (s.running) { s.time = t; s.at = performance.now(); fire(s, 'timeupdate') } },
+  end(s) {
+    s.running = false;
+    s.time = isFinite(s.length) ? s.length : s.time;
+    if (s.el.loop) { s.time = 0; start(s); return }
+    s.paused = s.ended = true;
+    fire(s, 'timeupdate', 'pause', 'ended');
+  },
+  fail(s) {
+    s.running = false; s.paused = true;
+    s.error = { code: 4, message: 'Seiva could not play this video' };
+    hide(s);
+    settle(s, oops('NotSupportedError', s.error.message));
+    fire(s, 'error');
+  },
+};
+Object.defineProperty(window, Symbol.for('seiva.video'), { value: (id, run, what, ...rest) => { const s = all.get(id); if (s && s.run === run) hear[what](s, ...rest) } });
+
+const P = HTMLMediaElement.prototype, V = HTMLVideoElement.prototype;
+const field = (on, name, get, set) => {
+  const old = Object.getOwnPropertyDescriptor(on, name);
+  Object.defineProperty(on, name, { configurable: true, enumerable: true,
+    get() { const s = mine(this); return s ? get(s) : old.get.call(this) },
+    set: old.set && function (v) { const s = mine(this); s && set ? set(s, v) : old.set.call(this, v) } });
+};
+const range = s => ({ length: s.ready ? 1 : 0, start: () => 0, end: () => s.length });
+field(P, 'paused', s => s.paused);
+field(P, 'ended', s => s.ended);
+field(P, 'seeking', s => s.seeking);
+field(P, 'duration', s => s.length);
+field(P, 'readyState', s => s.ready);
+field(P, 'networkState', s => s.error ? 3 : s.ready ? 1 : 2);
+field(P, 'currentSrc', s => s.url);
+field(P, 'error', s => s.error);
+field(P, 'buffered', range);
+field(P, 'seekable', range);
+field(V, 'videoWidth', s => s.w);
+field(V, 'videoHeight', s => s.h);
+field(P, 'currentTime', now, (s, v) => {
+  v = Math.max(0, Number(v) || 0);
+  s.time = s.length > 0 ? Math.min(v, s.length) : v;
+  s.running = s.ended = false;
+  if (!s.ready) return;
+  s.seeking = true;
+  fire(s, 'seeking');
+  soon(s);
+});
+const { play, pause, load: reload } = P;
+P.play = function () {
+  let s = mine(this);
+  if (s && source(this) !== s.url && playable(source(this))) s = load(this);
+  if (!s) return play.call(this);
+  if (s.error) return Promise.reject(oops('NotSupportedError', s.error.message));
+  // As elsewhere, a page makes noise only after the user did something on it.
+  if (!acted && !this.muted) return Promise.reject(oops('NotAllowedError', 'play() needs a user gesture first'));
+  if (!s.paused) return s.running ? Promise.resolve() : new Promise((...w) => s.waits.push(w));
+  if (s.ended) s.time = 0, s.ended = false;
+  s.paused = false;
+  const done = new Promise((...w) => s.waits.push(w));
+  fire(s, 'play');
+  start(s);
+  return done;
+};
+P.pause = function () {
+  const s = mine(this);
+  if (!s) return pause.call(this);
+  if (s.paused) return;
+  s.time = now(s);
+  s.running = false; s.paused = true; s.run++;
+  clearTimeout(s.later);
+  tell('pause', s);
+  settle(s, oops('AbortError', 'pause() was called'));
+  fire(s, 'timeupdate', 'pause');
+  tick();
+};
+P.load = function () { if (!(this instanceof HTMLVideoElement) || !load(this)) reload.call(this) };
+
+const scan = () => {
+  due = 0;
+  for (const el of document.querySelectorAll('video')) {
+    const s = known.get(el), url = source(el);
+    if (playable(url) && url !== (s && s.url) && (el.autoplay || el.preload !== 'none')) load(el);
+  }
+};
+new MutationObserver(() => { if (!due) due = setTimeout(scan, 30) }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'autoplay'] });
+})()"#
+
+/// Puts the stand-in in every page the tab will load. The page can call the binding too, so nothing it
+/// says is trusted.
+pub fn App.watch_videos(mut a: App, i: u64) {
+    a.tell(i, .Nothing, "Runtime.enable", "{}")
+    a.tell(i, .Nothing, "Runtime.addBinding", "{\"name\":\"$BINDING\"}")
+    let script = quoted(PLAYERS)
+    a.tell(i, .Nothing, "Page.addScriptToEvaluateOnNewDocument", "{\"source\":$script}")
+}
+
+priv fn real(v: std.json.Value, key: str) -> f64 {
+    let n = if v.get_view(key) is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 }
+    if n.is_finite() { std.f64.clamp(n, -1.0e6, 1.0e6) } else { 0.0 }
+}
+
+pub fn App.video_at(a: App, tab: u64, id: u64) -> Option<u64> { a.videos.find_index { v => v.tab == tab && v.id == id } }
+
+/// The page of tab `i` said something through the binding.
+pub fn App.video_said(mut a: App, i: u64, text: str) {
+    let v = std.json.Value.parse(text) catch { _ => return }
+    let tab = a.tabs[i].id
+    let id = number(v, "id")
+    let op = field(v, "op")
+    if op == "load" {
+        a.drop_video(tab, id)
+        let url = field(v, "url")
+        if a.videos.len() >= VIDEOS_CAP { return }
+        a.videos.push(Video { tab, id, url: url.clone(), agent: header(field(v, "agent")), run: number(v, "run") })
+        if !a.may_fetch(i, url) { a.video_failed(a.videos.len() - 1) }
+        return
+    }
+    let .Some(k) = a.video_at(tab, id) else { return }
+    if op == "gone" { a.drop_video(tab, id); return }
+    if op == "place" {
+        let to = Area { x: real(v, "x").to_f32(), y: real(v, "y").to_f32(), w: real(v, "w").to_f32(), h: real(v, "h").to_f32() }
+        let fit: Fit = match field(v, "fit") { "cover" => .Cover, "fill" => .Fill, _ => .Contain }
+        if a.videos[k].place == to && a.videos[k].fit == fit { return }
+        a.videos[k].place = to
+        a.videos[k].fit = fit
+        a.videos[k].stale = true
+        // The page's picture may have come first, and was cut where the video used to be.
+        if !a.tabs[i].paper.is_empty() && (a.frames.find_index { f => f.tab == tab }) is .None {
+            let jpeg = std.mem.replace(mut a.tabs[i].paper, [])
+            a.frames.push(Frame { tab, jpeg })
+        }
+        return
+    }
+    a.videos[k].run = number(v, "run")
+    if op == "pause" { a.videos[k].wanted = false; return }
+    if op != "play" || !(a.videos[k].known is .Yes) { return }
+    a.videos[k].wanted = true
+    a.videos[k].still = match v.get_view("still") { .Some(b) => b.as_bool() ?? false, .None => false }
+    a.videos[k].from = std.f64.max(real(v, "from"), 0.0)
+    a.videos[k].volume = std.f64.clamp(real(v, "volume"), 0.0, 1.0)
+}
+
+/// Fit to be sent as a header: a line break would start another one.
+priv fn header(s: str) -> str {
+    for i in 0..s.len() { if s.byte(i) < 32 || s.byte(i) == 127 { return "" } }
+    if s.len() > 500 { "" } else { s.clone() }
+}
+
+/// FFmpeg fetches by itself, past the engine's rules, so the ones that matter are here again: only a
+/// page on disk may read the disk, and blocked hosts stay blocked.
+pub fn App.may_fetch(a: App, i: u64, url: str) -> bool {
+    if url.len() > 16_000 || header(url[0..url.floor_char_boundary(std.num.min(url.len(), 500))].clone()).is_empty() { return false }
+    if url.starts_with("file://") { return a.tabs[i].url.starts_with("file://") }
+    if !url.starts_with("http://") && !url.starts_with("https://") { return false }
+    !(a.shielded(i) && is_blocked(url))
+}
+
+/// Forgets a video, and its process with it.
+priv fn App.drop_video(mut a: App, tab: u64, id: u64) {
+    for v in a.videos { if v.tab == tab && v.id == id && !v.image.is_none() { a.stale.push(v.image) } }
+    a.videos.retain { v => v.tab != tab || v.id != id }
+}
+
+/// The page of `tab` is gone, and its videos too.
+pub fn App.drop_videos(mut a: App, tab: u64) {
+    for v in a.videos { if v.tab == tab && !v.image.is_none() { a.stale.push(v.image) } }
+    a.videos.retain { v => v.tab != tab }
+}
+
+pub fn App.has_videos(a: App, tab: u64) -> bool { (a.videos.find_index { v => v.tab == tab }) is .Some(_) }
+
+pub fn App.video_playing(a: App, tab: u64) -> bool { (a.videos.find_index { v => v.tab == tab && v.wanted && !v.still }) is .Some(_) }
+
+priv fn App.tell_video(mut a: App, k: u64, what: str) {
+    let (tab, id, run) = (a.videos[k].tab, a.videos[k].id, a.videos[k].run)
+    if a.at(tab) is .Some(i) { a.eval(i, .Nothing, "window[Symbol.for('seiva.video')]?.($id,$run,$what)") }
+}
+
+/// What `ffprobe` answered.
+pub fn App.video_probed(mut a: App, k: u64, text: str) {
+    let .Some(n) = natural_of(text) else { a.video_failed(k); return }
+    a.videos[k].natural = n
+    a.videos[k].known = .Yes
+    a.tell_video(k, "'meta',${n.w},${n.h},${n.seconds}")
+}
+
+pub fn App.video_failed(mut a: App, k: u64) {
+    a.videos[k].known = .Failed
+    a.videos[k].wanted = false
+    a.tell_video(k, "'fail'")
+}
+
+/// The first picture video as `ffprobe -of json` tells it, turned as it will be shown.
+pub fn natural_of(text: str) -> Option<Natural> {
+    let v = std.json.Value.parse(text) catch { _ => return .None }
+    let .Some(all) = v.get_view("streams") else { return .None }
+    let n = Natural {}
+    if v.get_view("format") is .Some(f) { n.seconds = std.num.parse_f64(field(f, "duration")) catch { _ => 0.0 } }
+    for i in 0..all.len() {
+        let .Some(s) = all.at_view(i) else { break }
+        let kind = field(s, "codec_type")
+        if kind == "audio" { n.sound = true }
+        let cover = match s.get_view("disposition") { .Some(d) => number(d, "attached_pic") == 1, .None => false }
+        if kind != "video" || cover || n.w > 0 { continue }
+        n.w = std.num.min(number(s, "width"), 16_384).to_u32()
+        n.h = std.num.min(number(s, "height"), 16_384).to_u32()
+        let rate = field(s, "avg_frame_rate").split("/")
+        if rate.len() == 2 {
+            let top = std.num.parse_f64(rate[0]) catch { _ => 0.0 }
+            let below = std.num.parse_f64(rate[1]) catch { _ => 0.0 }
+            if top > 0.0 && below > 0.0 { n.fps = std.f64.clamp(top / below, 1.0, 60.0) }
+        }
+        if s.get_view("side_data_list") is .Some(l) {
+            for k in 0..l.len() {
+                let .Some(d) = l.at_view(k) else { break }
+                let turn = if d.get_view("rotation") is .Some(r) { r.as_i64() ?? 0 } else { 0 }
+                if turn == 90 || turn == -90 || turn == 270 || turn == -270 { let w = n.w; n.w = n.h; n.h = w }
+            }
+        }
+    }
+    if n.w == 0 || n.h == 0 { .None } else { .Some(n) }
+}
+
+/// The size to decode to: no larger than the box on the screen, nor than the video.
+pub fn Video.decode_size(v: Video, scale: f32) -> (u32, u32) {
+    let (w, h) = (v.natural.w.to_f64(), v.natural.h.to_f64())
+    let box = fitted(v.place, v.fit, v.natural.w, v.natural.h)
+    let by = std.f64.min(1.0, WIDEST / std.f64.max(w, h))
+    if box.w >= 1.0 { by = std.f64.min(by, (box.w * scale).to_f64() / w) }
+    (even(w * by), even(h * by))
+}
+
+priv fn even(x: f64) -> u32 { std.num.max((x / 2.0 + 0.5).to_u32() * 2, 2) }
+
+/// Where a whole picture of `w` by `h` goes for the box `r`, as CSS's `object-fit` has it.
+priv fn fitted(r: Area, fit: Fit, w: u32, h: u32) -> Area {
+    if fit is .Fill || w == 0 || h == 0 { return r }
+    let (x, y) = (r.w / w.to_f32(), r.h / h.to_f32())
+    let by = if fit is .Cover { std.f32.max(x, y) } else { std.f32.min(x, y) }
+    let (tw, th) = (w.to_f32() * by, h.to_f32() * by)
+    Area { x: r.x + (r.w - tw) / 2.0, y: r.y + (r.h - th) / 2.0, w: tw, h: th }
+}
+
+priv fn grown(r: Area, z: f32) -> Area { Area { x: r.x * z, y: r.y * z, w: r.w * z, h: r.h * z } }
+
+/// What two boxes share. Empty when they do not meet.
+pub fn shared(p: Area, q: Area) -> Area {
+    let (x, y) = (std.f32.max(p.x, q.x), std.f32.max(p.y, q.y))
+    let w = std.f32.min(p.x + p.w, q.x + q.w) - x
+    let h = std.f32.min(p.y + p.h, q.y + q.h) - y
+    if w <= 0.0 || h <= 0.0 { Area {} } else { Area { x, y, w, h } }
+}
+
+/// The video's box within a page `page` points large, zoomed by `z`.
+pub fn Video.box(v: Video, z: f32, page: Area) -> Area { shared(grown(v.place, z), Area { w: page.w, h: page.h }) }
+
+/// The part of the newest picture to show there. The window cannot put a picture partly off its page,
+/// so what does not show is cut away.
+pub fn Video.cut(v: Video, z: f32, page: Area) -> Option<Cut> {
+    if v.w == 0 || v.h == 0 { return .None }
+    let seen = v.box(z, page)
+    let whole = fitted(grown(v.place, z), v.fit, v.natural.w, v.natural.h)
+    let r = shared(whole, seen)
+    if r.w <= 0.0 { return .None }
+    let (px, py) = (whole.w / v.w.to_f32(), whole.h / v.h.to_f32())
+    // A hair of slack keeps a whole picture whole.
+    let x = std.f32.ceil((r.x - whole.x) / px - 0.01).to_u32()
+    let y = std.f32.ceil((r.y - whole.y) / py - 0.01).to_u32()
+    let x1 = std.num.min(std.f32.ceil((r.x + r.w - whole.x) / px - 0.01).to_u32(), v.w)
+    let y1 = std.num.min(std.f32.ceil((r.y + r.h - whole.y) / py - 0.01).to_u32(), v.h)
+    if x1 <= x || y1 <= y { return .None }
+    let (w, h) = (x1 - x, y1 - y)
+    .Some(Cut { x, y, w, h, to: Area { x: std.f32.max(whole.x + x.to_f32() * px, 0.0), y: std.f32.max(whole.y + y.to_f32() * py, 0.0), w: w.to_f32() * px, h: h.to_f32() * py } })
+}
+
+/// A new picture, `at` seconds into the video. `first` of its run.
+pub fn App.video_frame(mut a: App, k: u64, at: f64, first: bool) {
+    a.videos[k].stale = true
+    if first { a.videos[k].told_ns = a.now_ns; a.tell_video(k, "'going'"); return }
+    if a.now_ns < a.videos[k].told_ns + TOLD_GAP_NS { return }
+    a.videos[k].told_ns = a.now_ns
+    a.tell_video(k, "'time',$at")
+}
+
+/// No more pictures. A still has done its work; anything else reached its end, or never began.
+pub fn App.video_over(mut a: App, k: u64, pictures: u64) {
+    if pictures == 0 && !a.videos[k].still { a.video_failed(k); return }
+    let still = a.videos[k].still
+    a.videos[k].wanted = false
+    if !still { a.tell_video(k, "'end'") }
+}
+
+/// Makes the page's picture transparent where the page of `tab` shows a video: as far as a pixel is
+/// `KEY`, so that what the page draws over it, half transparent or not, stays.
+pub fn App.punch(a: App, tab: u64, mut px: Vec<u8>, w: u32, h: u32) {
+    let .Some(i) = a.at(tab) else { return }
+    let by = a.tabs[i].size.scale
+    for v in a.videos {
+        if v.tab != tab || v.w == 0 { continue }
+        let r = shared(grown(v.place, by), Area { w: w.to_f32(), h: h.to_f32() })
+        let (x0, y0) = (r.x.to_u64(), r.y.to_u64())
+        let (x1, y1) = (std.num.min(std.f32.ceil(r.x + r.w).to_u64(), w.to_u64()), std.num.min(std.f32.ceil(r.y + r.h).to_u64(), h.to_u64()))
+        if x1 <= x0 { continue }
+        for y in y0..y1 {
+            let row = px.slice_mut((y * w.to_u64() + x0) * 4, (y * w.to_u64() + x1) * 4)
+            let at: u64 = 0
+            while at < row.len() {
+                let (r8, g8, b8) = (row[at].to_i32(), row[at + 1].to_i32(), row[at + 2].to_i32())
+                let green = g8 - std.num.max(r8, b8)
+                // JPEG leaves a little noise at both ends.
+                if green > 236 { row[at + 3] = 0 }
+                else if green > 24 {
+                    let solid = 255 - green
+                    row[at] = std.num.min(r8 * 255 / solid, 255).to_u8()
+                    row[at + 1] = std.num.min((g8 - green) * 255 / solid, 255).to_u8()
+                    row[at + 2] = std.num.min(b8 * 255 / solid, 255).to_u8()
+                    row[at + 3] = solid.to_u8()
+                }
+                at += 4
+            }
+        }
+    }
+}
+
+// What the programs are asked. The protocols are named so that a playlist cannot reach past them.
+
+priv fn add(mut to: Vec<str>, more: Vec<str>) { for x in more { to.push(x.clone()) } }
+
+/// The address as FFmpeg takes it: for a file, its path without `%20` and the like.
+priv fn address(v: Video) -> str {
+    if !v.url.starts_with("file://") { return v.url.clone() }
+    let path = ""
+    std.url.decode_segment(v.url[7..v.url.len()].clone(), mut path) catch { _ => return "file:" }
+    "file:$path"
+}
+
+priv fn add_source(mut to: Vec<str>, a: App, v: Video) {
+    if v.url.starts_with("file://") { add(mut to, ["-protocol_whitelist", "file"]); return }
+    add(mut to, ["-protocol_whitelist", "http,https,httpproxy,tcp,tls,crypto"])
+    if !v.agent.is_empty() { add(mut to, ["-user_agent", v.agent.clone()]) }
+    if v.url.starts_with("https://") { add(mut to, ["-tls_verify", "1"]) }
+    // Only the origin, and never from a secure page to an open address, as browsers do.
+    let page = match a.at(v.tab) { .Some(i) => a.tabs[i].url.clone(), .None => "" }
+    if page.starts_with("http://") || page.starts_with("https://") && v.url.starts_with("https://") {
+        let scheme = if page.starts_with("https") { "https://" } else { "http://" }
+        add(mut to, ["-referer", "$scheme${header(host_part(page[scheme.len()..page.len()].clone()))}/"])
+    }
+}
+
+pub fn probe_args(a: App, v: Video) -> Vec<str> {
+    let args: Vec<str> = ["ffprobe", "-v", "error"]
+    add_source(mut args, a, v)
+    add(mut args, ["-show_entries", "stream=codec_type,width,height,avg_frame_rate:stream_disposition=attached_pic:stream_side_data=rotation:format=duration", "-of", "json", address(v)])
+    args
+}
+
+pub fn decode_args(a: App, v: Video, w: u32, h: u32, speaker: bool) -> Vec<str> {
+    let args: Vec<str> = ["ffmpeg", "-v", "error", "-nostdin"]
+    add_source(mut args, a, v)
+    if v.from > 0.0 { add(mut args, ["-ss", "${(v.from * 1000.0).to_u64()}ms"]) }
+    if !v.still { add(mut args, ["-re"]) }
+    add(mut args, ["-i", address(v), "-map", "0:V:0", "-vf", "scale=$w:$h,fps=${v.natural.fps}"])
+    if v.still { add(mut args, ["-frames:v", "1"]) }
+    add(mut args, ["-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"])
+    if speaker && !v.still && v.natural.sound && v.volume > 0.0 {
+        // A picture takes longer to reach the screen than a sample to be heard: the sound waits for it.
+        add(mut args, ["-map", "0:a:0", "-af", "volume=${v.volume},adelay=40:all=1", "-ac", "2", "-ar", "48000", "-thread_queue_size", "1", "-f", "s16le", "pipe:4"])
+    }
+    args
+}

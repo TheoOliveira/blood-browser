@@ -17,6 +17,8 @@ pub struct Player {
     sound: bool = false
     /// It is heard once told that the first picture is there.
     voice: bool = false
+    /// How loud it was told to be.
+    loud: f64 = -1.0
     /// Which of the video's feeds it gets, and how far it got: the descriptor, or -1 once it has all.
     feed: u64 = 0
     pipe: i32 = -1
@@ -69,7 +71,13 @@ pub fn App.run_players(mut a: App, mut all: Vec<Player>, sh: ui.Window, data: st
             .Some(k) => if a.videos[k].parts { a.videos[k].wanted && a.videos[k].run == p.run } else if p.probe { a.videos[k].known is .Asked } else { a.videos[k].wanted && a.videos[k].run == p.run }
             .None => false
         }
-        if use { all.push(move p) } else { stop_player(move p) }
+        if use {
+            if p.voice { if a.video_at(p.tab, p.id) is .Some(k) { if p.loud != a.videos[k].volume {
+                p.loud = a.videos[k].volume
+                p.child.write_all(std.bytes.of_str("v${(p.loud * 1000.0).to_u64()}\n")) catch { _ => () }
+            } } }
+            all.push(move p)
+        } else { stop_player(move p) }
     }
     for k in 0..a.videos.len() {
         let (tab, id, run) = (a.videos[k].tab, a.videos[k].id, a.videos[k].run)
@@ -147,7 +155,7 @@ priv fn App.start_parts(mut a: App, mut all: Vec<Player>, k: u64, sh: ui.Window,
     for at in 0..a.videos[k].feeds.len() {
         // With nothing to show, one process makes both the sound and the pictures that tell the time.
         let sound = a.videos[k].feeds[at].sound && !a.videos[k].bare()
-        if sound && (a.videos[k].volume == 0.0 || !has_sound()) { continue }
+        if sound && !has_sound() { continue }
         let args = part_args(a.videos[k], a.videos[k].feeds[at], w, h)
         let (from, fps, rate) = (a.videos[k].from, a.videos[k].fps(), a.videos[k].rate)
         let name = "$data/video.${std.sys.Process.pid()}.$tab.$id.$run.$at"

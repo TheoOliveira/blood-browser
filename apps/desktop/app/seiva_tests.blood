@@ -713,7 +713,6 @@ test "a video is known, played, followed and ended" {
     let args = std.text.join(decode_args(a.videos[0], 640, 360, true), " ")
     assert args.contains("-ss 4500ms")
     assert args.contains("-re -i http://v.test.https.seiva:443/a.mp4")
-    assert args.contains("volume=0.5")
     a.video_frame(0, 4.5, true)
     assert said(mut a).contains("(1,2,'going')")
     a.video_over(0, 100)
@@ -813,10 +812,12 @@ test "a video on disk goes to FFmpeg by its path" {
     assert std.text.join(args, " ").contains("-protocol_whitelist file ")
 }
 
-test "a muted video has no sound, and a still is one picture" {
+test "loudness changes nothing else, and a still is one silent picture" {
     let a = with_video()
+    // Its sound is only turned down, by `voice.c`, so that it can come back at once.
     page_says(mut a, "{\"op\":\"play\",\"id\":1,\"run\":2,\"from\":0,\"still\":false,\"volume\":0}")
-    assert !std.text.join(decode_args(a.videos[0], 640, 360, true), " ").contains("pipe:4")
+    page_says(mut a, "{\"op\":\"loud\",\"id\":1,\"run\":2,\"volume\":0.5}")
+    assert a.videos[0].volume == 0.5 && a.videos[0].run == 2 && a.videos[0].wanted
     page_says(mut a, "{\"op\":\"play\",\"id\":1,\"run\":3,\"from\":0,\"still\":true,\"volume\":1}")
     let args = std.text.join(decode_args(a.videos[0], 640, 360, true), " ")
     assert args.contains("-frames:v 1") && !args.contains("pipe:4") && !args.contains("-re ")
@@ -943,9 +944,8 @@ test "sound alone tells the time by pictures of itself, and speed leaves its pit
     assert a.videos[0].bare()
     page_says(mut a, "{\"op\":\"play\",\"id\":1,\"run\":2,\"from\":0,\"still\":false,\"volume\":1,\"rate\":0.25}")
     let args = std.text.join(decode_args(a.videos[0], 2, 2, true), " ")
-    assert args.contains("showwaves") && args.contains("atempo=0.5,atempo=0.5,") && args.contains("pipe:4") && !args.contains("-re ")
-    a.videos[0].volume = 0.0
-    assert !std.text.join(decode_args(a.videos[0], 2, 2, true), " ").contains("pipe:4")
+    assert args.contains("showwaves") && args.contains("atempo=0.5,atempo=0.5") && args.contains("pipe:4") && !args.contains("-re ")
+    assert !std.text.join(decode_args(a.videos[0], 2, 2, false), " ").contains("pipe:4")
     let b = with_video()
     page_says(mut b, "{\"op\":\"play\",\"id\":1,\"run\":2,\"from\":0,\"still\":false,\"volume\":1,\"rate\":2}")
     // As many pictures a second on the screen as before.

@@ -137,7 +137,8 @@ const start = s => {
   tell('play', s, { from: s.time, still: s.paused, ...how(s) });
 };
 const speed = el => Math.min(16, Math.max(0.0625, el.playbackRate || 1));
-const how = s => ({ volume: s.el.muted ? 0 : s.el.volume, rate: s.rate });
+const volume = s => s.el.muted ? 0 : s.el.volume;
+const how = s => ({ volume: volume(s), rate: s.rate });
 const soon = s => { clearTimeout(s.later); s.later = setTimeout(() => start(s), 80) };
 
 const show = s => {
@@ -303,7 +304,7 @@ const kept = (name, then) => {
   Object.defineProperty(P, name, { configurable: true, enumerable: true, get() { return old.get.call(this) },
     set(v) { if (name === 'playbackRate' && (v < 0 || v && v < 0.0625 || v > 16)) throw oops('NotSupportedError', 'Unsupported speed'); const was = this[name]; old.set.call(this, v); if (this[name] !== was) then(this, known.get(this)) } });
 };
-for (const n of ['volume', 'muted']) kept(n, (el, s) => { if (s && s.url && !s.paused) soon(s) });
+for (const n of ['volume', 'muted']) kept(n, (el, s) => { if (s && s.url) tell('loud', s, { volume: volume(s) }) });
 kept('playbackRate', (el, s) => {
   setTimeout(() => el.dispatchEvent(new Event('ratechange')));
   if (s && s.url && !s.paused) soon(s);
@@ -397,6 +398,7 @@ pub fn App.video_said(mut a: App, i: u64, text: str, context: u64) {
         a.videos[k].feeds[at].done = flag(v, "done")
         return
     }
+    if op == "loud" { a.videos[k].volume = std.f64.clamp(real(v, "volume"), 0.0, 1.0); return }
     if op == "place" {
         let to = Area { x: real(v, "x").to_f32(), y: real(v, "y").to_f32(), w: real(v, "w").to_f32(), h: real(v, "h").to_f32() }
         let fit: Fit = match field(v, "fit") { "cover" => .Cover, "fill" => .Fill, _ => .Contain }
@@ -704,17 +706,17 @@ pub fn part_args(v: Video, f: Feed, w: u32, h: u32) -> Vec<str> {
 
 /// What happens to the sound: another speed leaves its pitch alone.
 priv fn Video.tune(v: Video) -> str {
-    let out = "volume=${v.volume}"
-    if v.rate == 1.0 { return out }
+    if v.rate == 1.0 { return "anull" }
+    let out = ""
     // The filter goes down to a half at a time.
     let left = v.rate
-    while left < 0.5 { out = "atempo=0.5,$out"; left /= 0.5 }
-    "atempo=$left,$out"
+    while left < 0.5 { out = "${out}atempo=0.5,"; left /= 0.5 }
+    "${out}atempo=$left"
 }
 
 /// Sound alone, and pictures of it that nobody sees.
 priv fn add_bare(mut to: Vec<str>, v: Video, first: str, speaker: bool) {
-    let heard = speaker && !v.still && v.volume > 0.0
+    let heard = speaker && !v.still
     let pictures = "showwaves=s=2x2:r=$BARE_FPS,format=rgba[v]"
     add(mut to, ["-filter_complex", if heard { "[0:a:0]$first,asplit[o][b];[b]$pictures;[o]${v.tune()}[s]" } else { "[0:a:0]$first,$pictures" }, "-map", "[v]"])
     if v.still { add(mut to, ["-frames:v", "1"]) }
@@ -733,7 +735,7 @@ pub fn decode_args(v: Video, w: u32, h: u32, speaker: bool) -> Vec<str> {
     add(mut args, ["-map", "0:V:0", "-vf", "scale=$w:$h,fps=${v.fps()}"])
     if v.still { add(mut args, ["-frames:v", "1"]) }
     add(mut args, ["-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"])
-    if speaker && !v.still && v.natural.sound && v.volume > 0.0 {
+    if speaker && !v.still && v.natural.sound {
         add(mut args, ["-map", "0:a:0", "-af", v.tune(), "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:4"])
     }
     args

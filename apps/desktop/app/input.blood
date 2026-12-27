@@ -57,6 +57,10 @@ pub fn App.shortcut(mut a: App, key: i32, mods: u32) -> bool {
         return false
     }
     if m == SHIFT && key == ui.engine.HOST_KEY_ENTER && a.bar is .None && a.find is .Some(_) { a.seek(-1); return true }
+    // Keys that type nothing work in the middle of a text too.
+    if m == 0 && key >= ui.engine.HOST_KEY_F1 && key <= ui.engine.HOST_KEY_F12 {
+        if a.act_for(key, m) is .Some(act) { a.act(act); return true }
+    }
     if m == 0 && a.typing() {
         if key == ui.engine.HOST_KEY_ENTER {
             if a.settings { return true }

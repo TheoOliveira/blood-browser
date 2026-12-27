@@ -550,6 +550,8 @@ pub fn App.pane_at(a: App, x: f32, y: f32) -> Option<u64> {
 // The command bar.
 
 pub fn App.open_bar(mut a: App, purpose: BarUse) {
+    a.settings = false
+    a.sheet = .None
     let field = ui.TextField {}
     if purpose is .Address {
         let .Some(i) = a.current() else { a.open_bar(.NewTab); return }

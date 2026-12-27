@@ -92,7 +92,7 @@ pub fn App.load_from(text: str) -> Option<App> {
     for v in s.history { a.history.push(Visit { url: v.url.clone(), title: v.title.clone(), count: v.count }) }
     for z in s.zooms { if z.percent >= 30 && z.percent <= 300 { a.zooms.push(Zoom { host: z.host.clone(), percent: z.percent }) } }
     for r in s.rules { if is_permit(r.name) && origin_of(r.origin) == r.origin && !r.origin.is_empty() { a.rules.push(Rule { origin: r.origin.clone(), name: r.name.clone(), allow: r.allow }) } }
-    for k in s.keys { if k.key > 0 && k.key < 70_000 && k.mods < 16 { let _ = a.bind(k.act, k.key.to_i32(), k.mods.to_u32()) } }
+    a.load_keys([Binding { name: k.act.clone(), key: k.key.to_i32(), mods: k.mods.to_u32() } for k in s.keys if k.key > 0 && k.key < 70_000 && k.mods < 16])
     a.unsaved = false
     .Some(move a)
 }

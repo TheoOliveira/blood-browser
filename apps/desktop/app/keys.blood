@@ -89,6 +89,23 @@ pub fn App.bind(mut a: App, name: str, key: i32, mods: u32) -> str {
     ""
 }
 
+/// The user's keys from the session. They are looked at together: one may have what another came with.
+pub fn App.load_keys(mut a: App, keys: Vec<Binding>) {
+    let all = shortcuts()
+    for b in keys {
+        if !(all.any { s => s.name == b.name }) || !unfit(b.key, b.mods).is_empty() || (a.keys.any { o => o.name == b.name }) { continue }
+        a.keys.push(b.clone())
+    }
+    // A file changed by hand may give one key to two acts. Then all go back to what they were.
+    let taken: Vec<(i32, u32)> = []
+    let twice = false
+    for s in all {
+        let .Some(b) = a.binding(s.act) else { continue }
+        if (taken.any { t => t.0 == b.key && t.1 == b.mods }) { twice = true } else { taken.push((b.key, b.mods)) }
+    }
+    if twice { a.keys.clear() }
+}
+
 /// The key pressed while the settings wait for one. Escape gives up, and Backspace brings the first one back.
 pub fn App.caught(mut a: App, act: Act, key: i32, mods: u32) {
     a.catching = .None

@@ -992,3 +992,30 @@ test "a name being written ends when its field goes away" {
     assert a.shortcut('s', CTRL)
     assert !a.typing()
 }
+
+test "keys that traded places come back so, and a clash brings the first ones" {
+    let a = App.new()
+    assert a.bind("new-tab", 'b', CTRL) == ""
+    assert a.bind("address", 't', CTRL) == ""
+    assert a.bind("new-tab", 'k', CTRL) == ""
+    let .Some(b) = App.load_from(a.save()) else { assert false; return }
+    assert b.act_for('t', CTRL) == .Some(.Address) && b.act_for('k', CTRL) == .Some(.NewTab)
+    let c = App.new()
+    c.load_keys([Binding { name: "pin", key: 'k', mods: CTRL }, Binding { name: "find", key: 'k', mods: CTRL }])
+    assert c.keys.is_empty()
+}
+
+test "function keys work while typing, and the bar comes in front of the settings" {
+    let a = three()
+    a.open_bar(.NewTab)
+    assert a.shortcut(ui.engine.HOST_KEY_F11, 0)
+    assert a.fullscreen && a.bar is .Some(_)
+    a.bar = .None
+    a.act(.Settings)
+    assert a.shortcut('t', CTRL)
+    assert !a.settings
+    type_in(mut a, "d.test")
+    a.suggest()
+    assert a.shortcut(ui.engine.HOST_KEY_ENTER, 0)
+    assert a.tabs[a.tabs.len() - 1].url == "https://d.test"
+}

@@ -3,13 +3,13 @@ name: PR tests
 # Run every test gate for every pull-request revision, without path filters.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
   merge_group:
 
-# Only cancel duplicate runs of the same tested ref and merge SHA. An old
-# revision rerun must not cancel the required check for the current revision.
+# A new revision replaces the run of the previous one. The jobs themselves share one queue for the whole
+# repository (the concurrency of each job below), so only one test job runs at a time.
 concurrency:
-  group: pr-tests-${{ github.ref }}-${{ github.sha }}
+  group: pr-tests-${{ github.ref }}
   cancel-in-progress: true
 
 # Fork PRs run with GitHub's read-only token.  Do not add secrets, caches, or
@@ -21,6 +21,9 @@ jobs:
   integration:
     runs-on: ubuntu-24.04
     name: Build and integration tests
+    concurrency: &one_at_a_time
+      group: test-queue
+      queue: max
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
@@ -86,6 +89,7 @@ jobs:
   validate:
     runs-on: ubuntu-24.04
     name: ${{ matrix.kind == 'check' && 'Workspace check' || 'Unit tests' }}
+    concurrency: *one_at_a_time
     timeout-minutes: 45 # Unit tests take 12 to more than 20 minutes on a hosted runner.
     strategy:
       fail-fast: false

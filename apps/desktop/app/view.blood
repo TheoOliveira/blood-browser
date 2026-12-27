@@ -3,7 +3,7 @@ namespace seiva
 
 @derive(Copy, Eq)
 pub enum Act { NewTab, Address, Back, Forward, Reload, Stop, Sidebar, Split, AddSpace, Rename, Recolor, CloseBar, Accept, Refuse
-    Find, FindNext, FindBack, CloseFind, CloseMenu, Pdf, Elsewhere, Downloads, Secret, RemoveSpace, ClearHistory, ClearCookies, Trust, Blocking, Site, Marks, ImportMarks, ChooseMarks, ClearMarks, Engine { at: u64 } }
+    Find, FindNext, FindBack, CloseFind, CloseMenu, Pdf, Elsewhere, Downloads, Secret, RemoveSpace, ClearHistory, ClearCookies, Trust, Blocking, Site, Certificate, CloseSheet, NewFolder, Narrow, Marks, ImportMarks, ChooseMarks, ClearMarks, Engine { at: u64 } }
 
 pub enum Msg {
     Do { act: Act }
@@ -14,6 +14,9 @@ pub enum Msg {
     Choose { row: u64 }
     Typed { change: ui.FieldChange }
     Named { name: str }
+    Fold { folder: u64 }
+    FolderNamed { name: str }
+    Widen { kind: ui.DragKind, x: f32 }
     Replied { text: str }
     Sought { text: str }
     Pick { at: u64 }
@@ -49,7 +52,7 @@ priv fn type_of(size: f32, face: u8, color: ui.Color) -> ui.Style {
 }
 
 @derive(Copy, Eq)
-priv enum Glyph { Plus, Cross, Left, Right, Reload, Panel, Columns, Search, Spin, Up, Down, Mask, Bolt, Lock, Alert, Page, Star, Tune }
+priv enum Glyph { Plus, Cross, Left, Right, Reload, Panel, Columns, Search, Spin, Up, Down, Mask, Bolt, Lock, Alert, Page, Star, Tune, Folder, Unfolded }
 
 priv fn glyph(mut v: ui.View<Msg>, key: str, g: Glyph, size: f32, color: ui.Color) {
     v.canvas(key, ui.Size { w: size, h: size }) { mut c, _t =>
@@ -130,6 +133,15 @@ priv fn glyph(mut v: ui.View<Msg>, key: str, g: Glyph, size: f32, color: ui.Colo
                 c.line(at(14.0, 11.0, s), at(8.0, 11.0, s), st)
                 c.arc(at(5.5, 11.0, s), 2.2 * s, 0.0, 6.2831, st)
             }
+            .Folder | .Unfolded => {
+                c.line(at(2.0, 4.0, s), at(6.5, 4.0, s), st)
+                c.line(at(6.5, 4.0, s), at(8.0, 5.8, s), st)
+                c.line(at(8.0, 5.8, s), at(14.0, 5.8, s), st)
+                c.line(at(14.0, 5.8, s), at(14.0, 13.0, s), st)
+                c.line(at(14.0, 13.0, s), at(2.0, 13.0, s), st)
+                c.line(at(2.0, 13.0, s), at(2.0, 4.0, s), st)
+                if g is .Unfolded { c.line(at(2.0, 8.4, s), at(14.0, 8.4, s), st) }
+            }
             .Star => {
                 let tips: [(f32, f32); 10] = [(8.0, 2.0), (9.8, 6.0), (14.0, 6.4), (10.8, 9.3), (11.8, 13.6), (8.0, 11.3), (4.2, 13.6), (5.2, 9.3), (2.0, 6.4), (6.2, 6.0)]
                 for k in 0..tips.len() { let (p, q) = (tips[k], tips[(k + 1) % tips.len()]); c.line(at(p.0, p.1, s), at(q.0, q.1, s), st) }
@@ -186,9 +198,10 @@ priv fn badge(a: App, mut v: ui.View<Msg>, t: Tab, size: f32) {
 }
 
 priv fn tab_row(a: App, mut v: ui.View<Msg>, t: Tab, current: bool, shown: bool) {
+    let inset: f32 = if t.folder != 0 { FOLDED } else { 0.0 }
     let st = v.style(ui.Style {
         radius: 9.0
-        pad: ui.Insets { left: 9.0, top: 0.0, right: 5.0, bottom: 0.0 }
+        pad: ui.Insets { left: 9.0 + inset, top: 0.0, right: 5.0, bottom: 0.0 }
         bg: .Some(ink(if current { 0.2 } else if shown { 0.11 } else { 0.0 }))
         hover_bg: .Some(ink(if current { 0.2 } else { 0.09 }))
         clip_children: true
@@ -198,7 +211,7 @@ priv fn tab_row(a: App, mut v: ui.View<Msg>, t: Tab, current: bool, shown: bool)
         v.on_click(.Select { tab: t.id })
         v.on_drag { ev => .Some(.Drag { tab: t.id, kind: ev.kind, x: ev.x, y: ev.y }) }
         badge(a, mut v, t, 16.0)
-        let room = SIDEBAR_W - 20.0 - 16.0 - 14.0 - 9.0 - 9.0 - 22.0
+        let room = a.side() - 20.0 - 16.0 - 14.0 - 9.0 - 9.0 - 22.0 - inset
         let f = v.style(ui.Style { clip_children: true, ..type_of(13.0, if current { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, ink(if t.life is .Asleep { 0.62 } else { 0.95 })) })
         v.text_box("name", fit(mut v, t.name(), room, 13.0), .Fixed { pt: room }, .Hug, f)
         let x = v.style(ui.Style { radius: 6.0, opacity: if current { 0.8 } else { 0.35 }, hover_opacity: .Some(1.0), hover_bg: .Some(ink(0.16)) })
@@ -229,19 +242,20 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let bg = v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(p.from, 1.0), to: ui.Color.from_rgb(p.to, 1.0), vertical: true }), bg: .Some(ui.Color.from_rgb(p.to, 1.0)) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: bg }) { mut v =>
         v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            if a.sidebar { sidebar(a, mut v) } else { v.spacer("edge", .Fixed { pt: MARGIN }, .Fixed { pt: 1.0 }) }
+            if a.sidebar { sidebar(a, mut v); edge(a, mut v) } else { v.spacer("edge", .Fixed { pt: MARGIN }, .Fixed { pt: 1.0 }) }
             pages(a, mut v, p)
         }
         if a.drag is .Some(d) { if d.moving { drag_view(a, d, mut v, p) } }
         if a.menu is .Some(m) { menu_view(m, mut v) }
+        if a.explaining() is .Some(i) { sheet_view(a.tabs[i], mut v, p) }
         if a.bar is .Some(b) { bar_view(a, b, mut v, p) }
         if !a.toast.is_empty() { toast(a, mut v) }
     }
 }
 
 priv fn sidebar(a: App, mut v: ui.View<Msg>) {
-    let st = v.style(ui.Style { pad: ui.Insets.all(10.0) })
-    v.col("side", ui.Box { w: .Fixed { pt: SIDEBAR_W }, h: .Fill, gap: 8.0, style: st }) { mut v =>
+    let st = v.style(ui.Style { pad: ui.Insets { left: 10.0, top: 10.0, right: 10.0 - EDGE, bottom: 10.0 } })
+    v.col("side", ui.Box { w: .Fixed { pt: a.side() - EDGE }, h: .Fill, gap: 8.0, style: st }) { mut v =>
         let cur = a.current()
         let loading = match cur { .Some(i) => a.tabs[i].loading, .None => false }
         v.row("tools", ui.Box { gap: 2.0, align: .Center }) { mut v =>
@@ -268,12 +282,13 @@ priv fn sidebar(a: App, mut v: ui.View<Msg>) {
             } else { glyph(mut v, "find", g, 13.0, color) }
             let text = match cur { .Some(i) => if a.tabs[i].url == "about:blank" { "Nova aba" } else { host_of(a.tabs[i].url) }, .None => "Buscar ou digitar URL" }
             let f = v.style(type_of(13.0, ui.FACE_REGULAR, ink(if cur is .Some(_) { 0.95 } else { 0.6 })))
-            v.text("url", fit(mut v, text, 170.0, 13.0), f)
+            v.text("url", fit(mut v, text, a.side() - 74.0, 13.0), f)
         }
         favorites(a, mut v)
         v.scroll("tabs", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
             space_title(a, mut v)
-            for t in a.tabs { if t.shelf is .Pinned && t.space == a.space { tab_row(a, mut v, t, is_current(a, t.id), a.shows(t.id)) } }
+            for f in a.folders { if f.space == a.space { folder_view(a, mut v, f) } }
+            for t in a.tabs { if t.shelf is .Pinned && t.space == a.space && t.folder == 0 { tab_row(a, mut v, t, is_current(a, t.id), a.shows(t.id)) } }
             let line = v.style(ui.Style { bg: .Some(ink(0.14)) })
             v.col("gap", ui.Box { h: .Fixed { pt: 13.0 }, justify: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v => v.rect("line", ui.Box { h: .Fixed { pt: 1.0 }, style: line }) }
             let fresh = v.style(ui.Style { radius: 9.0, pad: ui.Insets.xy(9.0, 0.0), hover_bg: .Some(ink(0.09)), bg: .Some(ink(0.0)) })
@@ -294,6 +309,48 @@ priv fn sidebar(a: App, mut v: ui.View<Msg>) {
     }
 }
 
+/// The sidebar's right edge, for dragging.
+priv const EDGE: f32 = 6.0
+/// How far the tabs of a folder are set in.
+priv const FOLDED: f32 = 16.0
+
+priv fn edge(a: App, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(ink(if a.widening { 0.3 } else { 0.0 })), hover_bg: .Some(ink(0.18)), radius: 3.0 })
+    v.col("edge", ui.Box { w: .Fixed { pt: EDGE }, h: .Fill, style: st }) { mut v => v.on_drag { ev => .Some(.Widen { kind: ev.kind, x: ev.x }) } }
+}
+
+pub fn App.on_edge(a: App, h: Hand) -> bool {
+    a.sidebar && a.bar is .None && a.menu is .None && a.explaining() is .None && !a.dragging() && h.x >= a.side() - EDGE && h.x < a.side()
+}
+
+priv fn folder_view(a: App, mut v: ui.View<Msg>, f: Folder) {
+    let aimed = match a.drag { .Some(d) => d.spot == Spot.Folder { id: f.id }, .None => false }
+    let st = v.style(ui.Style { radius: 9.0, pad: ui.Insets { left: 9.0, top: 0.0, right: 9.0, bottom: 0.0 }, bg: .Some(ink(if aimed { 0.3 } else { 0.0 })), hover_bg: .Some(ink(0.09)), clip_children: true })
+    v.row_at("folder", f.id, ui.Box { h: .Fixed { pt: 34.0 }, gap: 9.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.Fold { folder: f.id })
+        glyph(mut v, "g", if f.open { Glyph.Unfolded } else { Glyph.Folder }, 16.0, ink(0.75))
+        let s = v.style(type_of(13.0, ui.FACE_MEDIUM, ink(0.85)))
+        if a.naming == f.id {
+            v.field("name", "Nome da pasta", f.name, ui.FieldSpec { h: .Fixed { pt: 26.0 }, font: .Some(ui.Font.sized(13.0, ui.FACE_MEDIUM)), style: s }) { move name => Msg.FolderNamed { name } }
+        } else {
+            v.text("t", fit(mut v, f.name, a.side() - 100.0, 13.0), s)
+            v.space()
+            let held: u64 = 0
+            for t in a.tabs { if t.folder == f.id { held += 1 } }
+            let n = v.style(type_of(12.0, ui.FACE_REGULAR, ink(0.5)))
+            v.text("n", "$held", n)
+        }
+    }
+    for t in a.tabs { if t.folder == f.id && (f.open || a.shows(t.id)) { tab_row(a, mut v, t, is_current(a, t.id), a.shows(t.id)) } }
+}
+
+/// The folder whose row `id` is.
+pub fn App.folder_of(a: App, id: ui.Id) -> Option<u64> {
+    let list = ui.key("root").child("body").child("side").child("tabs")
+    for f in a.folders { if list.child("folder").index(f.id) == id { return .Some(f.id) } }
+    .None
+}
+
 /// Whether what goes to and from `url` can be read or changed on the way.
 pub fn is_exposed(url: str) -> bool {
     if !url.starts_with("http://") { return false }
@@ -310,7 +367,7 @@ priv fn downloads(a: App, mut v: ui.View<Msg>) {
             v.row_at("download", i, ui.Box { h: .Fixed { pt: 44.0 }, gap: 9.0, align: .Center, style: st }) { mut v =>
                 v.on_click(.OpenDownload { at: i })
                 glyph(mut v, "g", if d.state is .Running { Glyph.Spin } else if d.state is .Done { Glyph.Page } else { Glyph.Alert }, 16.0, ink(0.8))
-                let room = SIDEBAR_W - 20.0 - 16.0 - 14.0 - 9.0 - 9.0 - 22.0
+                let room = a.side() - 20.0 - 16.0 - 14.0 - 9.0 - 9.0 - 22.0
                 v.col("text", ui.Box { w: .Fixed { pt: room }, gap: 1.0 }) { mut v =>
                     let f = v.style(type_of(12.5, ui.FACE_REGULAR, ink(0.95)))
                     let n = v.style(type_of(11.0, ui.FACE_REGULAR, ink(0.55)))
@@ -336,7 +393,7 @@ priv fn favorites(a: App, mut v: ui.View<Msg>) {
     for i in 0..a.tabs.len() { if a.tabs[i].shelf is .Favorite { ids.push(i) } }
     if ids.is_empty() { return }
     let across: u64 = 4
-    let w = (SIDEBAR_W - 20.0 - 6.0 * 3.0) / 4.0
+    let w = (a.side() - 20.0 - 6.0 * 3.0) / 4.0
     v.col("favorites", ui.Box { gap: 6.0 }) { mut v =>
         for r in 0..(ids.len() + across - 1) / across {
             v.row_at("line", r, ui.Box { gap: 6.0 }) { mut v =>
@@ -370,7 +427,7 @@ priv fn space_title(a: App, mut v: ui.View<Msg>) {
         } else {
             v.row("title", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center }) { mut v =>
                 v.on_click(.Do { act: .Rename })
-                v.text("t", fit(mut v, s.name, 160.0, 12.0), f)
+                v.text("t", fit(mut v, s.name, a.side() - 84.0, 12.0), f)
             }
         }
     }
@@ -574,7 +631,7 @@ priv fn drag_view(a: App, d: Drag, mut v: ui.View<Msg>, p: Palette) {
 pub fn App.aim_in(mut a: App, w: ui.Scene<Msg>) {
     if !a.dragging() { return }
     let side = ui.key("root").child("body").child("side")
-    let l = Layout {}
+    let l = Layout { w: a.side() }
     let tiles: u64 = 0
     for t in a.tabs {
         if !(t.shelf is .Favorite) { continue }
@@ -584,8 +641,9 @@ pub fn App.aim_in(mut a: App, w: ui.Scene<Msg>) {
     for id in a.order() {
         let .Some(i) = a.at(id) else { continue }
         if a.tabs[i].shelf is .Favorite { continue }
-        l.slots.push(Slot { tab: id, shelf: a.tabs[i].shelf, r: area_of(w, side.child("tabs").child("tab").index(id)) })
+        l.slots.push(Slot { tab: id, shelf: a.tabs[i].shelf, folder: a.tabs[i].folder, r: area_of(w, side.child("tabs").child("tab").index(id)) })
     }
+    for f in a.folders { if f.space == a.space { l.folders.push(Slot { tab: 0, shelf: .Pinned, folder: f.id, r: area_of(w, side.child("tabs").child("folder").index(f.id)) }) } }
     // With no tiles yet, the name of the space makes room for the first.
     if tiles > 0 { l.favorites = area_of(w, side.child("favorites")) } else {
         let (name, list) = (area_of(w, side.child("tabs").child("space")), area_of(w, side.child("tabs")))
@@ -656,6 +714,37 @@ pub fn App.tab_of(a: App, id: ui.Id) -> Option<u64> {
     .None
 }
 
+/// What is known of the connection to the site in `t`.
+priv fn sheet_view(t: Tab, mut v: ui.View<Msg>, p: Palette) {
+    let veil = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 0.45)), overlay: true })
+    v.col("sheet", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: veil }) { mut v =>
+        v.on_click(.Do { act: .CloseSheet })
+        let card = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x26262b, 1.0)), radius: 14.0, pad: ui.Insets.all(20.0), border_w: 1.0, border: .Some(ink(0.1)), overlay: true })
+        v.col("card", ui.Box { w: .Fixed { pt: 460.0 }, gap: 12.0, style: card }) { mut v =>
+            let safe = t.url.starts_with("https://")
+            v.row("head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                glyph(mut v, "g", if safe { Glyph.Lock } else { Glyph.Alert }, 18.0, if safe { ink(0.9) } else { ui.Color.from_rgb(0xffb35c, 1.0) })
+                let f = v.style(type_of(16.0, ui.FACE_SEMIBOLD, ink(0.96)))
+                v.text("host", fit_end(mut v, host_of(t.url), 380.0, 16.0), f)
+            }
+            let body = v.style(type_of(13.0, ui.FACE_REGULAR, ink(0.75)))
+            v.text_box("what", t.connection(), .Fill, .Hug, body)
+            if t.cert() is .Some(c) {
+                let rows = c.lines()
+                for i in 0..rows.len() {
+                    v.row_at("line", i, ui.Box { gap: 12.0 }) { mut v =>
+                        let l = v.style(type_of(13.0, ui.FACE_REGULAR, ink(0.55)))
+                        let f = v.style(type_of(13.0, ui.FACE_REGULAR, ink(0.95)))
+                        v.text_box("label", rows[i].0, .Fixed { pt: 104.0 }, .Hug, l)
+                        v.text_box("value", rows[i].1, .Fixed { pt: 300.0 }, .Hug, f)
+                    }
+                }
+            }
+            v.row("buttons", ui.Box { justify: .End }) { mut v => push(mut v, "ok", "Fechar", true, p.accent, .Do { act: .CloseSheet }) }
+        }
+    }
+}
+
 priv fn dialog(t: Tab, d: Dialog, mut v: ui.View<Msg>, p: Palette) {
     let veil = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 0.45)), overlay: true, radius: 10.0 })
     v.col("veil", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: veil }) { mut v =>
@@ -684,6 +773,7 @@ pub const BAR_W: f32 = 620.0
 pub fn App.field(a: App) -> Option<ui.Id> {
     if a.bar is .Some(_) { return .Some(bar_field()) }
     if a.renaming { return .Some(name_field()) }
+    if a.naming != 0 { return .Some(ui.key("root").child("body").child("side").child("tabs").child("folder").index(a.naming).child("name")) }
     if a.find is .Some(f) { if a.shows(f.tab) { return .Some(ui.key("root").child("body").child("pages").child("page").index(f.tab).child("finding").child("find").child("text")) } }
     let .Some(i) = a.current() else { return .None }
     let .Some(d) = a.tabs[i].dialog else { return .None }
@@ -781,6 +871,13 @@ pub fn on(mut a: App, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             }
         }
         .Named { name } => { let s = a.space; a.spaces[s].name = name; a.unsaved = true }
+        .Fold { folder } => a.fold(folder)
+        .FolderNamed { name } => a.name_folder(name)
+        .Widen { kind, x } => match kind {
+            .Start => a.widening = true
+            .Move => if a.widening { a.widen(x + EDGE / 2.0) }
+            .End | .Cancel => a.widening = false
+        }
         .Replied { text } => {
             if a.current() is .Some(i) {
                 if a.tabs[i].dialog is .Some(d) { let kind = d.kind.clone(); let ask = d.text.clone(); a.tabs[i].dialog = .Some(Dialog { kind, text: ask, reply: text }) }
@@ -815,6 +912,10 @@ pub fn App.act(mut a: App, act: Act) {
         .Secret => a.open_bar(.Secret)
         .Trust => a.trust()
         .Site => a.site_menu()
+        .Certificate => a.explain()
+        .CloseSheet => a.sheet = .None
+        .NewFolder => a.new_folder(0)
+        .Narrow => { a.widen(SIDEBAR_W); a.sidebar = true }
         .Marks => a.open_marks()
         .ImportMarks => a.errands.push(.ImportMarks)
         .ChooseMarks => a.errands.push(.ChooseMarks)

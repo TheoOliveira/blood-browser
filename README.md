@@ -150,6 +150,8 @@ Se `seiva` não for encontrado, ponha `~/.local/bin` no seu `PATH`. Com o Seiva 
 | Janela | |
 | --- | --- |
 | <kbd>Ctrl</kbd> <kbd>S</kbd> | mostrar ou esconder a barra lateral |
+| <kbd>F11</kbd> | tela cheia |
+| <kbd>Ctrl</kbd> <kbd>,</kbd> | ajustes, onde quase todos estes atalhos podem ser trocados |
 | <kbd>Ctrl</kbd> <kbd>\\</kbd> | dividir a tela |
 | <kbd>Alt</kbd> <kbd>1</kbd> … <kbd>9</kbd> | trocar de espaço |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>N</kbd> | novo espaço |
@@ -160,7 +162,7 @@ Se `seiva` não for encontrado, ponha `~/.local/bin` no seu `PATH`. Com o Seiva 
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>C</kbd>, <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>V</kbd> | copiar e colar |
 | <kbd>Ctrl</kbd> e clique | abrir o link em uma aba |
 
-Dentro de um terminal, `Ctrl` com uma letra é do shell. Os atalhos da janela com <kbd>T</kbd>, <kbd>W</kbd>, <kbd>L</kbd>, <kbd>S</kbd>, <kbd>D</kbd>, <kbd>F</kbd> e <kbd>\\</kbd> pedem ali também o <kbd>Shift</kbd>: `Ctrl+Shift+W` fecha a aba.
+Dentro de um terminal, `Ctrl` com uma letra é do shell. Os atalhos da janela com <kbd>T</kbd>, <kbd>W</kbd>, <kbd>L</kbd>, <kbd>S</kbd>, <kbd>D</kbd>, <kbd>F</kbd> e <kbd>\\</kbd> pedem ali também o <kbd>Shift</kbd>: `Ctrl+Shift+W` fecha a aba. Se você trocar um deles, vale a mesma regra.
 
 | Página | |
 | --- | --- |

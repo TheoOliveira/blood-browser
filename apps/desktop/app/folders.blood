@@ -39,6 +39,12 @@ pub fn App.named_folder(mut a: App) {
     for f in mut a.folders { if f.name.trim().is_empty() { f.name = "Pasta" } }
 }
 
+/// Whatever name was being written is done: its field is going away, and the keyboard goes back to the page.
+pub fn App.end_names(mut a: App) {
+    a.renaming = false
+    if a.naming != 0 { a.named_folder() }
+}
+
 /// Undoes a folder. Its tabs stay pinned where they are.
 pub fn App.drop_folder(mut a: App, folder: u64) {
     for t in mut a.tabs { if t.folder == folder { t.folder = 0 } }

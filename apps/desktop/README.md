@@ -13,7 +13,7 @@ Instale antes os pacotes, o motor e o compilador, como no README da raiz.
 ./build.sh install    # compila e instala em ~/.local (ou em --prefix DIR)
 ```
 
-Na primeira vez, `build.sh` baixa em `pkg/` os pacotes `ui`, `image`, `abi`, `pty`, `vt` e `verify` do Blood, no mesmo commit do compilador, e aplica dois remendos. `buttons.patch` faz a janela receber os botões direito e do meio do mouse, que o `ui` ignora. `terminal.patch` traduz o terminal e lhe tira a parte que fala com servidores. `pkg/` não vai para o git.
+Na primeira vez, `build.sh` baixa em `pkg/` os pacotes `ui`, `image`, `abi`, `pty`, `vt` e `verify` do Blood, no mesmo commit do compilador, e aplica dois remendos. `buttons.patch` faz a janela receber os botões direito e do meio do mouse, que o `ui` ignora, e o F11, que o `ui` guarda para si. `terminal.patch` traduz o terminal e lhe tira a parte que fala com servidores. `pkg/` não vai para o git.
 
 ## Variáveis
 
@@ -38,6 +38,8 @@ SEIVA_DATA=$(mktemp -d) out/seiva exemplo.com
 | `input.blood` | atalhos, e teclado e mouse levados à página |
 | `drag.blood` | arrastar abas |
 | `folders.blood` | as pastas de abas fixadas |
+| `settings.blood` | a tela de ajustes |
+| `keys.blood` | os atalhos, e como trocá-los |
 | `cert.blood` | a conexão e o certificado do site, para mostrar |
 | `permits.blood` | o que cada site pode: localização e notificações |
 | `marks.blood` | favoritos importados |

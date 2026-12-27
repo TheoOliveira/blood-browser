@@ -228,7 +228,7 @@ test "a hidden page sleeps after half an hour, unless someone typed in it" {
     assert a.tabs[2].life is .Live
 }
 
-test "shortcuts" {
+test "shortcuts open, close and show" {
     let a = three()
     assert a.shortcut('s', 1)
     assert !a.sidebar
@@ -875,6 +875,34 @@ test "in a terminal Ctrl is the shell's, and with Shift the window's" {
     assert typed_to(mut a, 0) == ""
 }
 
+test "the user's shortcuts hold in a terminal, and programs keep the keys left" {
+    let a = with_terminal()
+    let _ = typed_to(mut a, 0)
+    assert press(mut a, ui.engine.HOST_KEY_F5, 0)
+    assert press(mut a, ui.engine.HOST_KEY_LEFT, ALT)
+    assert !typed_to(mut a, 0).is_empty()
+    assert a.bind("sidebar", 'b', CTRL) == ""
+    let side = a.sidebar
+    assert press(mut a, 'b', CTRL)
+    assert typed_to(mut a, 0) == "\x02" && a.sidebar == side
+    assert press(mut a, 'B', CTRL | SHIFT)
+    assert a.sidebar != side
+    assert a.bind("address", 'j', ALT) == ""
+    assert press(mut a, 'j', ALT)
+    assert a.bar is .Some(_)
+    a.bar = .None
+    assert press(mut a, ',', CTRL)
+    assert a.settings && a.typing()
+    a.settings = false
+    assert press(mut a, ui.engine.HOST_KEY_F11, 0)
+    assert a.fullscreen
+    assert press(mut a, ui.engine.HOST_KEY_ENTER, CTRL | SHIFT)
+    assert a.tabs.len() == 2
+    assert typed_to(mut a, 0) == ""
+    let .Some(b) = a.binding(.Terminal) else { assert false; return }
+    assert b.show() == "Ctrl+Shift+Enter"
+}
+
 test "closing a terminal asks about what still runs, and forgets the rest" {
     let a = with_terminal()
     let id = a.tabs[0].id
@@ -1071,4 +1099,107 @@ test "dates before and after leap days" {
     assert date(951_782_399) == "28/2/2000"
     assert date(4_107_542_400) == "1/3/2100"
     assert date(-1) == "31/12/1969"
+}
+
+test "the pages get the whole screen, and the sidebar comes back after" {
+    let a = three()
+    a.open_bar(.NewTab)
+    a.bar = .None
+    assert a.shortcut(ui.engine.HOST_KEY_F11, 0)
+    let r = a.areas()[0]
+    assert r.x == 0.0 && r.y == 0.0 && r.w == a.window.w.to_f32() && r.h == a.window.h.to_f32()
+    // Closed like this, the next window still has its sidebar.
+    let .Some(b) = App.load_from(a.save()) else { assert false; return }
+    assert b.sidebar && !b.fullscreen
+    assert a.shortcut('s', CTRL)
+    assert a.sidebar && a.areas()[0].y == MARGIN
+    a.set_fullscreen(false)
+    assert a.sidebar && !a.fullscreen
+}
+
+test "no two acts come with the same key, and each says its own" {
+    let a = App.new()
+    for s in shortcuts() {
+        assert a.act_for(s.key, s.mods) == .Some(s.act)
+        assert a.bind(s.name, s.key, s.mods) == ""
+    }
+    assert a.keys.is_empty()
+    let .Some(b) = a.binding(.Reopen) else { assert false; return }
+    assert b.show() == "Ctrl+Shift+T"
+}
+
+test "a shortcut is changed, kept, and brought back" {
+    let a = three()
+    assert a.shortcut(',', CTRL)
+    assert a.settings && a.typing()
+    a.catching = .Some(.Sidebar)
+    assert a.shortcut('B', CTRL | ALT)
+    assert a.catching is .None
+    a.settings = false
+    let .Some(b) = App.load_from(a.save()) else { assert false; return }
+    assert !b.shortcut('s', CTRL) && b.sidebar
+    assert b.shortcut('b', CTRL | ALT) && !b.sidebar
+    // Taken, reserved or bare keys change nothing.
+    let bad: [(i32, u32); 4] = [('t', CTRL), ('c', CTRL), ('3', CTRL), ('k', 0)]
+    for (key, mods) in bad {
+        a.caught(.Sidebar, key, mods)
+        assert a.act_for('b', CTRL | ALT) == .Some(.Sidebar)
+    }
+    // A spare key can go to something else.
+    a.caught(.Find, ui.engine.HOST_KEY_F5, 0)
+    assert a.act_for(ui.engine.HOST_KEY_F5, 0) == .Some(.Find)
+    a.caught(.Sidebar, 127, 0)
+    assert a.act_for('s', CTRL) == .Some(.Sidebar)
+    // Throwing things away takes a second press on the same button.
+    a.visit("https://a.test/", "A")
+    a.sure(.ClearHistory)
+    a.sure(.ClearCookies)
+    a.sure(.ClearHistory)
+    assert !a.history.is_empty()
+    a.sure(.ClearHistory)
+    assert a.history.is_empty()
+    // Escape closes the settings only once no key is awaited.
+    a.settings = true
+    a.catching = .Some(.Find)
+    assert a.shortcut(27, 0) && a.settings
+    assert a.shortcut(27, 0) && !a.settings
+}
+
+test "a name being written ends when its field goes away" {
+    let a = three()
+    a.add_space()
+    a.go_space(0)
+    a.new_folder(0)
+    assert a.shortcut('2', ALT)
+    assert !a.typing() && a.folders[0].name == "Pasta"
+    a.act(.Rename)
+    assert a.shortcut('s', CTRL)
+    assert !a.typing()
+}
+
+test "keys that traded places come back so, and a clash brings the first ones" {
+    let a = App.new()
+    assert a.bind("new-tab", 'b', CTRL) == ""
+    assert a.bind("address", 't', CTRL) == ""
+    assert a.bind("new-tab", 'k', CTRL) == ""
+    let .Some(b) = App.load_from(a.save()) else { assert false; return }
+    assert b.act_for('t', CTRL) == .Some(.Address) && b.act_for('k', CTRL) == .Some(.NewTab)
+    let c = App.new()
+    c.load_keys([Binding { name: "pin", key: 'k', mods: CTRL }, Binding { name: "find", key: 'k', mods: CTRL }])
+    assert c.keys.is_empty()
+}
+
+test "function keys work while typing, and the bar comes in front of the settings" {
+    let a = three()
+    a.open_bar(.NewTab)
+    assert a.shortcut(ui.engine.HOST_KEY_F11, 0)
+    assert a.fullscreen && a.bar is .Some(_)
+    a.bar = .None
+    a.act(.Settings)
+    assert a.shortcut('t', CTRL)
+    assert !a.settings
+    type_in(mut a, "d.test")
+    a.suggest()
+    assert a.shortcut(ui.engine.HOST_KEY_ENTER, 0)
+    assert a.tabs[a.tabs.len() - 1].url == "https://d.test"
 }

@@ -43,7 +43,7 @@ deps() {
 
 # Só o pacote `ui` do repositório do Blood pode compilar o C da janela, por isso ele entra como
 # membro deste workspace em vez de dependência externa.
-# `buttons.patch` lhe acrescenta os botões direito e do meio. `terminal.patch` traduz o terminal e
+# `buttons.patch` lhe acrescenta os botões direito e do meio, e entrega o F11 à janela. `terminal.patch` traduz o terminal e
 # lhe tira a parte que fala com servidores: aqui ele só conversa com o shell deste computador.
 # Os testes desses pacotes ficam de fora: pedem outros pacotes que não usamos.
 packages() {

@@ -1,0 +1,240 @@
+/// The parts that need neither a window nor an engine: tabs, spaces, addresses, the session file,
+/// and what is said over the DevTools pipe.
+namespace desktop
+
+priv fn three() -> App {
+    let a = App.new()
+    for u in ["https://a.test/", "https://b.test/", "https://c.test/"] { a.now_ns += 1; a.open(u); let _ = a.tick(a.now_ns) }
+    a
+}
+
+priv fn hear(mut a: App, text: str) { a.message(std.bytes.of_str(text)) }
+
+/// What was said to the engine since the last time, one message a line.
+priv fn said(mut a: App) -> str {
+    let s = std.text.from_utf8_lossy(a.out.view_of()).replace("\0", "\n")
+    a.out.clear()
+    s
+}
+
+/// Answers the newest question as the engine would.
+priv fn reply(mut a: App, result: str) {
+    let id = a.asks[a.asks.len() - 1].id
+    hear(mut a, "{\"id\":$id,\"result\":$result}")
+}
+
+/// One tab with a live page: target `T`, session `S`.
+priv fn live() -> App {
+    let a = App.new()
+    a.open("https://a.test/")
+    a.sync()
+    reply(mut a, "{\"targetId\":\"T\"}")
+    reply(mut a, "{\"sessionId\":\"S\"}")
+    let _ = said(mut a)
+    a
+}
+
+priv fn type_in(mut a: App, text: str) {
+    let .Some(old) = a.bar else { return }
+    let b = old.clone()
+    b.field.value = text.clone()
+    b.edited = true
+    a.bar = .Some(b)
+}
+
+test "what looks like an address is one, and the rest is a search" {
+    assert as_address("exemplo.com") == .Some("https://exemplo.com")
+    assert as_address("exemplo.com/a?b=c d") is .None
+    assert as_address("localhost:3000") == .Some("http://localhost:3000")
+    assert as_address("127.0.0.1:8099/x") == .Some("http://127.0.0.1:8099/x")
+    assert as_address("https://a.b/c") == .Some("https://a.b/c")
+    assert as_address("receita de pão") is .None
+    assert as_address("blood") is .None
+    assert as_address("") is .None
+}
+
+test "a site's name leaves out the scheme and www" {
+    assert host_of("https://www.exemplo.com/a/b") == "exemplo.com"
+    assert host_of("http://127.0.0.1:8099/") == "127.0.0.1:8099"
+}
+
+test "closing a tab goes back to the one seen last" {
+    let a = three()
+    let (first, last) = (a.tabs[0].id, a.tabs[2].id)
+    for t in mut a.tabs { t.life = .Live }
+    a.now_ns += 1
+    a.select(first)
+    let _ = a.tick(a.now_ns)
+    a.now_ns += 1
+    a.select(last)
+    let _ = a.tick(a.now_ns)
+    a.close(last)
+    assert a.tabs.len() == 2
+    assert a.shows(first)
+    a.reopen()
+    assert a.tabs.len() == 3
+    assert a.tabs[2].url == "https://c.test/"
+}
+
+test "a pinned tab stays when closed" {
+    let a = three()
+    let id = a.tabs[2].id
+    a.shelve(id, .Pinned)
+    a.close(id)
+    assert a.tabs.len() == 3
+    assert !a.shows(id)
+    let .Some(i) = a.at(id) else { assert false; return }
+    assert a.tabs[i].life is .Asleep
+}
+
+test "a favorite is in every space, a tab only in its own" {
+    let a = three()
+    a.shelve(a.tabs[0].id, .Favorite)
+    a.add_space()
+    assert a.space == 1
+    let order = a.order()
+    assert order.len() == 1
+    assert order[0] == a.tabs[0].id
+    // Choosing a tab of the other space goes there.
+    a.select(a.tabs[1].id)
+    assert a.space == 0
+}
+
+test "a split shows two pages side by side, and closing one leaves the other" {
+    let a = three()
+    let (one, two) = (a.tabs[0].id, a.tabs[2].id)
+    a.split_with(one)
+    let r = a.areas()
+    assert r.len() == 2
+    assert r[0].x + r[0].w <= r[1].x
+    assert a.shows(one) && a.shows(two)
+    a.close(one)
+    assert a.areas().len() == 1
+    assert a.shows(two)
+}
+
+test "the bar offers open tabs, and in a split offers them first" {
+    let a = three()
+    a.open_bar(.NewTab)
+    type_in(mut a, "b.t")
+    a.suggest()
+    let .Some(b) = a.bar else { assert false; return }
+    assert b.rows.len() == 2
+    assert b.rows[1] is .Switch { .. }
+    a.open_bar(.Split)
+    type_in(mut a, "b.tes")
+    a.suggest()
+    let .Some(d) = a.bar else { assert false; return }
+    assert d.rows[0] is .Switch { .. }
+}
+
+test "a session comes back as it was, asleep" {
+    let a = three()
+    a.shelve(a.tabs[0].id, .Favorite)
+    a.add_space()
+    a.spaces[1].name = "Trabalho \"é\" 💼"
+    a.open("https://d.test/?q=\\")
+    a.visit("https://d.test/", "Dê")
+    let .Some(b) = App.load_from(a.save()) else { assert false; return }
+    assert b.tabs.len() == 4
+    assert b.spaces.len() == 2
+    assert b.space == 1
+    assert b.spaces[1].name == "Trabalho \"é\" 💼"
+    assert b.tabs[3].url == "https://d.test/?q=\\"
+    assert b.tabs[0].shelf is .Favorite
+    assert b.history[0].title == "Dê"
+    for t in b.tabs { assert t.life is .Asleep }
+}
+
+test "a broken session file is no session" {
+    assert App.load_from("") is .None
+    assert App.load_from("{") is .None
+    assert App.load_from("{\"version\":99}") is .None
+}
+
+test "a tab gets its page: create, attach, look, go" {
+    let a = App.new()
+    a.open("https://a.test/")
+    a.sync()
+    assert said(mut a).contains("Target.createTarget")
+    reply(mut a, "{\"targetId\":\"T\"}")
+    assert said(mut a).contains("Target.attachToTarget")
+    reply(mut a, "{\"sessionId\":\"S\"}")
+    let s = said(mut a)
+    assert s.contains("Page.startScreencast")
+    assert s.contains("\"url\":\"https://a.test/\"")
+    assert a.tabs[0].life is .Live
+}
+
+test "a page that opened another becomes a tab, with the address it went to" {
+    let a = live()
+    hear(mut a, "{\"method\":\"Target.targetCreated\",\"params\":{\"targetInfo\":{\"targetId\":\"U\",\"type\":\"page\",\"url\":\"about:blank\",\"openerId\":\"T\"}}}")
+    assert a.tabs.len() == 2
+    assert a.shows(a.tabs[1].id)
+    hear(mut a, "{\"method\":\"Target.targetInfoChanged\",\"params\":{\"targetInfo\":{\"targetId\":\"U\",\"type\":\"page\",\"url\":\"https://b.test/\",\"title\":\"B\"}}}")
+    assert a.tabs[1].url == "https://b.test/"
+    assert a.tabs[1].title == "B"
+    hear(mut a, "{\"method\":\"Target.targetDestroyed\",\"params\":{\"targetId\":\"U\"}}")
+    assert a.tabs.len() == 1
+}
+
+test "pictures are acknowledged, and only the newest is kept" {
+    let a = live()
+    for n in 1..4 {
+        hear(mut a, "{\"method\":\"Page.screencastFrame\",\"params\":{\"data\":\"AAEC\",\"metadata\":{\"offsetTop\":0},\"sessionId\":$n},\"sessionId\":\"S\"}")
+        assert said(mut a).contains("\"sessionId\":$n}")
+    }
+    assert a.frames.len() == 1
+    assert a.frames[0].jpeg.len() == 3
+}
+
+test "messages arrive in pieces" {
+    let a = live()
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(std.bytes.of_str("{\"method\":\"Page.loadEventFired\",\"params\":{},\"sess"))
+    a.tabs[0].loading = true
+    a.receive(mut b)
+    assert a.tabs[0].loading
+    b.push_bytes(std.bytes.of_str("ionId\":\"S\"}\0"))
+    a.receive(mut b)
+    assert !a.tabs[0].loading
+    assert b.len() == 0
+}
+
+test "junk from the engine is ignored" {
+    let a = live()
+    for m in ["", "{", "[]", "{\"id\":9999}", "{\"method\":\"Page.screencastFrame\"}", "{\"method\":\"Page.frameNavigated\",\"sessionId\":\"S\"}"] { hear(mut a, m) }
+    assert a.tabs.len() == 1
+}
+
+test "a dead engine leaves the tabs, with a reason" {
+    let a = live()
+    a.engine_lost(true)
+    assert a.tabs.len() == 1
+    assert a.tabs[0].url == "https://a.test/"
+    assert !a.tabs[0].error.is_empty()
+}
+
+test "a hidden page sleeps after half an hour, unless someone typed in it" {
+    let a = three()
+    for t in mut a.tabs { t.life = .Live }
+    a.tabs[1].touched = true
+    let _ = a.tick(a.now_ns + 1_900_000_000_000)
+    assert a.tabs[0].life is .Asleep
+    assert a.tabs[1].life is .Live
+    assert a.tabs[2].life is .Live
+}
+
+test "shortcuts" {
+    let a = three()
+    assert a.shortcut('s', 1)
+    assert !a.sidebar
+    assert a.shortcut('1', 1)
+    assert a.shows(a.order()[0])
+    assert a.shortcut('l', 1)
+    assert a.bar is .Some(_)
+    assert a.shortcut(ui.engine.HOST_KEY_ESCAPE, 0)
+    assert a.bar is .None
+    // Ordinary letters belong to the page.
+    assert !a.shortcut('s', 0)
+}

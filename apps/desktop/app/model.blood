@@ -1,0 +1,486 @@
+/// What the browser knows: its tabs, spaces and history, and what the user does to them.
+/// Nothing here does I/O. Messages for the engine collect in `App.out`, and `main` sends them.
+namespace desktop
+
+@derive(Copy, Eq, Show)
+pub enum Shelf {
+    /// A tile at the top of the sidebar, in every space.
+    Favorite
+    /// Kept in its space until the user unpins it.
+    Pinned
+    /// An ordinary tab. Closing it forgets it.
+    Today
+}
+
+/// How far a tab's page is from existing.
+@derive(Copy, Eq, Show)
+pub enum Life {
+    /// Only an address. It costs no process and starts when it is shown.
+    Asleep
+    Starting
+    Live
+}
+
+pub struct Dialog { kind: str, text: str, reply: str = "" }
+
+/// A picture of the page, in the window's memory.
+@derive(Copy)
+pub struct Shot { image: ui.ImageId, w: u32, h: u32 }
+
+pub struct Tab {
+    id: u64
+    url: str
+    title: str = ""
+    shelf: Shelf = .Today
+    space: u64 = 0
+    life: Life = .Asleep
+    target: str = ""
+    session: str = ""
+    loading: bool = false
+    /// Why the last navigation failed.
+    error: str = ""
+    back: Option<i64> = .None
+    forward: Option<i64> = .None
+    shot: Option<Shot> = .None
+    casting: bool = false
+    /// The viewport the page was last told about.
+    size: Viewport = Viewport {}
+    dialog: Option<Dialog> = .None
+    /// The user typed or clicked here since it loaded, so sleeping would lose something.
+    touched: bool = false
+    seen_ns: u64 = 0
+    /// Another page opened this one, so it is loading already.
+    adopted: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub struct Viewport { w: u32 = 0, h: u32 = 0, scale: f32 = 1.0 }
+
+@derive(Copy, Eq, Show)
+pub struct Area { x: f32 = 0.0, y: f32 = 0.0, w: f32 = 0.0, h: f32 = 0.0 }
+
+pub fn Area.has(a: Area, x: f32, y: f32) -> bool { x >= a.x && y >= a.y && x < a.x + a.w && y < a.y + a.h }
+
+pub struct Space {
+    name: str
+    color: u64
+    /// The tabs on show: none, one, or two side by side.
+    panes: Vec<u64> = []
+    focus: u64 = 0
+}
+
+pub struct Visit { url: str, title: str, count: u64 = 1 }
+
+@derive(Copy, Eq, Show)
+pub enum BarUse { NewTab, Address, Split }
+
+/// The command bar in the middle of the window.
+pub struct Bar {
+    purpose: BarUse
+    field: ui.TextField
+    /// The user changed the text, so it is a query and not only the current address.
+    edited: bool = false
+    picked: u64 = 0
+    rows: Vec<Row> = []
+}
+
+pub enum Row {
+    Go { url: str }
+    Search { text: str }
+    Switch { tab: u64, title: str, url: str }
+    Visited { url: str, title: str }
+}
+
+@derive(Copy, Eq)
+pub enum Want { Nothing, Create, Attach, Navigate, History, Ready, Copy, Cut, Hover }
+
+@derive(Copy)
+pub struct Ask { id: u64, want: Want, tab: u64 }
+
+pub struct Closed { url: str, title: str }
+
+pub struct App {
+    tabs: Vec<Tab> = []
+    spaces: Vec<Space> = []
+    space: u64 = 0
+    sidebar: bool = true
+    bar: Option<Bar> = .None
+    history: Vec<Visit> = []
+    closed: Vec<Closed> = []
+    search: str = SEARCH
+    window: Viewport = Viewport { w: 1280, h: 820 }
+    now_ns: u64 = 0
+    /// Messages for the engine, each ending in a zero byte.
+    out: std.bytes.Bytes = std.bytes.Bytes.new()
+    asks: Vec<Ask> = []
+    next: u64 = 1
+    /// Encoded pictures waiting to be shown: at most the newest of each tab.
+    frames: Vec<Frame> = []
+    /// Pictures nothing shows any more.
+    stale: Vec<ui.ImageId> = []
+    /// Text for the system's clipboard.
+    clipboard: Option<str> = .None
+    /// The space's name is being edited.
+    renaming: bool = false
+    toast: str = ""
+    toast_ns: u64 = 0
+    link: bool = false
+    unsaved: bool = false
+    /// The engine went away.
+    lost: bool = false
+}
+
+pub struct Frame { tab: u64, jpeg: Vec<u8> }
+
+pub const SEARCH: str = "https://html.duckduckgo.com/html/?q="
+pub const SIDEBAR_W: f32 = 244.0
+pub const MARGIN: f32 = 8.0
+priv const HISTORY_CAP: u64 = 1000
+priv const CLOSED_CAP: u64 = 25
+pub const ROWS: u64 = 7
+/// A hidden page nobody touched is dropped after half an hour.
+priv const SLEEP_NS: u64 = 1_800_000_000_000
+priv const TOAST_NS: u64 = 1_800_000_000
+
+pub fn App.new() -> App { App { spaces: [Space { name: "Pessoal", color: 0 }] } }
+
+pub fn App.at(a: App, id: u64) -> Option<u64> { a.tabs.find_index { t => t.id == id } }
+
+/// The index of the focused tab.
+pub fn App.current(a: App) -> Option<u64> {
+    let s = a.spaces[a.space]
+    if s.panes.is_empty() { return .None }
+    a.at(s.panes[std.num.min(s.focus, s.panes.len() - 1)])
+}
+
+pub fn App.shows(a: App, id: u64) -> bool { a.spaces[a.space].panes.contains(id) }
+
+pub fn App.add(mut a: App, url: str, shelf: Shelf) -> u64 {
+    let id = a.next
+    a.next += 1
+    let space = a.space
+    a.tabs.push(Tab { id, url: url.clone(), shelf, space, seen_ns: a.now_ns })
+    a.unsaved = true
+    id
+}
+
+/// Shows a tab, going to its space if it lives in another.
+pub fn App.select(mut a: App, id: u64) {
+    let .Some(i) = a.at(id) else { return }
+    if !(a.tabs[i].shelf is .Favorite) { a.space = a.tabs[i].space }
+    let s = a.space
+    match (a.spaces[s].panes.find_index { p => p == id }) {
+        .Some(at) => a.spaces[s].focus = at
+        .None => {
+            a.spaces[s].panes = [id]
+            a.spaces[s].focus = 0
+        }
+    }
+    a.link = false
+    a.unsaved = true
+}
+
+pub fn App.open(mut a: App, url: str) {
+    let id = a.add(url, .Today)
+    a.select(id)
+}
+
+/// Puts `id` beside the focused tab.
+pub fn App.split_with(mut a: App, id: u64) {
+    let s = a.space
+    if a.spaces[s].panes.contains(id) { a.select(id); return }
+    let .Some(i) = a.current() else { a.select(id); return }
+    let left = a.tabs[i].id
+    a.spaces[s].panes = [left, id]
+    a.spaces[s].focus = 1
+    a.unsaved = true
+}
+
+/// Leaves only the focused tab on show, or asks what to put beside it.
+pub fn App.toggle_split(mut a: App) {
+    let s = a.space
+    if a.spaces[s].panes.len() > 1 {
+        let keep = a.spaces[s].panes[a.spaces[s].focus]
+        a.spaces[s].panes = [keep]
+        a.spaces[s].focus = 0
+        a.unsaved = true
+    } else if !a.spaces[s].panes.is_empty() {
+        a.open_bar(.Split)
+    }
+}
+
+/// The tabs of the sidebar from top to bottom.
+pub fn App.order(a: App) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    for t in a.tabs { if t.shelf is .Favorite { ids.push(t.id) } }
+    for t in a.tabs { if t.shelf is .Pinned && t.space == a.space { ids.push(t.id) } }
+    for t in a.tabs { if t.shelf is .Today && t.space == a.space { ids.push(t.id) } }
+    ids
+}
+
+/// Closes an ordinary tab. A pinned one or a favorite stays in the sidebar, asleep.
+pub fn App.close(mut a: App, id: u64) {
+    let .Some(i) = a.at(id) else { return }
+    let order = a.order()
+    a.sleep(i)
+    let kept = !(a.tabs[i].shelf is .Today)
+    let shown = a.shows(id)
+    for s in mut a.spaces {
+        s.panes.retain { p => p != id }
+        s.focus = 0
+    }
+    if !kept {
+        a.closed.push(Closed { url: a.tabs[i].url.clone(), title: a.tabs[i].title.clone() })
+        if a.closed.len() > CLOSED_CAP { a.closed.remove(0) catch { std.NotFound {} => Closed { url: "", title: "" } } }
+        a.tabs.retain { t => t.id != id }
+    }
+    a.unsaved = true
+    if !shown || !a.spaces[a.space].panes.is_empty() { return }
+    // The tab seen last among those already awake; never wake one just because another closed.
+    let next: Option<u64> = .None
+    let seen: u64 = 0
+    for o in order {
+        let .Some(k) = a.at(o) else { continue }
+        if a.tabs[k].life is .Asleep || (next is .Some(_) && a.tabs[k].seen_ns <= seen) { continue }
+        next = .Some(o)
+        seen = a.tabs[k].seen_ns
+    }
+    if next is .Some(n) { a.select(n) }
+}
+
+pub fn App.reopen(mut a: App) {
+    if a.closed.is_empty() { return }
+    let c = a.closed.pop() catch { std.NotFound {} => return }
+    a.open(c.url)
+}
+
+/// Goes `by` tabs down the sidebar, around its ends.
+pub fn App.step(mut a: App, by: i64) {
+    let order = a.order()
+    if order.is_empty() { return }
+    let n = order.len().to_i64()
+    let at: i64 = match a.current() {
+        .Some(i) => {
+            let id = a.tabs[i].id
+            (order.find_index { x => x == id } ?? 0).to_i64()
+        }
+        .None => if by > 0 { -1 } else { 0 }
+    }
+    a.select(order[((at + by + n) % n).to_u64()])
+}
+
+/// Moves a tab to `shelf`, or back among today's if it is there already.
+pub fn App.shelve(mut a: App, id: u64, shelf: Shelf) {
+    let .Some(i) = a.at(id) else { return }
+    a.tabs[i].shelf = if a.tabs[i].shelf == shelf { .Today } else { shelf }
+    a.tabs[i].space = a.space
+    a.unsaved = true
+}
+
+pub fn App.go_space(mut a: App, at: u64) {
+    if at >= a.spaces.len() { return }
+    a.space = at
+    a.link = false
+    a.unsaved = true
+}
+
+pub fn App.add_space(mut a: App) {
+    if a.spaces.len() >= 9 { return }
+    let n = a.spaces.len()
+    a.spaces.push(Space { name: "Espaço ${n + 1}", color: n % THEMES })
+    a.go_space(n)
+}
+
+pub fn App.say(mut a: App, text: str) {
+    a.toast = text.clone()
+    a.toast_ns = a.now_ns + TOAST_NS
+}
+
+/// Time passing: hides an old notice and puts forgotten pages to sleep. True when something changed.
+pub fn App.tick(mut a: App, now_ns: u64) -> bool {
+    a.now_ns = now_ns
+    let changed = false
+    if !a.toast.is_empty() && now_ns >= a.toast_ns { a.toast = ""; changed = true }
+    for i in 0..a.tabs.len() {
+        if a.shows(a.tabs[i].id) { a.tabs[i].seen_ns = now_ns; continue }
+        if a.tabs[i].life is .Live && !a.tabs[i].touched && !a.tabs[i].loading && now_ns > a.tabs[i].seen_ns + SLEEP_NS {
+            a.sleep(i)
+            changed = true
+        }
+    }
+    changed
+}
+
+/// Where the shown pages go, in points.
+pub fn App.areas(a: App) -> Vec<Area> {
+    let n = a.spaces[a.space].panes.len()
+    let left = if a.sidebar { SIDEBAR_W } else { MARGIN }
+    let w = std.f32.max(a.window.w.to_f32() - left - MARGIN, 40.0)
+    let h = std.f32.max(a.window.h.to_f32() - MARGIN * 2.0, 40.0)
+    if n < 2 { return [Area { x: left, y: MARGIN, w, h }] }
+    let half = std.f32.floor((w - MARGIN) / 2.0)
+    [Area { x: left, y: MARGIN, w: half, h }, Area { x: left + half + MARGIN, y: MARGIN, w: half, h }]
+}
+
+/// The pane under a point.
+pub fn App.pane_at(a: App, x: f32, y: f32) -> Option<u64> {
+    let areas = a.areas()
+    for i in 0..a.spaces[a.space].panes.len() { if areas[i].has(x, y) { return .Some(i) } }
+    .None
+}
+
+// The command bar.
+
+pub fn App.open_bar(mut a: App, purpose: BarUse) {
+    let field = ui.TextField {}
+    if purpose is .Address {
+        let .Some(i) = a.current() else { a.open_bar(.NewTab); return }
+        field.set(a.tabs[i].url)
+        field.select_all()
+    }
+    a.bar = .Some(Bar { purpose, field: move field })
+    a.suggest()
+}
+
+/// Fills the bar's rows for its text.
+pub fn App.suggest(mut a: App) {
+    let .Some(bar) = std.mem.replace(mut a.bar, Option<Bar>.None) else { return }
+    let text = bar.field.value.trim()
+    let query = lower(text)
+    let rows: Vec<Row> = []
+    if !text.is_empty() && (bar.edited || bar.purpose is .Address) {
+        match as_address(text) {
+            .Some(url) => rows.push(.Go { url })
+            .None => rows.push(.Search { text: text.clone() })
+        }
+    }
+    // What goes beside a page is usually open already, so there the open tabs come first.
+    let beside: Vec<Row> = if bar.purpose is .Split { std.mem.replace(mut rows, []) } else { [] }
+    let typed = bar.edited && !query.is_empty()
+    for t in a.tabs {
+        if rows.len() + beside.len() >= ROWS { break }
+        if a.shows(t.id) || (bar.purpose is .Address && !typed) { continue }
+        if typed && !lower(t.title).contains(query) && !lower(t.url).contains(query) { continue }
+        rows.push(.Switch { tab: t.id, title: t.title.clone(), url: t.url.clone() })
+    }
+    for r in move beside { rows.push(move r) }
+    if typed || !(bar.purpose is .Address) {
+        for v in a.history {
+            if rows.len() >= ROWS { break }
+            if typed && !lower(v.title).contains(query) && !lower(v.url).contains(query) { continue }
+            if (a.tabs.find_index { t => t.url == v.url }) is .Some(_) { continue }
+            rows.push(.Visited { url: v.url.clone(), title: v.title.clone() })
+        }
+    }
+    bar.rows = move rows
+    bar.picked = 0
+    a.bar = .Some(move bar)
+}
+
+pub fn App.pick(mut a: App, by: i64) {
+    if a.bar is .Some(b) {
+        let n = b.rows.len().to_i64()
+        if n == 0 { return }
+        let to = (b.picked.to_i64() + by + n) % n
+        let .Some(bar) = std.mem.replace(mut a.bar, Option<Bar>.None) else { return }
+        bar.picked = to.to_u64()
+        a.bar = .Some(move bar)
+    }
+}
+
+/// Does what row `at` says and closes the bar.
+pub fn App.choose(mut a: App, at: u64) {
+    let .Some(bar) = std.mem.replace(mut a.bar, Option<Bar>.None) else { return }
+    if at >= bar.rows.len() { return }
+    let url: str = match bar.rows[at] {
+        .Go { url } => url.clone()
+        .Visited { url, .. } => url.clone()
+        .Search { text } => {
+            let s = a.search.clone()
+            std.url.encode_component(mut s, text)
+            s
+        }
+        .Switch { tab, .. } => {
+            let id = tab
+            if bar.purpose is .Split { a.split_with(id) } else { a.select(id) }
+            return
+        }
+    }
+    match bar.purpose {
+        .NewTab => a.open(url)
+        .Address => a.navigate(url)
+        .Split => {
+            let id = a.add(url, .Today)
+            a.split_with(id)
+        }
+    }
+}
+
+// History.
+
+pub fn App.visit(mut a: App, url: str, title: str) {
+    if !url.starts_with("http") { return }
+    let old = a.history.find_index { v => v.url == url }
+    let v = match old {
+        .Some(i) => a.history.remove(i) catch { std.NotFound {} => Visit { url: url.clone(), title: "", count: 0 } }
+        .None => Visit { url: url.clone(), title: "", count: 0 }
+    }
+    v.count += 1
+    if !title.is_empty() { v.title = title.clone() }
+    a.history.insert(0, move v) catch { std.NotFound {} => () }
+    if a.history.len() > HISTORY_CAP { a.history.truncate(HISTORY_CAP) }
+    a.unsaved = true
+}
+
+// Addresses.
+
+pub fn lower(s: str) -> str { std.text.lower(s) }
+
+/// The address `text` stands for, or `.None` when it is words to search for.
+pub fn as_address(text: str) -> Option<str> {
+    let t = text.trim()
+    if t.is_empty() { return .None }
+    let low = lower(t)
+    for scheme in ["http://", "https://", "about:", "data:", "file://"] { if low.starts_with(scheme) { return .Some(t) } }
+    if t.contains(" ") || t.contains("://") { return .None }
+    let host = host_part(low)
+    let name = host.split(":")[0].clone()
+    if name == "localhost" || is_ip(name) { return .Some("http://$t") }
+    let dot = name.contains(".") && !name.starts_with(".") && !name.ends_with(".")
+    if !dot { return .None }
+    // `3.14` is a number and `foo.b` no domain: a top-level name has two letters or more.
+    let parts = name.split(".")
+    let top = parts[parts.len() - 1].clone()
+    if top.len() < 2 || (top.byte(0) >= '0' && top.byte(0) <= '9') { return .None }
+    .Some("https://$t")
+}
+
+priv fn is_ip(s: str) -> bool {
+    let parts = s.split(".")
+    if parts.len() != 4 { return false }
+    for p in parts {
+        let n = std.num.parse_u64(p) catch { _ => return false }
+        if n > 255 { return false }
+    }
+    true
+}
+
+priv fn host_part(s: str) -> str {
+    let end = s.len()
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '/' || b == '?' || b == '#' { end = i; break }
+    }
+    s[0..end].clone()
+}
+
+/// `https://www.example.com/a` is `example.com` to a reader.
+pub fn host_of(url: str) -> str {
+    let at = url.find("://") catch { _ => return if url.starts_with("data:") { "data:" } else { url.clone() } }
+    let h = host_part(url[at + 3..url.len()].clone())
+    if h.starts_with("www.") { h[4..h.len()].clone() } else { h }
+}
+
+pub fn Tab.name(t: Tab) -> str {
+    if !t.title.is_empty() { t.title.clone() } else if t.url == "about:blank" { "Nova aba" } else { host_of(t.url) }
+}

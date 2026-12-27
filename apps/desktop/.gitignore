@@ -1,0 +1,4 @@
+.blood/
+/out/
+# Blood's own packages, fetched by build.sh at a pinned commit.
+/pkg/

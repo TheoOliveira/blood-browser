@@ -70,7 +70,7 @@ pub const PLAYERS: str = r#"(() => {
 const say = window.__seivaVideo;
 delete window.__seivaVideo;
 if (!say || window !== window.top) return;
-const all = new Map(), known = new WeakMap(), KEY = 'rgb(0, 255, 0)';
+const get = window.fetch, all = new Map(), known = new WeakMap(), KEY = 'rgb(0, 255, 0)';
 let next = 1, acted = false, timer = 0, due = 0;
 const tell = (op, s, more) => say(JSON.stringify({ op, id: s.id, run: s.run, ...more }));
 const fire = (s, ...names) => { for (const n of names) s.el.dispatchEvent(new Event(n)) };
@@ -195,6 +195,8 @@ addEventListener('click', e => { const s = known.get(e.target); if (s && s.url &
 addEventListener('volumechange', e => { const s = known.get(e.target); if (s && s.url && !s.paused) soon(s) }, true);
 
 const hear = {
+  /// The window reads the answer in the engine, and cuts it off there. Nothing of it gets here.
+  fetch(s, url, n, turn) { get.call(window, url, { mode: 'no-cors', credentials: 'include', cache: 'no-store' }).catch(() => tell('lost', s, { n, turn })) },
   meta(s, w, h, length) {
     Object.assign(s, { w, h, length: length > 0 ? length : Infinity, ready: 4 });
     size(s);
@@ -228,7 +230,7 @@ const hear = {
     fire(s, 'error');
   },
 };
-Object.defineProperty(window, Symbol.for('seiva.video'), { value: (id, run, what, ...rest) => { const s = all.get(id); if (s && s.run === run) hear[what](s, ...rest) } });
+Object.defineProperty(window, Symbol.for('seiva.video'), { value: (id, run, what, ...rest) => { const s = all.get(id); if (s && (s.run === run || what === 'fetch')) hear[what](s, ...rest) } });
 
 const P = HTMLMediaElement.prototype, V = HTMLVideoElement.prototype;
 const field = (on, name, get, set) => {
@@ -335,6 +337,7 @@ pub fn App.video_said(mut a: App, i: u64, text: str) {
     }
     let .Some(k) = a.video_at(tab, id) else { return }
     if op == "gone" { a.drop_video(tab, id); return }
+    if op == "lost" { a.pull_lost(tab, number(v, "n"), number(v, "turn")); return }
     if op == "put" { a.keep_part(k, v); return }
     if op == "drop" { let n = number(v, "n"); a.videos[k].store.retain { p => p.n != n }; return }
     if op == "feed" {
@@ -402,8 +405,8 @@ priv fn header(s: str) -> str {
     if s.len() > 500 { "" } else { s.clone() }
 }
 
-/// FFmpeg fetches by itself, past the engine's rules, so the ones that matter are here again: only a
-/// page on disk may read the disk, and blocked hosts stay blocked.
+/// What a page may have fetched for it (see `pull.blood`): only a page on disk may read the disk, and
+/// blocked hosts stay blocked.
 pub fn App.may_fetch(a: App, i: u64, url: str) -> bool {
     if url.len() > 16_000 || header(url[0..url.floor_char_boundary(std.num.min(url.len(), 500))].clone()).is_empty() { return false }
     if url.starts_with("file://") { return a.tabs[i].url.starts_with("file://") }
@@ -427,7 +430,7 @@ pub fn App.has_videos(a: App, tab: u64) -> bool { (a.videos.find_index { v => v.
 
 pub fn App.video_playing(a: App, tab: u64) -> bool { (a.videos.find_index { v => v.tab == tab && v.wanted && !v.still }) is .Some(_) }
 
-priv fn App.tell_video(mut a: App, k: u64, what: str) {
+pub fn App.tell_video(mut a: App, k: u64, what: str) {
     let (tab, id, run) = (a.videos[k].tab, a.videos[k].id, a.videos[k].run)
     if a.at(tab) is .Some(i) { a.eval(i, .Nothing, "window[Symbol.for('seiva.video')]?.($id,$run,$what)") }
 }
@@ -584,28 +587,19 @@ priv fn add(mut to: Vec<str>, more: Vec<str>) { for x in more { to.push(x.clone(
 
 /// The address as FFmpeg takes it: for a file, its path without `%20` and the like.
 priv fn address(v: Video) -> str {
-    if !v.url.starts_with("file://") { return v.url.clone() }
+    if !v.url.starts_with("file://") { return by_us(v.url) }
     let path = ""
     std.url.decode_segment(v.url[7..v.url.len()].clone(), mut path) catch { _ => return "file:" }
     "file:$path"
 }
 
-priv fn add_source(mut to: Vec<str>, a: App, v: Video) {
-    if v.url.starts_with("file://") { add(mut to, ["-protocol_whitelist", "file"]); return }
-    add(mut to, ["-protocol_whitelist", "http,https,httpproxy,tcp,tls,crypto"])
-    if !v.agent.is_empty() { add(mut to, ["-user_agent", v.agent.clone()]) }
-    if v.url.starts_with("https://") { add(mut to, ["-tls_verify", "1"]) }
-    // Only the origin, and never from a secure page to an open address, as browsers do.
-    let page = match a.at(v.tab) { .Some(i) => a.tabs[i].url.clone(), .None => "" }
-    if page.starts_with("http://") || page.starts_with("https://") && v.url.starts_with("https://") {
-        let scheme = if page.starts_with("https") { "https://" } else { "http://" }
-        add(mut to, ["-referer", "$scheme${header(host_part(page[scheme.len()..page.len()].clone()))}/"])
-    }
+priv fn add_source(mut to: Vec<str>, v: Video) {
+    add(mut to, ["-protocol_whitelist", if v.url.starts_with("file://") { "file" } else { "http,tcp,crypto" }])
 }
 
-pub fn probe_args(a: App, v: Video) -> Vec<str> {
+pub fn probe_args(v: Video) -> Vec<str> {
     let args: Vec<str> = ["ffprobe", "-v", "error"]
-    add_source(mut args, a, v)
+    add_source(mut args, v)
     add(mut args, ["-show_entries", "stream=codec_type,width,height,avg_frame_rate:stream_disposition=attached_pic:stream_side_data=rotation:format=duration", "-of", "json", address(v)])
     args
 }
@@ -627,9 +621,9 @@ pub fn part_args(v: Video, f: Feed, w: u32, h: u32) -> Vec<str> {
     args
 }
 
-pub fn decode_args(a: App, v: Video, w: u32, h: u32, speaker: bool) -> Vec<str> {
+pub fn decode_args(v: Video, w: u32, h: u32, speaker: bool) -> Vec<str> {
     let args: Vec<str> = ["ffmpeg", "-v", "error", "-nostdin"]
-    add_source(mut args, a, v)
+    add_source(mut args, v)
     if v.from > 0.0 { add(mut args, ["-ss", "${(v.from * 1000.0).to_u64()}ms"]) }
     if !v.still { add(mut args, ["-re"]) }
     add(mut args, ["-i", address(v), "-map", "0:V:0", "-vf", "scale=$w:$h,fps=${v.natural.fps}"])

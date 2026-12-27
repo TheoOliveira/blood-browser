@@ -1,0 +1,365 @@
+/// Fetches videos for FFmpeg, which has no network of its own. It believes to speak to a proxy: this
+/// window, on a port that only a password opens. The page asks the engine for what is wanted, a piece
+/// at a time, so that cookies, blocking and certificates are the engine's. The page never sees it.
+namespace seiva
+
+/// One request of FFmpeg's. The connection itself is a `Line`.
+pub struct Pull {
+    n: u64
+    tab: u64 = 0
+    video: u64 = 0
+    /// What FFmpeg has said, until that is a whole request.
+    asked: std.bytes.Bytes = std.bytes.Bytes.new()
+    url: str = ""
+    /// The next byte to fetch, and how many there are, once that is known.
+    at: u64 = 0
+    total: Option<u64> = .None
+    piece: u64 = FIRST
+    state: Wait = .Request
+    /// Counts the pieces: the page also reports the end of those we have cut off ourselves.
+    turn: u64 = 0
+    /// The engine's name for the request that is on its way.
+    network: str = ""
+    job: str = ""
+    status: u64 = 0
+    /// A list of other addresses, which are made to lead here too.
+    list: bool = false
+    answered: bool = false
+    out: std.bytes.Bytes = std.bytes.Bytes.new()
+    sent: u64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum Wait {
+    /// For FFmpeg to say what it wants.
+    Request
+    /// For the engine to pause the page's request, and then the answer to it.
+    Engine
+    Body
+    /// For room to send more.
+    Room
+    Over
+}
+
+priv const FIRST: u64 = 262_144
+priv const PIECE: u64 = 2_097_152
+/// What a server that knows no pieces may send at once.
+priv const WHOLE: u64 = 67_108_864
+priv const ASKED_CAP: u64 = 32_768
+/// Ends the host of an address that is secure in truth. FFmpeg only ever speaks plainly, to us.
+priv const SECURE: str = ".https.seiva"
+
+/// The address of `url` as FFmpeg gets it. With its port, or FFmpeg would add that of `http`.
+pub fn by_us(url: str) -> str {
+    if !url.starts_with("https://") { return url.clone() }
+    let rest = url[8..url.len()]
+    let end = host_end(rest)
+    let port = rest[0..end].find(":") catch { _ => end }
+    "http://${rest[0..port]}$SECURE${if port == end { ":443" } else { "" }}${rest[port..rest.len()]}"
+}
+
+/// And back, as the engine writes it: without a port that goes without saying.
+pub fn truly(url: str) -> str {
+    if !url.starts_with("http://") { return url.clone() }
+    let rest = url[7..url.len()]
+    let end = host_end(rest)
+    let port = rest[0..end].find(":") catch { _ => end }
+    let secure = rest[0..port].ends_with(SECURE)
+    let host = if secure { rest[0..port - SECURE.len()] } else { rest[0..port] }
+    let after = if rest[port..end] == (if secure { ":443" } else { ":80" }) { end } else { port }
+    "${if secure { "https" } else { "http" }}://$host${rest[after..rest.len()]}"
+}
+
+/// Where the host and port at the front of `s` stop.
+priv fn host_end(s: str) -> u64 {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c <= 32 || c == '/' || c == '?' || c == '#' || c == '"' || c == 39 || c == ',' { return i }
+    }
+    s.len()
+}
+
+/// A playlist whose secure addresses lead here.
+pub fn list_by_us(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    loop {
+        let next = text.find_from("https://", at) catch { _ => break }
+        out.push_str(text[at..next])
+        let end = next + 8 + host_end(text[next + 8..text.len()])
+        out.push_str(by_us(text[next..end].clone()))
+        at = end
+    }
+    out.push_str(text[at..text.len()])
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// How FFmpeg finds the way here, for its environment and not its arguments, which others can read.
+pub fn App.way(a: App, tab: u64, video: u64) -> str { "http://$tab-$video:${a.gate}@127.0.0.1:${a.port}" }
+
+/// FFmpeg said `b` on connection `n`.
+pub fn App.pull_heard(mut a: App, n: u64, b: [u8]) {
+    let .Some(k) = a.pulls.find_index { p => p.n == n } else { return }
+    if a.pulls[k].state != .Request { return }
+    a.pulls[k].asked.push_bytes(b)
+    if a.pulls[k].asked.len() > ASKED_CAP { a.pulls[k].state = .Over; return }
+    let text = std.text.from_utf8_lossy(a.pulls[k].asked.view_of())
+    if !text.contains("\r\n\r\n") { return }
+    let lines = text.split("\r\n")
+    let first = lines[0].split(" ")
+    let pass = ""
+    let from: u64 = 0
+    for l in lines {
+        let colon = l.find(":") catch { _ => continue }
+        let value = l[colon + 1..l.len()].trim()
+        match lower(l[0..colon]) {
+            "proxy-authorization" => if value.starts_with("Basic ") { let raw = std.enc.base64_decode_vec(std.bytes.of_str(value[6..value.len()]), .Standard) catch { _ => Vec<u8>.new() }; pass = std.text.from_utf8_lossy(raw) }
+            "range" => if value.starts_with("bytes=") { from = std.num.parse_u64(value[6..value.find("-") catch { _ => value.len() }]) catch { _ => 0 } }
+            _ => {}
+        }
+    }
+    // It asks without the password first, and again with it on another connection.
+    let who = pass.find(":") catch { _ => { a.refuse(k, "407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"seiva\""); return } }
+    let name = pass[0..who].clone()
+    let dash = name.find("-") catch { _ => name.len() }
+    if a.gate.is_empty() || pass[who + 1..pass.len()] != a.gate || dash == name.len() { a.refuse(k, "403 Forbidden"); return }
+    let tab = std.num.parse_u64(name[0..dash]) catch { _ => 0 }
+    let video = std.num.parse_u64(name[dash + 1..name.len()]) catch { _ => 0 }
+    if first.len() != 3 || first[0] != "GET" || a.video_at(tab, video) is .None { a.refuse(k, "403 Forbidden"); return }
+    let url = truly(first[1])
+    let .Some(i) = a.at(tab) else { return }
+    if !url.starts_with("http") || !a.may_fetch(i, url) { a.refuse(k, "403 Forbidden"); return }
+    let path = url[0..url.find("?") catch { _ => url.len() }]
+    a.pulls[k].tab = tab
+    a.pulls[k].video = video
+    a.pulls[k].list = path.ends_with(".m3u8") || path.ends_with(".m3u")
+    a.pulls[k].url = url
+    a.pulls[k].at = from
+    a.pull_on(k)
+}
+
+priv fn App.refuse(mut a: App, k: u64, why: str) {
+    a.pulls[k].out.push_str("HTTP/1.1 $why\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    a.pulls[k].state = .Over
+}
+
+/// Has the page ask for the next piece.
+priv fn App.pull_on(mut a: App, k: u64) {
+    let .Some(i) = a.at(a.pulls[k].tab) else { a.pulls[k].state = .Over; return }
+    a.pulls[k].state = .Engine
+    a.pulls[k].turn += 1
+    a.pulls[k].network = ""
+    a.pulls[k].job = ""
+    a.pull_marks(i)
+    let v = a.video_at(a.pulls[k].tab, a.pulls[k].video) ?? { a.pulls[k].state = .Over; return }
+    a.tell_video(v, "'fetch',${quoted(a.pulls[k].url)},${a.pulls[k].n},${a.pulls[k].turn}")
+}
+
+/// Tells the engine which addresses to pause for us, and no others.
+priv fn App.pull_marks(mut a: App, i: u64) {
+    let tab = a.tabs[i].id
+    let list = ""
+    for p in a.pulls {
+        if p.tab != tab || p.state != .Engine { continue }
+        let one = "{\"urlPattern\":${quoted(p.url.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?"))}}"
+        list = if list.is_empty() { one } else { "$list,$one" }
+    }
+    a.tell(i, .Nothing, "Fetch.enable", "{\"patterns\":[$list]}")
+}
+
+/// The engine holds a request of tab `i`, before it goes out or once its answer has begun.
+pub fn App.pull_paused(mut a: App, i: u64, p: std.json.Value) {
+    let tab = a.tabs[i].id
+    let (job, network) = (field(p, "requestId"), field(p, "networkId"))
+    let .Some(q) = p.get_view("request") else { return }
+    let url = field(q, "url")
+    let known = a.pulls.find_index { x => x.tab == tab && !x.network.is_empty() && x.network == network }
+    if p.get_view("responseStatusCode") is .None {
+        let mine = if known is .Some(_) { known } else { a.pulls.find_index { x => x.tab == tab && x.state == .Engine && x.network.is_empty() && x.url == url } }
+        let .Some(k) = mine else { a.tell(i, .Nothing, "Fetch.continueRequest", "{\"requestId\":${quoted(job)}}"); return }
+        a.pulls[k].network = network
+        let more = "{\"name\":\"Accept-Encoding\",\"value\":\"identity\"}"
+        if q.get_view("headers") is .Some(h) {
+            // What it was going to send, but for the two that are ours.
+            if h is .Object { keys, .. } {
+                for x in 0..keys.len() {
+                    let name = keys.view_of()[x].clone()
+                    if lower(name) is "range" | "accept-encoding" { continue }
+                    more = "$more,{\"name\":${quoted(name)},\"value\":${quoted(field(h, name))}}"
+                }
+            }
+        }
+        let last = a.pulls[k].at + a.pulls[k].piece - 1
+        if a.pulls[k].total is .Some(t) { if t > 0 { last = std.num.min(last, t - 1) } }
+        if !a.pulls[k].list { more = "$more,{\"name\":\"Range\",\"value\":\"bytes=${a.pulls[k].at}-$last\"}" }
+        a.tell(i, .Nothing, "Fetch.continueRequest", "{\"requestId\":${quoted(job)},\"headers\":[$more],\"interceptResponse\":true}")
+        return
+    }
+    // Nobody waits for it any more.
+    let .Some(k) = known else { a.tell(i, .Nothing, "Fetch.failRequest", "{\"requestId\":${quoted(job)},\"errorReason\":\"Aborted\"}"); return }
+    a.pulls[k].job = job.clone()
+    a.pulls[k].status = number(p, "responseStatusCode")
+    let (kind, length, range) = ("", "", "")
+    if p.get_view("responseHeaders") is .Some(l) {
+        for x in 0..l.len() {
+            let .Some(h) = l.at_view(x) else { break }
+            match lower(field(h, "name")) {
+                "content-type" => kind = lower(field(h, "value"))
+                "content-length" => length = field(h, "value")
+                "content-range" => range = field(h, "value")
+                _ => {}
+            }
+        }
+    }
+    let status = a.pulls[k].status
+    if status >= 300 && status < 400 { return }
+    if status == 416 || status >= 400 { a.pull_done(k); if !a.pulls[k].answered { a.refuse(k, "$status Error") } else { a.pulls[k].state = .Over }; return }
+    if status == 206 {
+        let slash = range.find("/") catch { _ => range.len() }
+        a.pulls[k].total = if slash < range.len() { (try std.num.parse_u64(range[slash + 1..range.len()])).ok() } else { .None }
+    } else if (std.num.parse_u64(length) catch { _ => 0 }) > WHOLE { a.pull_done(k); a.refuse(k, "502 Too Large"); return }
+    // Addresses inside it count from where it was really found.
+    if !a.pulls[k].answered && url != a.pulls[k].url && a.may_fetch(i, url) {
+        a.pull_done(k)
+        a.refuse(k, "302 Found\r\nLocation: ${header_long(by_us(url))}")
+        return
+    }
+    if kind.contains("mpegurl") { a.pulls[k].list = true }
+    a.pulls[k].state = .Body
+    let id = a.pulls[k].n
+    a.tell(i, .Body { n: id }, "Fetch.getResponseBody", "{\"requestId\":${quoted(job)}}")
+}
+
+priv fn header_long(s: str) -> str { for i in 0..s.len() { if s.byte(i) <= 32 || s.byte(i) == 127 { return "" } }; s.clone() }
+
+/// Lets go of the page's request, which never gets its answer.
+priv fn App.pull_done(mut a: App, k: u64) {
+    if a.pulls[k].job.is_empty() { return }
+    let job = std.mem.replace(mut a.pulls[k].job, "")
+    a.pulls[k].network = ""
+    if a.at(a.pulls[k].tab) is .Some(i) { a.tell(i, .Nothing, "Fetch.failRequest", "{\"requestId\":${quoted(job)},\"errorReason\":\"Aborted\"}") }
+}
+
+/// The bytes of a piece, or none when that failed.
+pub fn App.pull_body(mut a: App, n: u64, r: std.json.Value) {
+    let .Some(k) = a.pulls.find_index { p => p.n == n } else { return }
+    if a.pulls[k].state != .Body { return }
+    a.pull_done(k)
+    let coded = flag(r, "base64Encoded")
+    let bytes = if coded { std.enc.base64_decode_vec(std.bytes.of_str(field(r, "body")), .Standard) catch { _ => [] } } else { std.slice.to_vec(std.bytes.of_str(field(r, "body"))) }
+    let whole = a.pulls[k].status != 206
+    if whole { a.pulls[k].total = .Some(bytes.len()) }
+    if a.pulls[k].list {
+        let text = list_by_us(std.text.from_utf8_lossy(bytes))
+        a.pulls[k].out.push_str("HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: ${text.len()}\r\nConnection: close\r\n\r\n$text")
+        a.pulls[k].state = .Over
+        return
+    }
+    let at = a.pulls[k].at
+    let skip = if whole { std.num.min(at, bytes.len()) } else { 0 }
+    if !a.pulls[k].answered {
+        a.pulls[k].answered = true
+        let size = match a.pulls[k].total {
+            .Some(t) => if t > at { "Content-Range: bytes $at-${t - 1}/$t\r\nContent-Length: ${t - at}\r\n" } else { "Content-Length: 0\r\n" }
+            .None => ""
+        }
+        a.pulls[k].out.push_str("HTTP/1.1 206 Partial Content\r\nAccept-Ranges: bytes\r\n${size}Connection: close\r\n\r\n")
+    }
+    a.pulls[k].out.push_bytes(bytes.view_of()[skip..bytes.len()])
+    a.pulls[k].at = at + bytes.len() - skip
+    let end = whole || bytes.is_empty() || (match a.pulls[k].total { .Some(t) => a.pulls[k].at >= t, .None => bytes.len() < a.pulls[k].piece })
+    a.pulls[k].piece = std.num.min(a.pulls[k].piece * 2, PIECE)
+    a.pulls[k].state = if end { .Over } else { .Room }
+}
+
+/// The page could not fetch it: no such host, or its own rules forbid.
+pub fn App.pull_lost(mut a: App, tab: u64, n: u64, turn: u64) {
+    let .Some(k) = a.pulls.find_index { p => p.n == n && p.tab == tab && p.turn == turn } else { return }
+    if a.pulls[k].state != .Engine || !a.pulls[k].job.is_empty() { return }
+    if a.pulls[k].answered { a.pulls[k].state = .Over } else { a.refuse(k, "502 Bad Gateway") }
+}
+
+/// Fetches on where FFmpeg has taken most of what there was.
+pub fn App.pull_more(mut a: App) {
+    for k in 0..a.pulls.len() { if a.pulls[k].state == .Room && a.pulls[k].out.len() < PIECE / 2 { a.pull_on(k) } }
+}
+
+/// FFmpeg hung up.
+pub fn App.pull_gone(mut a: App, n: u64) {
+    let .Some(k) = a.pulls.find_index { p => p.n == n } else { return }
+    a.pull_done(k)
+    a.pulls.retain { p => p.n != n }
+}
+
+// The connections.
+
+pub struct Line { n: u64, fd: i32, watch: Option<ui.FdWake> }
+
+pub struct Exchange { listener: Option<std.os.Fd>, fd: i32 = -1, watch: Option<ui.FdWake> = .None, lines: Vec<Line> = [], next: u64 = 1 }
+
+pub const CALLS: u32 = 0x4004
+priv const LINES_CAP: u64 = 32
+
+/// Opens the port, on this computer's own address only.
+pub fn open_exchange(mut a: App, sh: ui.Window) -> Exchange needs { std.sys.Random, std.sys.Net, ui.WindowHost } {
+    let secret = std.sys.Random.bytes(24) catch { _ => return Exchange { listener: .None } }
+    let l = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr { addr: 0x7f00_0001 }, port: 0 }, std.sys.ListenOptions { backlog: 16 }) catch { _ => return Exchange { listener: .None } }
+    std.sys.Net.set_nonblocking(l, true) catch { _ => () }
+    a.port = std.sys.Net.local_port(l) catch { _ => 0 }
+    let hex = std.bytes.Bytes.new()
+    for b in secret { hex.push_byte("0123456789abcdef".byte((b >> 4).to_u64())); hex.push_byte("0123456789abcdef".byte((b & 15).to_u64())) }
+    a.gate = std.text.from_utf8_lossy(hex.view_of())
+    let fd = l.borrow().raw_fd()
+    Exchange { listener: .Some(move l), fd, watch: sh.watch_fd(fd, CALLS) }
+}
+
+/// Takes new connections, and moves what there is to move on the others. True when one still has
+/// something to send, which nothing will wake the window for.
+pub fn App.exchange(mut a: App, mut x: Exchange, sh: ui.Window) -> bool needs { std.sys.Net, ui.WindowHost, std.os.Libc } {
+    if x.listener is .Some(l) {
+        while x.lines.len() < LINES_CAP {
+            let conn = std.sys.Net.accept_nonblocking(l) catch { _ => break }
+            let fd = std.os.into_raw(move conn)
+            let _ = std.os.Libc.fcntl(fd, std.os.F_SETFL, std.os.O_NONBLOCK) catch { _ => 0 }
+            a.pulls.push(Pull { n: x.next })
+            x.lines.push(Line { n: x.next, fd, watch: sh.watch_fd(fd, CALLS) })
+            x.next += 1
+        }
+        if x.watch is .Some(w) { let _ = w.rearm() }
+    }
+    let some = std.buf.filled<u8>(8192, 0)
+    let waiting = false
+    for l in move std.mem.replace(mut x.lines, []) {
+        let open = true
+        loop {
+            let n: i64 = std.os.Libc.read(l.fd, mut some.slice_mut(0, some.len())) catch { std.os.Errno { code } => { open = code == std.os.EAGAIN || code == std.os.EINTR; break } }
+            if n <= 0 { open = false; break }
+            a.pull_heard(l.n, some.view_of()[0..n.to_u64()])
+        }
+        let found = a.pulls.find_index { p => p.n == l.n }
+        if open { if found is .Some(k) {
+            while !a.pulls[k].out.is_empty() {
+                let n: i64 = std.os.Libc.write(l.fd, a.pulls[k].out.view_of()) catch { std.os.Errno { code } => { open = code == std.os.EAGAIN || code == std.os.EINTR; break } }
+                if n <= 0 { break }
+                a.pulls[k].out.consume(n.to_u64())
+            }
+            if a.pulls[k].out.is_empty() { if a.pulls[k].state == .Over { open = false } } else { waiting = true }
+        } else { open = false } }
+        // Its page is gone.
+        if found is .Some(k) { if a.pulls[k].tab != 0 && a.video_at(a.pulls[k].tab, a.pulls[k].video) is .None { open = false } }
+        if open { if l.watch is .Some(w) { let _ = w.rearm() }; x.lines.push(move l); continue }
+        a.pull_gone(l.n)
+        let Line { fd, watch, .. } = move l
+        if watch is .Some(w) { w.close() }
+        std.sys.close_raw(fd)
+    }
+    a.pull_more()
+    waiting
+}
+
+pub fn close_exchange(move x: Exchange) needs { std.sys.Net, ui.WindowHost, std.os.Libc } {
+    let Exchange { listener, watch, lines, .. } = move x
+    if watch is .Some(w) { w.close() }
+    for l in move lines { let Line { fd, watch, .. } = move l; if watch is .Some(w) { w.close() }; std.sys.close_raw(fd) }
+    if move listener is .Some(l) { std.sys.Net.close_quiet(move l) }
+}

@@ -428,17 +428,65 @@ test "a video is known, played, followed and ended" {
     assert a.videos[0].natural.seconds == 20.5
     page_says(mut a, "{\"op\":\"play\",\"id\":1,\"run\":2,\"from\":4.5,\"still\":false,\"volume\":0.5}")
     assert a.video_playing(a.tabs[0].id)
-    let args = std.text.join(decode_args(a, a.videos[0], 640, 360, true), " ")
+    let args = std.text.join(decode_args(a.videos[0], 640, 360, true), " ")
     assert args.contains("-ss 4500ms")
-    assert args.contains("-re -i https://v.test/a.mp4")
+    assert args.contains("-re -i http://v.test.https.seiva:443/a.mp4")
     assert args.contains("volume=0.5")
-    assert args.contains("-tls_verify 1")
-    assert args.contains("-referer https://a.test/ ")
     a.video_frame(0, 4.5, true)
     assert said(mut a).contains("(1,2,'going')")
     a.video_over(0, 100)
     assert said(mut a).contains("(1,2,'end',100)")
     assert !a.video_playing(a.tabs[0].id)
+}
+
+priv fn asks(mut a: App, n: u64, line: str, range: str) {
+    a.pulls.push(Pull { n })
+    let pass = std.enc.base64_str("${a.tabs[0].id}-1:chave", .Standard)
+    a.pull_heard(n, std.bytes.of_str("GET $line HTTP/1.1\r\nRange: $range\r\n"))
+    a.pull_heard(n, std.bytes.of_str("Proxy-Authorization: Basic $pass\r\n\r\n"))
+}
+
+test "FFmpeg fetches through the page, a piece at a time" {
+    let a = with_video()
+    a.gate = "chave"
+    asks(mut a, 1, "http://v.test.https.seiva:443/a.mp4", "bytes=100-")
+    let out = said(mut a)
+    assert out.contains("Fetch.enable") && out.contains("\"urlPattern\":\"https://v.test/a.mp4\"")
+    assert out.contains("'fetch',\\\"https://v.test/a.mp4\\\",1,1")
+    let paused = "{\"method\":\"Fetch.requestPaused\",\"params\":{\"requestId\":\"J\",\"networkId\":\"N\",\"request\":{\"url\":\"https://v.test/a.mp4\",\"headers\":{\"Referer\":\"https://a.test/\"}}"
+    hear(mut a, "$paused},\"sessionId\":\"S\"}")
+    out = said(mut a)
+    assert out.contains("bytes=100-262243") && out.contains("Referer") && out.contains("\"interceptResponse\":true")
+    hear(mut a, "$paused,\"responseStatusCode\":206,\"responseHeaders\":[{\"name\":\"content-range\",\"value\":\"bytes 100-102/103\"}]},\"sessionId\":\"S\"}")
+    assert said(mut a).contains("Fetch.getResponseBody")
+    a.pull_body(1, std.json.Value.parse("{\"body\":\"AAEC\",\"base64Encoded\":true}")?)
+    // The page's own request ends there, and says so too late to matter.
+    assert said(mut a).contains("Fetch.failRequest")
+    let head = std.text.from_utf8_lossy(a.pulls[0].out.view_of())
+    assert head.contains("206 Partial") && head.contains("bytes 100-102/103") && a.pulls[0].state == .Over
+}
+
+test "only our FFmpeg gets through, and only to where the page may go" {
+    let a = with_video()
+    a.gate = "outra"
+    asks(mut a, 1, "http://v.test/a.mp4", "bytes=0-")
+    assert std.text.from_utf8_lossy(a.pulls[0].out.view_of()).contains("403")
+    a.gate = "chave"
+    asks(mut a, 2, "http://ads.doubleclick.net/a.mp4", "bytes=0-")
+    assert std.text.from_utf8_lossy(a.pulls[1].out.view_of()).contains("403")
+    a.pulls.push(Pull { n: 3 })
+    a.pull_heard(3, std.bytes.of_str("GET http://v.test/a.mp4 HTTP/1.1\r\n\r\n"))
+    assert std.text.from_utf8_lossy(a.pulls[2].out.view_of()).contains("407")
+    assert !said(mut a).contains("Fetch.enable")
+}
+
+test "addresses lead here and back" {
+    assert by_us("https://a.test/x?y=1") == "http://a.test.https.seiva:443/x?y=1"
+    assert truly("http://a.test.https.seiva:443/x?y=1") == "https://a.test/x?y=1"
+    assert truly(by_us("https://a.test:8443/x")) == "https://a.test:8443/x"
+    assert truly("http://a.test:80/x") == "http://a.test/x"
+    let list = list_by_us("#EXT-X-KEY:METHOD=AES-128,URI=\"https://k.test/k\"\nhttps://v.test:444/1.ts\n2.ts\n")
+    assert list == "#EXT-X-KEY:METHOD=AES-128,URI=\"http://k.test.https.seiva:443/k\"\nhttp://v.test.https.seiva:444/1.ts\n2.ts\n"
 }
 
 test "a video in parts is kept, fed in order and forgotten" {
@@ -465,7 +513,7 @@ test "a video in parts is kept, fed in order and forgotten" {
 test "a video on disk goes to FFmpeg by its path" {
     let a = with_video()
     a.videos[0].url = "file:///tmp/meu%20v%C3%ADdeo%20100%25.mp4"
-    let args = decode_args(a, a.videos[0], 640, 360, true)
+    let args = decode_args(a.videos[0], 640, 360, true)
     assert args.contains("file:/tmp/meu vídeo 100%.mp4")
     assert std.text.join(args, " ").contains("-protocol_whitelist file ")
 }
@@ -473,9 +521,9 @@ test "a video on disk goes to FFmpeg by its path" {
 test "a muted video has no sound, and a still is one picture" {
     let a = with_video()
     page_says(mut a, "{\"op\":\"play\",\"id\":1,\"run\":2,\"from\":0,\"still\":false,\"volume\":0}")
-    assert !std.text.join(decode_args(a, a.videos[0], 640, 360, true), " ").contains("pipe:4")
+    assert !std.text.join(decode_args(a.videos[0], 640, 360, true), " ").contains("pipe:4")
     page_says(mut a, "{\"op\":\"play\",\"id\":1,\"run\":3,\"from\":0,\"still\":true,\"volume\":1}")
-    let args = std.text.join(decode_args(a, a.videos[0], 640, 360, true), " ")
+    let args = std.text.join(decode_args(a.videos[0], 640, 360, true), " ")
     assert args.contains("-frames:v 1") && !args.contains("pipe:4") && !args.contains("-re ")
     assert !a.video_playing(a.tabs[0].id)
 }

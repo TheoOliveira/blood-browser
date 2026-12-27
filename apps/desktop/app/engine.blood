@@ -250,6 +250,7 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
     let failed = v.get_view("error") is .Some(_)
     let empty = std.json.Value.from_u64(0)
     let r = v.get("result") ?? empty
+    if q.want is .Body { n } { a.pull_body(n, r); return }
     if q.want is .Context {
         a.context = field(r, "browserContextId")
         if !a.downloads.is_empty() {
@@ -344,7 +345,7 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
             a.errands.push(.Save { name: "${file_name(a.tabs[i].name())}.pdf", bytes })
         }
         .Context => {}
-        .Nothing => {}
+        .Nothing | .Body { .. } => {}
     }
 }
 
@@ -467,6 +468,7 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
             a.errands.push(.ChooseFiles { tab: a.tabs[i].id, node: number(p, "backendNodeId"), many })
         }
         "Runtime.bindingCalled" => if field(p, "name") == BINDING { a.video_said(i, field(p, "payload")) }
+        "Fetch.requestPaused" => a.pull_paused(i, p)
         "Page.javascriptDialogClosed" => a.tabs[i].dialog = .None
         "Inspector.targetCrashed" => a.crashed(i)
         _ => {}

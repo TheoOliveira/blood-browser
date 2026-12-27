@@ -55,8 +55,11 @@ pub fn picture_wait(all: Vec<Player>, now_ns: u64) -> Option<u64> {
     least
 }
 
+/// One of them has not said anything yet, and so does not wake the window.
+pub fn any_silent(all: Vec<Player>) -> bool { (all.find_index { p => !p.heard && !p.sound }) is .Some(_) }
+
 /// Starts the processes the videos need, and stops the others.
-pub fn App.run_players(mut a: App, mut all: Vec<Player>, sh: ui.Window, data: str) needs { Os, ui.WindowHost, std.os.Libc } {
+pub fn App.run_players(mut a: App, mut all: Vec<Player>, sh: ui.Window, data: str) needs { Os, std.sys.ProcSys, ui.WindowHost, std.os.Libc } {
     for p in move std.mem.replace(mut all, []) {
         let use = match a.video_at(p.tab, p.id) {
             .Some(k) => if a.videos[k].parts { a.videos[k].wanted && a.videos[k].run == p.run } else if p.probe { a.videos[k].known is .Asked } else { a.videos[k].wanted && a.videos[k].run == p.run }
@@ -74,10 +77,11 @@ pub fn App.run_players(mut a: App, mut all: Vec<Player>, sh: ui.Window, data: st
         let fps = a.videos[k].natural.fps
         let from = a.videos[k].from
         if ask { a.videos[k].known = .Asked }
-        let args = if ask { probe_args(a, a.videos[k]) } else { decode_args(a, a.videos[k], w, h, has_sound()) }
+        let args = if ask { probe_args(a.videos[k]) } else { decode_args(a.videos[k], w, h, has_sound()) }
         let me = std.sys.Process.self_path() catch { _ => { a.video_failed(k); continue } }
         let voice = args.contains("pipe:4")
-        let (child, fd) = start_reader("$data/video.${std.sys.Process.pid()}.$tab.$id.$run", me, move args) catch { _ => { a.video_failed(k); continue } }
+        let way = if a.videos[k].url.starts_with("file://") { "" } else { a.way(tab, id) }
+        let (child, fd) = start_reader("$data/video.${std.sys.Process.pid()}.$tab.$id.$run", me, move args, way) catch { _ => { a.video_failed(k); continue } }
         let into: Vec<u8> = Vec.filled(if ask { 65_536 } else { w.to_u64() * h.to_u64() * 4 }, 0)
         all.push(Player { tab, id, run, probe: ask, voice, child, fd, watch: sh.watch_fd(fd, PICTURES), into, w, h, fps, from })
     }
@@ -131,7 +135,7 @@ pub fn App.read_players(mut a: App, mut all: Vec<Player>) -> bool needs { Os, ui
 }
 
 /// Starts the decoders of a video that the page brings in parts: one for each feed.
-priv fn App.start_parts(mut a: App, mut all: Vec<Player>, k: u64, sh: ui.Window, data: str) needs { Os, ui.WindowHost, std.os.Libc } {
+priv fn App.start_parts(mut a: App, mut all: Vec<Player>, k: u64, sh: ui.Window, data: str) needs { Os, std.sys.ProcSys, ui.WindowHost, std.os.Libc } {
     let (tab, id, run) = (a.videos[k].tab, a.videos[k].id, a.videos[k].run)
     let scale = match a.at(tab) { .Some(i) => a.tabs[i].size.scale, .None => 1.0 }
     let (w, h) = a.videos[k].decode_size(scale)
@@ -150,7 +154,7 @@ priv fn App.start_parts(mut a: App, mut all: Vec<Player>, k: u64, sh: ui.Window,
 @derive(Copy)
 priv struct Role { tab: u64, id: u64, run: u64, feed: u64, sound: bool, w: u32, h: u32, fps: f64, from: f64 }
 
-priv fn start_part(q: Role, name: str, me: str, move args: Vec<str>, sh: ui.Window) -> Player needs { Os, ui.WindowHost, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+priv fn start_part(q: Role, name: str, me: str, move args: Vec<str>, sh: ui.Window) -> Player needs { Os, std.sys.ProcSys, ui.WindowHost, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
     let Role { tab, id, run, feed, sound, w, h, fps, from } = q
     let fifo = "$name.in"
     let pipe = open_feed(fifo)?
@@ -246,7 +250,7 @@ priv fn start_sound(name: str, me: str, move args: Vec<str>) -> std.sys.IoChild 
 }
 
 /// Runs `args` with its output going to a FIFO, whose reading end the window can wait on.
-priv fn start_reader(fifo: str, me: str, move args: Vec<str>) -> (std.sys.IoChild, i32) needs { Os, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+priv fn start_reader(fifo: str, me: str, move args: Vec<str>, way: str = "") -> (std.sys.IoChild, i32) needs { Os, std.sys.ProcSys, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
     let mk = std.sys.command("mkfifo")
     mk.args = ["-m", "600", fifo.clone()]
     let _ = std.sys.Process.run_status(mk)?
@@ -260,6 +264,7 @@ priv fn start_reader(fifo: str, me: str, move args: Vec<str>) -> (std.sys.IoChil
     let feed = if args.contains("pipe:5") { "exec 5<\"$$1.in\"; rm -f \"$$1.in\"; " } else { "" }
     let end = if args.contains("pipe:4") { "mkfifo -m 600 \"$$1.s\"; \"$$2\" $VOICE <\"$$1.s\" >/dev/null 2>&1 & exec 4>\"$$1.s\"; rm -f \"$$1.s\"; " } else { "(read _ <&3; kill $$$$) >/dev/null 2>&1 & " }
     cmd.args = ["-c", "exec 3<&0 0</dev/null; ${end}exec 3<&- 1>\"$$1\"; rm -f \"$$1\"; ${feed}shift; exec \"$$@\"", "seiva", fifo.clone(), me.clone(), CAGE]
+    if !way.is_empty() { let all = std.sys.inherited_env(); all.push("SEIVA_WAY=$way"); cmd.env = .Some(all) }
     for x in move args { cmd.args.push(x) }
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdout: .Null, stderr: .Null, ..std.sys.SpawnOptions.piped() })?
     (move child, fd)

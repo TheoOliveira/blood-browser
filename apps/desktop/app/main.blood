@@ -170,10 +170,13 @@ pub fn main() -> u8 {
     let args = provide { std.sys.Host } { std.os.args() }
     if args.len() > 1 && args[0] == CAGE { return provide { std.sys.Host, std.sys.ProcSys, Cage } { enter_cage(args[1..args.len()].to_vec()) } }
     if args.len() == 1 && args[0] == VOICE { return provide { Voice } { voice() } }
-    provide { std.sys.Host, ui.WindowHost, std.os.Libc } { run() }
+    provide { std.sys.Host, std.sys.ProcSys, ui.WindowHost, std.os.Libc } { run() }
 }
 
-priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
+priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui.WindowHost, std.os.Libc } {
+    // A decoder that ends while it is being written to must not end the window.
+    let quiet = std.sys.ignore_sigpipe_scoped() catch { _ => return 1 }
+    defer quiet.restore()
     let data = data_dir()
     std.sys.Fs.make_dir_all("$data/profile") catch { e => { std.sys.Stdio.eprintln("seiva: $e"); return 1 } }
     let path = "$data/session.json"
@@ -206,6 +209,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
     let links = listen(data)
     let links_watch = if links >= 0 { sh.watch_fd(links, LINKS) } else { Option<ui.FdWake>.None }
     let players: Vec<Player> = []
+    let calls = open_exchange(mut a, sh)
     let saved_ns: u64 = 0
     let title = ""
     let cursor = ui.PointerCursor.Default
@@ -222,6 +226,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
         if show_frames(mut a, mut sh, mut pixels) { dirty = true }
         a.run_players(mut players, sh, data)
         let hungry = a.feed_players(mut players)
+        if a.exchange(mut calls, sh) && any_silent(players) { hungry = true }
         if a.show_videos(mut sh, mut pixels) { dirty = true }
         if !a.out.is_empty() {
             engine.child.write_all(a.out.view_of()) catch { _ => a.lost = true }
@@ -254,7 +259,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
         a.now_ns = std.sys.Clock.now()
         for k in 0..n {
             let ev = events.get(k)
-            if ev.kind == WAKE || ev.kind == PICTURES { continue }
+            if ev.kind == WAKE || ev.kind == PICTURES || ev.kind == CALLS { continue }
             if ev.kind == LINKS {
                 read_links(mut a, links, mut scratch)
                 if links_watch is .Some(w) { let _ = w.rearm() }
@@ -318,6 +323,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
     // An engine that never answered is most likely a second window: the session is the first one's.
     if engine.heard { save(mut a, path) }
     for p in move players { stop_player(move p) }
+    close_exchange(move calls)
     if watch is .Some(w) { w.close() }
     if links_watch is .Some(w) { w.close() }
     std.sys.close_raw(links)

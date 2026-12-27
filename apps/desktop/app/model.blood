@@ -99,7 +99,7 @@ pub enum Row {
 }
 
 @derive(Copy, Eq)
-pub enum Want { Nothing, Create, Attach, Navigate, History, Ready, Copy, Cut, Hover, Menu, Beside, Icon, Find, Pdf, Context }
+pub enum Want { Nothing, Create, Attach, Navigate, History, Ready, Copy, Cut, Hover, Menu, Beside, Icon, Find, Pdf, Context, Body { n: u64 } }
 
 @derive(Copy)
 pub struct Ask { id: u64, want: Want, tab: u64 }
@@ -212,6 +212,10 @@ pub struct App {
     /// Newest last. Finished ones stay until dismissed.
     fetching: Vec<Download> = []
     videos: Vec<Video> = []
+    /// What FFmpeg is fetching through us, on which port, and the password for it (see `pull.blood`).
+    pulls: Vec<Pull> = []
+    port: u16 = 0
+    gate: str = ""
 }
 
 pub struct Frame { tab: u64, jpeg: Vec<u8> }

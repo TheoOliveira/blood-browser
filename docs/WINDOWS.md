@@ -38,7 +38,7 @@ A fresh Windows installation may have only a few cached trusted roots. On an unk
 
 ## Build and test
 
-The Programs workflow cross-compiles on Ubuntu and runs the resulting file on Windows Server 2025. Select `windows_only` in the manual workflow to check this path without publishing. The full release also checks the exact version and SHA-256 of each platform file.
+The Programs workflow cross-compiles on Ubuntu and runs the resulting file on Windows Server 2025. Select `windows_only` in the manual workflow to check this path without publishing.
 
 To reproduce the release build from a Linux x64 checkout with the pinned Blood toolchain, Clang, LLD and MinGW-w64 installed, run
 
@@ -49,13 +49,11 @@ blood build app.main --emit-ir --target x86_64-pc-windows-msvc -o out/win-ir
 packaging/windows/build-x64.sh out/win-ir out/blood-browser-windows-x64.exe
 ```
 
-Run `node packaging/npm/test/windows.mjs` for the quick packaging test on any host. It uses a synthetic PE header and checks package selection and invalid inputs. The release workflow runs the browser smoke suite on Windows, installs the two tarballs offline and checks the executable bytes, CLI output and exit status.
+Run `node packaging/npm/test/windows.mjs` for the quick packaging test on any host. It uses a synthetic PE header and checks package selection and invalid inputs. The Programs workflow runs the browser smoke suite on Windows, installs the two tarballs offline and checks the executable bytes, CLI output and exit status.
 
 ## Publishing
 
-Keep the Windows npm package registered under the project's scope and configure its npm trusted publisher for `context-dot-dev/blood-browser`, workflow `publish.yml`, environment `npm`. Enable direct `npm publish` and [validate the trusted publisher](https://docs.npmjs.com/trusted-publishers/) with the first successful release within two days of setup. Use the same arrangement as the other platform packages. If registration needs an initial version, use a separate prerelease outside the stable version sequence. The workflow has no long-lived npm token.
-
-After CI passes on main, Publish attaches the verified executable and checksum to the GitHub release. The npm job publishes the Windows package first and verifies each platform's integrity before uploading the launcher. A failed Windows publication stops the npm job. Correct the registry configuration and rerun the workflow at the same commit to reuse the released files. Never replace a published version with different bytes.
+This fork has no publishing workflow: see [Packaging](../packaging/README.md#publishing).
 
 ## Tab completion
 

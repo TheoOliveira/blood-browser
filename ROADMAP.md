@@ -18,10 +18,11 @@ quando foi visto funcionando.
 - [x] Ícones dos sites, escolha do buscador
 - [x] Links de outros programas abrem na janela que já existe
 - [x] O motor reinicia sem perder as abas
-- [ ] Lista de downloads com progresso, cancelar e abrir
+- [x] Lista de downloads com progresso, cancelar e abrir
 - [ ] Permissões por site (localização, câmera, notificações) com pergunta na tela
-- [ ] Aviso claro de site sem HTTPS e detalhes do certificado
-- [ ] Escolher arquivo para enviar em formulários
+- [x] Aviso de site sem HTTPS
+- [ ] Detalhes do certificado
+- [x] Escolher arquivos para enviar em formulários (com `zenity` ou `kdialog`)
 - [ ] Reordenar abas arrastando; pastas de abas; largura da barra ajustável
 - [ ] Importar favoritos e histórico do Chrome e do Firefox
 - [ ] Bloqueio de anúncios e rastreadores
@@ -59,7 +60,7 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 
 ## A seguir
 
-1. Downloads com progresso e envio de arquivos em formulários
-2. Aviso de HTTPS e permissões por site
-3. Bloqueio de anúncios
+1. Bloqueio de anúncios
+2. Permissões por site
+3. Reordenar abas arrastando e importar favoritos
 4. Estudo do áudio e vídeo: um protótipo que toque um MP4 local, para saber o tamanho real da obra

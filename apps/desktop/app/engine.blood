@@ -164,6 +164,33 @@ priv fn field(v: std.json.Value, key: str) -> str {
     if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" }
 }
 
+priv fn number(v: std.json.Value, key: str) -> u64 {
+    if v.get_view(key) is .Some(x) { x.as_u64() ?? 0 } else { 0 }
+}
+
+/// Gives a page the files the user chose for its field `node`.
+pub fn App.chosen(mut a: App, tab: u64, node: u64, paths: Vec<str>) {
+    let .Some(i) = a.at(tab) else { return }
+    if paths.is_empty() { return }
+    let list = ""
+    for p in paths { list = if list.is_empty() { quoted(p) } else { "$list,${quoted(p)}" } }
+    a.tabs[i].touched = true
+    a.tell(i, .Nothing, "DOM.setFileInputFiles", "{\"files\":[$list],\"backendNodeId\":$node}")
+}
+
+/// Stops a download that runs, or takes a finished one off the list.
+pub fn App.drop_download(mut a: App, at: u64) {
+    if at >= a.fetching.len() { return }
+    if a.fetching[at].state is .Running {
+        let guid = a.fetching[at].guid.clone()
+        let within = if a.fetching[at].secret && !a.context.is_empty() { ",\"browserContextId\":\"${a.context}\"" } else { "" }
+        a.fetching[at].state = .Stopped
+        a.ask(.Nothing, 0, "", "Browser.cancelDownload", "{\"guid\":\"$guid\"$within}")
+        return
+    }
+    let _ = a.fetching.remove(at) catch { std.NotFound {} => return }
+}
+
 /// Takes every complete message out of `from`.
 pub fn App.receive(mut a: App, mut from: std.bytes.Bytes) {
     let at: u64 = 0
@@ -255,6 +282,7 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
             a.tabs[i].session = s
             a.tabs[i].life = .Live
             a.tell(i, .Nothing, "Page.enable", "{}")
+            a.tell(i, .Nothing, "Page.setInterceptFileChooserDialog", "{\"enabled\":true}")
             let marks = quoted(SELECTION)
             a.tell(i, .Nothing, "Page.addScriptToEvaluateOnNewDocument", "{\"source\":$marks}")
             a.sync()
@@ -389,7 +417,26 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
             return
         }
         "Browser.downloadProgress" => {
-            if field(p, "state") == "completed" { a.say("Download concluído") }
+            let guid = field(p, "guid")
+            let .Some(k) = a.fetching.find_index { d => d.guid == guid } else { return }
+            let state = field(p, "state")
+            if a.fetching[k].state is .Stopped { return }
+            let (got, total) = (number(p, "receivedBytes"), number(p, "totalBytes"))
+            if state != "canceled" { a.fetching[k].got = got; a.fetching[k].total = total }
+            if state == "completed" { a.fetching[k].state = .Done; a.fetching[k].path = field(p, "filePath") }
+            if state == "canceled" { a.fetching[k].state = .Stopped }
+            return
+        }
+        "Browser.downloadWillBegin" => {
+            let (guid, frame) = (field(p, "guid"), field(p, "frameId"))
+            let name = field(p, "suggestedFilename")
+            let from = a.tabs.find_index { t => t.target == frame }
+            let secret = match from { .Some(i) => a.tabs[i].secret, .None => false }
+            // A finished one makes room.
+            if a.fetching.len() >= 4 { if (a.fetching.find_index { d => !(d.state is .Running) }) is .Some(k) { let _ = a.fetching.remove(k) catch { std.NotFound {} => return } } }
+            a.fetching.push(Download { guid, name: if name.is_empty() { "arquivo" } else { name }, secret })
+            // The page stays where it was.
+            if from is .Some(i) { a.tabs[i].loading = false }
             return
         }
         _ => {}
@@ -408,6 +455,10 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
         "Page.navigatedWithinDocument" => if field(p, "frameId") == a.tabs[i].target { a.moved(i, field(p, "url")) }
         "Page.javascriptDialogOpening" => {
             a.tabs[i].dialog = .Some(Dialog { kind: field(p, "type"), text: field(p, "message"), reply: field(p, "defaultPrompt") })
+        }
+        "Page.fileChooserOpened" => {
+            let many = field(p, "mode") == "selectMultiple"
+            a.errands.push(.ChooseFiles { tab: a.tabs[i].id, node: number(p, "backendNodeId"), many })
         }
         "Page.javascriptDialogClosed" => a.tabs[i].dialog = .None
         "Inspector.targetCrashed" => a.crashed(i)
@@ -459,6 +510,7 @@ pub fn App.engine_lost(mut a: App, heard: bool) {
     a.context_asked = false
     a.menu = .None
     a.find = .None
+    for d in mut a.fetching { if d.state is .Running { d.state = .Stopped } }
     for i in 0..a.tabs.len() {
         a.tabs[i].target = ""
         a.reset(i)

@@ -89,18 +89,35 @@ priv fn read_links(mut a: App, fd: i32, mut scratch: buf<u8>) needs { std.os.Lib
     let n: i64 = std.os.Libc.read(fd, mut scratch.slice_mut(0, scratch.len())) catch { _ => return }
     if n <= 0 { return }
     let text = std.text.from_utf8_lossy(scratch.view_of()[0..n.to_u64()])
-    for line in text.split("\n") { if as_address(line) is .Some(url) { a.open(url) } }
+    for line in text.split("\n") {
+        // What a file picker of ours sends back: the tab, the field and the files, with tabs between.
+        if line.starts_with("\tfiles\t") {
+            let parts = line.split("\t")
+            if parts.len() < 5 { continue }
+            let tab = std.num.parse_u64(parts[2]) catch { _ => continue }
+            let node = std.num.parse_u64(parts[3]) catch { _ => continue }
+            let paths = [parts[k].clone() for k in 4..parts.len() if parts[k].starts_with("/")]
+            a.chosen(tab, node, paths)
+            continue
+        }
+        if as_address(line) is .Some(url) { a.open(url) } }
 }
 
-/// Starts a program and forgets it. `$1` in `script` is `arg`.
-priv fn launch(script: str, arg: str) -> bool needs { Os } {
+/// Starts a program and forgets it. `$1` in `script` is `arg`, and `$2` is `more`.
+priv fn launch(script: str, arg: str, more: str = "") -> bool needs { Os } {
     let cmd = std.sys.command("/bin/sh")
-    cmd.args = ["-c", script.clone(), "seiva", arg.clone()]
+    cmd.args = ["-c", script.clone(), "seiva", arg.clone(), more.clone()]
     let s = std.sys.Process.run_status(cmd) catch { _ => return false }
     s.status is .Code { code: 0 }
 }
 
 priv const ELSEWHERE: str = "for b in firefox google-chrome chromium chromium-browser brave-browser microsoft-edge librewolf vivaldi; do if command -v $$b >/dev/null 2>&1; then setsid $$b \"$$1\" >/dev/null 2>&1 </dev/null & exit 0; fi; done; exit 1"
+/// Asks for files in a window of the system's, and answers through the FIFO for links.
+priv fn choose_script(many: bool) -> str {
+    let (z, k) = if many { ("--multiple", "--multiple --separate-output") } else { ("", "") }
+    "if command -v zenity >/dev/null 2>&1; then p=z; elif command -v kdialog >/dev/null 2>&1; then p=k; else exit 1; fi; ( t=$$(printf '\\t'); if [ $$p = z ]; then r=$$(zenity --file-selection $z --separator=\"$$t\"); else r=$$(kdialog $k --getopenfilename \"$$HOME\" | tr '\\n' '\\t'); fi; [ -z \"$$r\" ] || printf '\\tfiles\\t%s\\t%s\\n' \"$$2\" \"$$r\" >\"$$1\" ) >/dev/null 2>&1 </dev/null &"
+}
+
 priv const FOLDER: str = "command -v xdg-open >/dev/null 2>&1 || exit 1; setsid xdg-open \"$$1\" >/dev/null 2>&1 </dev/null &"
 
 /// A free name in `dir`: `a.pdf`, `a (1).pdf`...
@@ -261,6 +278,8 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
                 }
                 .Elsewhere { url } => if !launch(ELSEWHERE, url) { a.say("Nenhum outro navegador encontrado") }
                 .Downloads => if !launch(FOLDER, downloads) { a.say("Não deu para abrir a pasta") }
+                .OpenFile { path } => if !launch(FOLDER, path) { a.say("Não deu para abrir o arquivo") }
+                .ChooseFiles { tab, node, many } => if !launch(choose_script(many), "$data/links", "$tab\t$node") { a.say("Instale o zenity ou o kdialog para escolher arquivos") }
                 .Paste => if sh.clipboard_read() is .Some(text) { a.page_text(text) }
                 .Restart => {
                     if std.mem.replace(mut watch, Option<ui.FdWake>.None) is .Some(old) { let w = old; w.close() }

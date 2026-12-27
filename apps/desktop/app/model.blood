@@ -124,11 +124,34 @@ pub enum Pick {
     Close { tab: u64 }
 }
 
+@derive(Copy, Eq)
+pub enum Progress { Running, Done, Stopped }
+
+pub struct Download { guid: str, name: str, path: str = "", got: u64 = 0, total: u64 = 0, state: Progress = .Running, secret: bool = false }
+
+/// How far a download is, in words.
+pub fn Download.note(d: Download) -> str {
+    match d.state {
+        .Done => "Concluído · ${size_of(d.total)}"
+        .Stopped => "Interrompido"
+        .Running => if d.total > 0 { "${d.got * 100 / d.total}% de ${size_of(d.total)}" } else { size_of(d.got) }
+    }
+}
+
+pub fn size_of(bytes: u64) -> str {
+    if bytes < 1000 { return "$bytes B" }
+    let (n, unit): (u64, str) = if bytes < 1_000_000 { (bytes / 100, "kB") } else if bytes < 1_000_000_000 { (bytes / 100_000, "MB") } else { (bytes / 100_000_000, "GB") }
+    "${n / 10},${n % 10} $unit"
+}
+
 /// What only `main` can do, having the system at hand.
 pub enum Errand {
     Save { name: str, bytes: Vec<u8> }
     Elsewhere { url: str }
     Downloads
+    OpenFile { path: str }
+    /// A page wants files for the field `node`.
+    ChooseFiles { tab: u64, node: u64, many: bool }
     Paste
     Restart
 }
@@ -179,6 +202,8 @@ pub struct App {
     context: str = ""
     context_asked: bool = false
     downloads: str = ""
+    /// Newest last. Finished ones stay until dismissed.
+    fetching: Vec<Download> = []
 }
 
 pub struct Frame { tab: u64, jpeg: Vec<u8> }

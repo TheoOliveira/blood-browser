@@ -351,3 +351,35 @@ test "a title makes a safe file name" {
     assert file_name("") == "pagina"
     assert file_name("Olá") == "Olá"
 }
+
+test "downloads are followed to the end, and can be stopped" {
+    let a = live()
+    hear(mut a, "{\"method\":\"Browser.downloadWillBegin\",\"params\":{\"frameId\":\"T\",\"guid\":\"g\",\"url\":\"https://a.test/x.zip\",\"suggestedFilename\":\"x.zip\"}}")
+    hear(mut a, "{\"method\":\"Browser.downloadProgress\",\"params\":{\"guid\":\"g\",\"totalBytes\":2000000,\"receivedBytes\":500000,\"state\":\"inProgress\"}}")
+    assert a.fetching[0].note() == "25% de 2,0 MB"
+    a.drop_download(0)
+    assert said(mut a).contains("Browser.cancelDownload")
+    assert a.fetching[0].state is .Stopped
+    a.drop_download(0)
+    assert a.fetching.is_empty()
+    hear(mut a, "{\"method\":\"Browser.downloadProgress\",\"params\":{\"guid\":\"g\",\"totalBytes\":1,\"receivedBytes\":1,\"state\":\"completed\"}}")
+    assert a.fetching.is_empty()
+}
+
+test "a page that asks for files gets the ones chosen" {
+    let a = live()
+    hear(mut a, "{\"method\":\"Page.fileChooserOpened\",\"params\":{\"frameId\":\"T\",\"mode\":\"selectMultiple\",\"backendNodeId\":42},\"sessionId\":\"S\"}")
+    assert a.errands.len() == 1
+    a.chosen(a.tabs[0].id, 42, ["/tmp/a b.txt", "/tmp/ç\".txt"])
+    let s = said(mut a)
+    assert s.contains("DOM.setFileInputFiles")
+    assert s.contains("\"files\":[\"/tmp/a b.txt\",\"/tmp/ç\\\".txt\"],\"backendNodeId\":42")
+}
+
+test "only plain HTTP to another machine is called exposed" {
+    assert is_exposed("http://exemplo.com/")
+    assert !is_exposed("https://exemplo.com/")
+    assert !is_exposed("http://localhost:3000/")
+    assert !is_exposed("http://127.0.0.1:8099/")
+    assert is_exposed("http://localhost.exemplo.com/")
+}

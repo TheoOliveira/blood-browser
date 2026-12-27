@@ -230,7 +230,7 @@ It's early, and it's moving fast. Not there yet:
 
 ### Windows x64
 
-The release workflow cross-compiles the Windows executable on Linux with the pinned
+The Programs workflow cross-compiles the Windows executable on Linux with the pinned
 Blood compiler, Clang, LLD and MinGW-w64, then tests it on Windows Server 2025.
 See [build and test instructions](WINDOWS.md#build-and-test).
 

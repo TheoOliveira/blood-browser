@@ -1,0 +1,12 @@
+/// `seiva`: a sidebar browser in the style of Arc. A native `ui` window around `blood-browser`,
+/// which it runs as a child process and drives over the DevTools pipe.
+Package {
+    name: "seiva"
+    entry: "seiva.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.tokens" }
+        Dep { name: "image" }
+    ]
+}

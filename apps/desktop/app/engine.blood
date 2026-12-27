@@ -1,0 +1,522 @@
+/// The conversation with `blood-browser` over the DevTools protocol: what to ask it for, and what its
+/// answers and events change. Messages are JSON, one after another with a zero byte between.
+namespace seiva
+
+priv fn quoted(s: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(s.len() + 2)
+    b.push_byte('"')
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '"' || c == 92u8 { b.push_byte(92u8); b.push_byte(c) }
+        else if c < 32 {
+            b.push_str("\\u00")
+            b.push_byte("0123456789abcdef".byte((c >> 4).to_u64()))
+            b.push_byte("0123456789abcdef".byte((c & 15).to_u64()))
+        } else { b.push_byte(c) }
+    }
+    b.push_byte('"')
+    std.text.from_utf8_lossy(b.view_of())
+}
+
+pub fn App.ask(mut a: App, want: Want, tab: u64, session: str, method: str, params: str) {
+    let id = a.next
+    a.next += 1
+    if !(want is .Nothing) { a.asks.push(Ask { id, want, tab }) }
+    a.out.push_str("{\"id\":$id,\"method\":\"$method\",\"params\":$params")
+    if !session.is_empty() { a.out.push_str(",\"sessionId\":\"$session\"") }
+    a.out.push_str("}")
+    a.out.push_byte(0)
+}
+
+/// Asks the page of tab `i`, if there is one.
+pub fn App.tell(mut a: App, i: u64, want: Want, method: str, params: str) {
+    if !(a.tabs[i].life is .Live) { return }
+    let session = a.tabs[i].session.clone()
+    let id = a.tabs[i].id
+    a.ask(want, id, session, method, params)
+}
+
+pub fn App.hello(mut a: App) { a.ask(.Nothing, 0, "", "Target.setDiscoverTargets", "{\"discover\":true}") }
+
+pub fn App.downloads_to(mut a: App, dir: str) {
+    a.downloads = dir.clone()
+    a.ask(.Nothing, 0, "", "Browser.setDownloadBehavior", "{\"behavior\":\"allow\",\"downloadPath\":${quoted(dir)},\"eventsEnabled\":true}")
+}
+
+/// Makes the engine match what is on show: starts pages, sizes them, and has only the visible ones drawn.
+pub fn App.sync(mut a: App) {
+    if a.lost { return }
+    let areas = a.areas()
+    let panes = a.spaces[a.space].panes.clone()
+    if !a.context.is_empty() && (a.tabs.find_index { t => t.secret }) is .None {
+        // The last private tab closed: its cookies and storage go with it.
+        let c = std.mem.replace(mut a.context, "")
+        a.context_asked = false
+        a.ask(.Nothing, 0, "", "Target.disposeBrowserContext", "{\"browserContextId\":\"$c\"}")
+    }
+    for i in 0..a.tabs.len() {
+        let id = a.tabs[i].id
+        let pane = panes.find_index { p => p == id }
+        let .Some(at) = pane else {
+            if a.tabs[i].casting {
+                a.tabs[i].casting = false
+                a.tell(i, .Nothing, "Page.stopScreencast", "{}")
+            }
+            continue
+        }
+        match a.tabs[i].life {
+            .Asleep => {
+                // It crashed. Starting it unasked could go on forever.
+                if !a.tabs[i].error.is_empty() { continue }
+                let secret = a.tabs[i].secret
+                if secret && a.context.is_empty() {
+                    if !a.context_asked { a.context_asked = true; a.ask(.Context, id, "", "Target.createBrowserContext", "{}") }
+                    continue
+                }
+                a.tabs[i].life = .Starting
+                a.tabs[i].loading = true
+                let within = if secret { ",\"browserContextId\":\"${a.context}\"" } else { "" }
+                a.ask(.Create, id, "", "Target.createTarget", "{\"url\":\"about:blank\"$within}")
+            }
+            .Starting => {}
+            .Live => {
+                // A larger page is a smaller viewport with more pixels to a point.
+                let z = a.zoom_of(i)
+                let want = Viewport { w: (areas[at].w / z).to_u32(), h: (areas[at].h / z).to_u32(), scale: a.window.scale * z }
+                if a.tabs[i].size != want {
+                    a.tabs[i].size = want
+                    a.tell(i, .Nothing, "Emulation.setDeviceMetricsOverride", "{\"width\":${want.w},\"height\":${want.h},\"deviceScaleFactor\":${want.scale},\"mobile\":false}")
+                }
+                if !a.tabs[i].casting {
+                    a.tabs[i].casting = true
+                    a.tell(i, .Nothing, "Page.startScreencast", "{\"format\":\"jpeg\",\"quality\":92,\"maxFramesInFlight\":2}")
+                }
+            }
+        }
+    }
+}
+
+/// Ends the page of tab `i` and keeps its address.
+pub fn App.sleep(mut a: App, i: u64) {
+    let target = std.mem.replace(mut a.tabs[i].target, "")
+    if !target.is_empty() { a.ask(.Nothing, 0, "", "Target.closeTarget", "{\"targetId\":\"$target\"}") }
+    a.reset(i)
+}
+
+priv fn App.reset(mut a: App, i: u64) {
+    let t = std.mem.replace(mut a.tabs[i], Tab { id: 0, url: "" })
+    if t.shot is .Some(s) { a.stale.push(s.image) }
+    let Tab { id, url, title, shelf, space, seen_ns, secret, .. } = move t
+    a.tabs[i] = Tab { id, url, title, shelf, space, seen_ns, secret }
+}
+
+/// Sends the focused tab to `url`.
+pub fn App.navigate(mut a: App, url: str) {
+    let .Some(i) = a.current() else { a.open(url); return }
+    a.tabs[i].url = url.clone()
+    a.tabs[i].title = ""
+    a.tabs[i].error = ""
+    a.unsaved = true
+    a.load(i)
+}
+
+priv fn App.load(mut a: App, i: u64) {
+    if !(a.tabs[i].life is .Live) { return }
+    a.shield(i)
+    a.tabs[i].loading = true
+    let url = quoted(a.tabs[i].url)
+    a.tell(i, .Navigate, "Page.navigate", "{\"url\":$url}")
+}
+
+pub fn App.reload(mut a: App) {
+    if a.lost { a.errands.push(.Restart); return }
+    let .Some(i) = a.current() else { return }
+    if a.tabs[i].error.is_empty() { a.tell(i, .Nothing, "Page.reload", "{}") } else { a.tabs[i].error = ""; a.load(i) }
+}
+
+pub fn App.stop(mut a: App) {
+    let .Some(i) = a.current() else { return }
+    a.tell(i, .Nothing, "Page.stopLoading", "{}")
+    a.tabs[i].loading = false
+}
+
+pub fn App.go(mut a: App, forward: bool) {
+    let .Some(i) = a.current() else { return }
+    let entry = if forward { a.tabs[i].forward } else { a.tabs[i].back }
+    if entry is .Some(e) { a.tell(i, .Nothing, "Page.navigateToHistoryEntry", "{\"entryId\":$e}") }
+}
+
+pub fn App.answer_dialog(mut a: App, i: u64, accept: bool) {
+    if a.tabs[i].dialog is .None { return }
+    let reply = match a.tabs[i].dialog { .Some(d) => quoted(d.reply), .None => "\"\"" }
+    a.tabs[i].dialog = .None
+    a.tell(i, .Nothing, "Page.handleJavaScriptDialog", "{\"accept\":$accept,\"promptText\":$reply}")
+}
+
+/// Evaluates `script` in the page, for `want`.
+pub fn App.eval(mut a: App, i: u64, want: Want, script: str) {
+    let s = quoted(script)
+    a.tell(i, want, "Runtime.evaluate", "{\"expression\":$s,\"returnByValue\":true,\"awaitPromise\":true}")
+}
+
+// What the engine says.
+
+priv fn field(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" }
+}
+
+priv fn number(v: std.json.Value, key: str) -> u64 {
+    if v.get_view(key) is .Some(x) { x.as_u64() ?? 0 } else { 0 }
+}
+
+/// Gives a page the files the user chose for its field `node`.
+pub fn App.chosen(mut a: App, tab: u64, node: u64, paths: Vec<str>) {
+    let .Some(i) = a.at(tab) else { return }
+    if paths.is_empty() { return }
+    let list = ""
+    for p in paths { list = if list.is_empty() { quoted(p) } else { "$list,${quoted(p)}" } }
+    a.tabs[i].touched = true
+    a.tell(i, .Nothing, "DOM.setFileInputFiles", "{\"files\":[$list],\"backendNodeId\":$node}")
+}
+
+/// Stops a download that runs, or takes a finished one off the list.
+pub fn App.drop_download(mut a: App, at: u64) {
+    if at >= a.fetching.len() { return }
+    if a.fetching[at].state is .Running {
+        let guid = a.fetching[at].guid.clone()
+        let within = if a.fetching[at].secret && !a.context.is_empty() { ",\"browserContextId\":\"${a.context}\"" } else { "" }
+        a.fetching[at].state = .Stopped
+        a.ask(.Nothing, 0, "", "Browser.cancelDownload", "{\"guid\":\"$guid\"$within}")
+        return
+    }
+    let _ = a.fetching.remove(at) catch { std.NotFound {} => return }
+}
+
+/// Takes every complete message out of `from`.
+pub fn App.receive(mut a: App, mut from: std.bytes.Bytes) {
+    let at: u64 = 0
+    loop {
+        let bytes = from.view_of()
+        let end = std.bytes.find_byte(bytes, at, bytes.len, 0)
+        if end >= bytes.len { break }
+        a.message(bytes[at..end])
+        at = end + 1
+    }
+    from.consume(at)
+}
+
+priv const FRAME: str = "{\"method\":\"Page.screencastFrame\",\"params\":{\"data\":\""
+
+pub fn App.message(mut a: App, m: [u8]) {
+    // Pictures are nearly all the traffic. Take them apart without building a tree.
+    if std.bytes.starts_with(m, std.bytes.of_str(FRAME)) { a.frame(m); return }
+    let v = std.json.Value.parse_bytes(m) catch { _ => return }
+    if v.get_view("id") is .Some(idv) {
+        let id = idv.as_u64() ?? 0
+        let .Some(at) = a.asks.find_index { q => q.id == id } else { return }
+        let q = a.asks[at]
+        let _ = a.asks.remove(at) catch { std.NotFound {} => return }
+        a.answered(q, v)
+        return
+    }
+    let .Some(p) = v.get_view("params") else { return }
+    a.event(field(v, "method"), field(v, "sessionId"), p)
+}
+
+priv fn App.frame(mut a: App, m: [u8]) {
+    let from = FRAME.len()
+    let end = std.bytes.find_byte(m, from, m.len, '"')
+    let rest = std.text.from_utf8_lossy(m[end..m.len])
+    // ..."sessionId":7},"sessionId":"ABC"}: the first counts pictures, the second names the page.
+    let mark = "\"sessionId\":"
+    let n0 = rest.find(mark) catch { _ => return }
+    let n1 = rest.find_from("}", n0) catch { _ => return }
+    let count = rest[n0 + mark.len()..n1].clone()
+    let s0 = rest.find_from(mark, n1) catch { _ => return }
+    let s1 = rest.find_from("\"}", s0) catch { _ => return }
+    let session = rest[s0 + mark.len() + 1..s1].clone()
+    let .Some(i) = a.tabs.find_index { t => t.session == session } else { return }
+    a.tell(i, .Nothing, "Page.screencastFrameAck", "{\"sessionId\":$count}")
+    if !a.tabs[i].casting { return }
+    let jpeg = std.enc.base64_decode_vec(m[from..end], .Standard) catch { _ => return }
+    let tab = a.tabs[i].id
+    a.frames.retain { f => f.tab != tab }
+    a.frames.push(Frame { tab, jpeg })
+}
+
+priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
+    let found = a.at(q.tab)
+    let failed = v.get_view("error") is .Some(_)
+    let empty = std.json.Value.from_u64(0)
+    let r = v.get("result") ?? empty
+    if q.want is .Context {
+        a.context = field(r, "browserContextId")
+        if !a.downloads.is_empty() {
+            let (dir, c) = (quoted(a.downloads), a.context.clone())
+            a.ask(.Nothing, 0, "", "Browser.setDownloadBehavior", "{\"behavior\":\"allow\",\"downloadPath\":$dir,\"eventsEnabled\":true,\"browserContextId\":\"$c\"}")
+        }
+        return
+    }
+    let .Some(i) = found else {
+        // Closed while its page was being made.
+        if q.want is .Create {
+            let t = field(r, "targetId")
+            if !t.is_empty() { a.ask(.Nothing, 0, "", "Target.closeTarget", "{\"targetId\":\"$t\"}") }
+        }
+        return
+    }
+    match q.want {
+        .Create => {
+            let t = field(r, "targetId")
+            if t.is_empty() { a.reset(i); a.tabs[i].error = "O motor não conseguiu criar a página."; return }
+            // Put to sleep in the meantime.
+            if !(a.tabs[i].life is .Starting) || !a.tabs[i].target.is_empty() {
+                a.ask(.Nothing, 0, "", "Target.closeTarget", "{\"targetId\":\"$t\"}")
+                return
+            }
+            a.tabs[i].target = t.clone()
+            a.ask(.Attach, q.tab, "", "Target.attachToTarget", "{\"targetId\":\"$t\",\"flatten\":true}")
+        }
+        .Attach => {
+            let s = field(r, "sessionId")
+            if s.is_empty() || !(a.tabs[i].life is .Starting) { return }
+            a.tabs[i].session = s
+            a.tabs[i].life = .Live
+            a.tell(i, .Nothing, "Page.enable", "{}")
+            a.tell(i, .Nothing, "Page.setInterceptFileChooserDialog", "{\"enabled\":true}")
+            let marks = quoted(SELECTION)
+            a.tell(i, .Nothing, "Page.addScriptToEvaluateOnNewDocument", "{\"source\":$marks}")
+            a.shield(i)
+            a.sync()
+            if a.tabs[i].adopted {
+                a.eval(i, .Ready, "document.readyState")
+                a.tell(i, .History, "Page.getNavigationHistory", "{}")
+            } else { a.load(i) }
+        }
+        .Navigate => {
+            let e = field(r, "errorText")
+            if e.is_empty() && !failed { return }
+            a.tabs[i].loading = false
+            let download = match r.get_view("isDownload") { .Some(b) => b.as_bool() ?? false, .None => false }
+            // A newer navigation took this one's place.
+            if download || e == "net::ERR_ABORTED" { return }
+            a.tabs[i].error = reason(e)
+        }
+        .History => {
+            let at: i64 = match r.get_view("currentIndex") { .Some(x) => x.as_i64() ?? 0, .None => return }
+            let .Some(all) = r.get_view("entries") else { return }
+            a.tabs[i].back = entry(all, at - 1)
+            a.tabs[i].forward = entry(all, at + 1)
+        }
+        .Ready => if value(r) == "complete" { a.settled(i) }
+        .Copy | .Cut => {
+            let text = value(r)
+            if text.is_empty() { return }
+            a.clipboard = .Some(text)
+            if q.want is .Cut { a.tell(i, .Nothing, "Input.insertText", "{\"text\":\"\"}") }
+        }
+        .Hover => a.link = value(r) == "pointer"
+        .Menu => { if r.get_view("result") is .Some(x) { if x.get_view("value") is .Some(d) { a.page_menu(i, d) } } }
+        .Beside => { let u = value(r); if !u.is_empty() { let _ = a.open_from(i, u, false) } }
+        .Icon => {
+            let said = value(r)
+            let cut = said.find(" ") catch { _ => return }
+            let host = host_of("https://${said[0..cut]}/")
+            a.icons.retain { c => c.host != host || !c.image.is_none() }
+            let png = said[cut + 1..said.len()].clone()
+            if png.is_empty() || png.len() > 40_000 { return }
+            if (a.icons.find_index { c => c.host == host && c.png == png }) is .Some(_) { return }
+            for k in 0..a.icons.len() { if a.icons[k].host == host { a.stale.push(a.icons[k].image) } }
+            a.icons.retain { c => c.host != host }
+            a.icons.push(Icon { host, png })
+            if a.icons.len() > ICONS_CAP {
+                let old = a.icons.remove(0) catch { std.NotFound {} => return }
+                if !old.image.is_none() { a.stale.push(old.image) }
+            }
+            a.icons_unsaved = true
+        }
+        .Find => { let n = value(r); if a.find is .Some(f) { let text = f.text.clone(); a.find = .Some(Find { tab: q.tab, text, found: n }) } }
+        .Pdf => {
+            let bytes = std.enc.base64_decode_vec(std.bytes.of_str(field(r, "data")), .Standard) catch { _ => [] }
+            if bytes.is_empty() { a.say("Não deu para salvar o PDF"); return }
+            a.errands.push(.Save { name: "${file_name(a.tabs[i].name())}.pdf", bytes })
+        }
+        .Context => {}
+        .Nothing => {}
+    }
+}
+
+/// What a network error means, in words.
+priv fn reason(code: str) -> str {
+    match code {
+        "net::ERR_NAME_NOT_RESOLVED" => "Este site não foi encontrado. Confira o endereço."
+        "net::ERR_INTERNET_DISCONNECTED" => "Sem conexão com a internet."
+        "net::ERR_CONNECTION_REFUSED" => "O site recusou a conexão."
+        "net::ERR_CONNECTION_TIMED_OUT" | "net::ERR_TIMED_OUT" => "O site demorou demais para responder."
+        _ => if code.starts_with("net::ERR_CERT") { "O certificado de segurança do site não é válido." } else if code.is_empty() { "O endereço não pôde ser aberto." } else { "O endereço não pôde ser aberto ($code)." }
+    }
+}
+
+/// The blank page every tab starts on is no place to go back to.
+priv fn entry(all: std.json.Value, at: i64) -> Option<i64> {
+    if at < 0 { return .None }
+    let .Some(e) = all.at_view(at.to_u64()) else { return .None }
+    if at == 0 && field(e, "url") == "about:blank" { return .None }
+    match e.get_view("id") { .Some(x) => x.as_i64(), .None => .None }
+}
+
+priv fn value(r: std.json.Value) -> str {
+    match r.get_view("result") { .Some(x) => field(x, "value"), .None => "" }
+}
+
+priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
+    match method {
+        "Target.targetInfoChanged" => {
+            let .Some(t) = p.get_view("targetInfo") else { return }
+            let id = field(t, "targetId")
+            let .Some(i) = a.tabs.find_index { x => x.target == id } else { return }
+            let (url, title) = (field(t, "url"), field(t, "title"))
+            if url == "about:blank" && a.tabs[i].url != url { return }
+            // A page another page opened may have moved on before it was being listened to.
+            if a.tabs[i].adopted && url != a.tabs[i].url { a.moved(i, url.clone()) }
+            if a.tabs[i].title != title && !title.is_empty() {
+                a.tabs[i].title = title.clone()
+                if a.history.len() > 0 && a.history[0].url == url { a.history[0].title = title }
+                a.unsaved = true
+            }
+            return
+        }
+        "Target.targetCreated" => {
+            let .Some(t) = p.get_view("targetInfo") else { return }
+            // A page another page opened.
+            let opener = field(t, "openerId")
+            if opener.is_empty() || field(t, "type") != "page" { return }
+            let url = field(t, "url")
+            let target = field(t, "targetId")
+            let id = a.add(if url.is_empty() { "about:blank" } else { url }, .Today)
+            let last = a.tabs.len() - 1
+            if (a.tabs.find_index { x => x.target == opener }) is .Some(from) { a.tabs[last].space = a.tabs[from].space; a.tabs[last].secret = a.tabs[from].secret }
+            a.tabs[last].life = .Starting
+            a.tabs[last].loading = true
+            a.tabs[last].adopted = true
+            a.tabs[last].target = target.clone()
+            a.ask(.Attach, id, "", "Target.attachToTarget", "{\"targetId\":\"$target\",\"flatten\":true}")
+            a.select(id)
+            return
+        }
+        "Target.targetDestroyed" => {
+            let id = field(p, "targetId")
+            let .Some(i) = a.tabs.find_index { x => x.target == id } else { return }
+            // `window.close()`.
+            let tab = a.tabs[i].id
+            a.tabs[i].target = ""
+            a.close(tab)
+            return
+        }
+        "Target.targetCrashed" => {
+            let id = field(p, "targetId")
+            if (a.tabs.find_index { x => x.target == id }) is .Some(i) { a.crashed(i) }
+            return
+        }
+        "Browser.downloadProgress" => {
+            let guid = field(p, "guid")
+            let .Some(k) = a.fetching.find_index { d => d.guid == guid } else { return }
+            let state = field(p, "state")
+            if a.fetching[k].state is .Stopped { return }
+            let (got, total) = (number(p, "receivedBytes"), number(p, "totalBytes"))
+            if state != "canceled" { a.fetching[k].got = got; a.fetching[k].total = total }
+            if state == "completed" { a.fetching[k].state = .Done; a.fetching[k].path = field(p, "filePath") }
+            if state == "canceled" { a.fetching[k].state = .Stopped }
+            return
+        }
+        "Browser.downloadWillBegin" => {
+            let (guid, frame) = (field(p, "guid"), field(p, "frameId"))
+            let name = field(p, "suggestedFilename")
+            let from = a.tabs.find_index { t => t.target == frame }
+            let secret = match from { .Some(i) => a.tabs[i].secret, .None => false }
+            // A finished one makes room.
+            if a.fetching.len() >= 4 { if (a.fetching.find_index { d => !(d.state is .Running) }) is .Some(k) { let _ = a.fetching.remove(k) catch { std.NotFound {} => return } } }
+            a.fetching.push(Download { guid, name: if name.is_empty() { "arquivo" } else { name }, secret })
+            // The page stays where it was.
+            if from is .Some(i) { a.tabs[i].loading = false }
+            return
+        }
+        _ => {}
+    }
+    let .Some(i) = a.tabs.find_index { t => !t.session.is_empty() && t.session == session } else { return }
+    match method {
+        "Page.frameStartedLoading" => if field(p, "frameId") == a.tabs[i].target { a.tabs[i].loading = true }
+        "Page.frameStoppedLoading" => if field(p, "frameId") == a.tabs[i].target { a.settled(i) }
+        "Page.loadEventFired" => a.settled(i)
+        "Page.frameNavigated" => {
+            let .Some(f) = p.get_view("frame") else { return }
+            if !field(f, "parentId").is_empty() { return }
+            a.moved(i, field(f, "url"))
+            a.tabs[i].touched = false
+        }
+        "Page.navigatedWithinDocument" => if field(p, "frameId") == a.tabs[i].target { a.moved(i, field(p, "url")) }
+        "Page.javascriptDialogOpening" => {
+            a.tabs[i].dialog = .Some(Dialog { kind: field(p, "type"), text: field(p, "message"), reply: field(p, "defaultPrompt") })
+        }
+        "Page.fileChooserOpened" => {
+            let many = field(p, "mode") == "selectMultiple"
+            a.errands.push(.ChooseFiles { tab: a.tabs[i].id, node: number(p, "backendNodeId"), many })
+        }
+        "Page.javascriptDialogClosed" => a.tabs[i].dialog = .None
+        "Inspector.targetCrashed" => a.crashed(i)
+        _ => {}
+    }
+}
+
+priv fn App.moved(mut a: App, i: u64, url: str) {
+    if url.is_empty() || (url == "about:blank" && a.tabs[i].url != url) { return }
+    if a.tabs[i].url != url {
+        a.tabs[i].url = url.clone()
+        a.tabs[i].title = ""
+    }
+    a.tabs[i].error = ""
+    a.shield(i)
+    if a.find is .Some(f) { if f.tab == a.tabs[i].id { a.find = .None } }
+    if !a.tabs[i].secret { a.visit(url, a.tabs[i].title.clone()) }
+    a.tell(i, .History, "Page.getNavigationHistory", "{}")
+}
+
+/// The page finished loading.
+priv fn App.settled(mut a: App, i: u64) {
+    a.tabs[i].loading = false
+    if a.tabs[i].secret || !a.tabs[i].url.starts_with("http") { return }
+    let host = host_of(a.tabs[i].url)
+    if a.iconed.contains(host) { return }
+    a.iconed.push(host)
+    a.eval(i, .Icon, ICON)
+}
+
+/// The engine is back: every page starts over when it is shown.
+pub fn App.revived(mut a: App) {
+    a.lost = false
+    a.out.clear()
+    for i in 0..a.tabs.len() { a.tabs[i].error = "" }
+    a.hello()
+    if !a.downloads.is_empty() { let d = a.downloads.clone(); a.downloads_to(d) }
+}
+
+priv fn App.crashed(mut a: App, i: u64) {
+    a.sleep(i)
+    a.tabs[i].error = "Esta página parou de funcionar."
+}
+
+/// The engine's process ended. Its pages are gone; their addresses are not.
+pub fn App.engine_lost(mut a: App, heard: bool) {
+    a.lost = true
+    a.asks.clear()
+    a.context = ""
+    a.context_asked = false
+    a.menu = .None
+    a.find = .None
+    for d in mut a.fetching { if d.state is .Running { d.state = .Stopped } }
+    for i in 0..a.tabs.len() {
+        a.tabs[i].target = ""
+        a.reset(i)
+        a.tabs[i].error = if heard { "O motor do navegador parou. Tente de novo para abri-lo outra vez." } else { "O motor não iniciou. Veja se o Seiva já está aberto em outra janela." }
+    }
+}

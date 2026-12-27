@@ -1,0 +1,78 @@
+/// The session on disk: one JSON file, replaced whole.
+namespace seiva
+
+@derive(std.Json)
+struct SavedTab { url: str = "", title: str = "", shelf: u64 = 0, space: u64 = 0 }
+@derive(std.Json)
+struct SavedSpace { name: str = "", color: u64 = 0, panes: Vec<u64> = [], focus: u64 = 0 }
+@derive(std.Json)
+struct SavedVisit { url: str = "", title: str = "", count: u64 = 1 }
+@derive(std.Json)
+struct SavedZoom { host: str = "", percent: u32 = 100 }
+@derive(std.Json)
+struct SavedIcon { host: str = "", png: str = "" }
+@derive(std.Json)
+struct Saved {
+    version: u64 = 1
+    space: u64 = 0
+    sidebar: bool = true
+    search: str = ""
+    spaces: Vec<SavedSpace> = []
+    tabs: Vec<SavedTab> = []
+    history: Vec<SavedVisit> = []
+    zooms: Vec<SavedZoom> = []
+    blocking: bool = true
+    trusted: Vec<str> = []
+}
+
+/// The session as text. Panes name tabs by their place in the list. Private tabs are left out.
+pub fn App.save(a: App) -> str {
+    let kept = [t.id for t in a.tabs if !t.secret]
+    let spaces: Vec<SavedSpace> = []
+    for s in a.spaces {
+        let panes: Vec<u64> = []
+        for p in s.panes { for k in 0..kept.len() { if kept[k] == p { panes.push(k) } } }
+        spaces.push(SavedSpace { name: s.name.clone(), color: s.color, panes, focus: s.focus })
+    }
+    let tabs = [SavedTab {
+        url: t.url.clone(), title: t.title.clone(), space: t.space
+        shelf: match t.shelf { .Favorite => 0, .Pinned => 1, .Today => 2 }
+    } for t in a.tabs if !t.secret]
+    let history = [SavedVisit { url: v.url.clone(), title: v.title.clone(), count: v.count } for v in a.history]
+    let zooms = [SavedZoom { host: z.host.clone(), percent: z.percent } for z in a.zooms]
+    std.json.encode(Saved { zooms, blocking: a.blocking, trusted: a.trusted.clone(),  space: a.space, sidebar: a.sidebar, search: a.search.clone(), spaces, tabs, history })
+}
+
+/// The app `text` describes. Its tabs are all asleep, and wake when shown.
+pub fn App.load_from(text: str) -> Option<App> {
+    let s: Saved = std.json.decode<Saved>(text) catch { _ => return .None }
+    if s.spaces.is_empty() { return .None }
+    let a = App { spaces: [], sidebar: s.sidebar, blocking: s.blocking, trusted: s.trusted.clone() }
+    if s.search.starts_with("http") { a.search = s.search.clone() }
+    let ids: Vec<u64> = []
+    for t in s.tabs {
+        let shelf: Shelf = match t.shelf { 0 => .Favorite, 1 => .Pinned, _ => .Today }
+        let id = a.next
+        a.next += 1
+        a.tabs.push(Tab { id, url: t.url.clone(), title: t.title.clone(), shelf, space: std.num.min(t.space, s.spaces.len() - 1) })
+        ids.push(id)
+    }
+    for x in s.spaces {
+        let panes = [ids[p] for p in x.panes if p < ids.len()]
+        panes.truncate(2)
+        let focus = if x.focus < panes.len() { x.focus } else { 0 }
+        a.spaces.push(Space { name: x.name.clone(), color: x.color, panes, focus })
+    }
+    a.space = std.num.min(s.space, s.spaces.len() - 1)
+    for v in s.history { a.history.push(Visit { url: v.url.clone(), title: v.title.clone(), count: v.count }) }
+    for z in s.zooms { if z.percent >= 30 && z.percent <= 300 { a.zooms.push(Zoom { host: z.host.clone(), percent: z.percent }) } }
+    .Some(move a)
+}
+
+/// The sites' icons, in a file of their own: they change seldom and are large.
+pub fn App.save_icons(a: App) -> str { std.json.encode([SavedIcon { host: c.host.clone(), png: c.png.clone() } for c in a.icons]) }
+
+pub fn App.load_icons(mut a: App, text: str) {
+    let all: Vec<SavedIcon> = std.json.decode<Vec<SavedIcon>>(text) catch { _ => return }
+    for c in all { a.icons.push(Icon { host: c.host.clone(), png: c.png.clone() }) }
+}

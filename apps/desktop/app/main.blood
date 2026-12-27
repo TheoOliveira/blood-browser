@@ -1,0 +1,376 @@
+/// `seiva`: opens the window, starts the engine, and carries events between the two.
+namespace seiva
+
+bundle Os = { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock }
+
+/// The engine's process. Its answers come through a FIFO, whose descriptor the window can wait on.
+priv struct Engine { child: std.sys.IoChild, fd: i32, heard: bool = false }
+
+priv const WAKE: u32 = 0x4001
+priv const LINKS: u32 = 0x4002
+/// Presses of the other buttons, which `buttons.patch` adds to Blood's `ui`.
+priv const EV_RIGHT: u32 = 0x5001
+priv const EV_MIDDLE: u32 = 0x5002
+priv const SAVE_GAP_NS: u64 = 2_000_000_000
+/// A wheel notch arrives as 24 points; browsers scroll about 100.
+priv const NOTCH: f32 = 4.0
+
+priv fn env(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
+
+priv fn data_dir() -> str needs { std.sys.Env } {
+    let own = env("SEIVA_DATA")
+    if !own.is_empty() { return own }
+    let xdg = env("XDG_DATA_HOME")
+    if xdg.starts_with("/") { "$xdg/seiva" } else { "${env("HOME")}/.local/share/seiva" }
+}
+
+/// `blood-browser`: where `SEIVA_ENGINE` says, else next to this program, else on `PATH`.
+priv fn engine_path() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let own = env("SEIVA_ENGINE")
+    if !own.is_empty() { return own }
+    let me = std.sys.Process.self_path() catch { _ => return "blood-browser" }
+    let dir = std.path.parent(me) catch { _ => return "blood-browser" }
+    if (std.sys.Fs.exists("$dir/blood-browser") ?? false) { "$dir/blood-browser" } else { "blood-browser" }
+}
+
+priv fn start_engine(data: str) -> Engine needs { Os, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let fifo = "$data/engine.${std.sys.Process.pid()}"
+    let mk = std.sys.command("mkfifo")
+    mk.args = ["-m", "600", fifo.clone()]
+    let _ = std.sys.Process.run_status(mk)?
+    // Opening it to read before anyone writes is only allowed without blocking.
+    let fd = std.os.Libc.open(fifo, std.os.O_RDONLY | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0)?
+    errdefer { std.sys.close_raw(fd) }
+    // The engine reads commands on descriptor 3 and answers on 4.
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", "exec 3<&0 4>\"$$1\" 0</dev/null; rm -f \"$$1\"; exec \"$$2\" --remote-debugging-pipe --no-startup-window --user-data-dir=\"$$3\"", "seiva", fifo, engine_path(), "$data/profile"]
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdout: .Null, stderr: .Inherit, ..std.sys.SpawnOptions.piped() })?
+    Engine { child, fd }
+}
+
+/// Reads what the engine has said so far. False when it is gone.
+priv fn Engine.drain(mut e: Engine, mut into: std.bytes.Bytes, mut scratch: buf<u8>) -> bool needs { std.os.Libc } {
+    loop {
+        let n: i64 = std.os.Libc.read(e.fd, mut scratch.slice_mut(0, scratch.len())) catch {
+            std.os.Errno { code } => { return code == std.os.EAGAIN || code == std.os.EINTR }
+        }
+        // Nobody holds the other end: either the engine has not opened it yet, or it is gone.
+        if n <= 0 { return !e.heard && ((e.child.try_wait() catch { _ => return false }) is .None) }
+        e.heard = true
+        into.push_bytes(scratch.view_of()[0..n.to_u64()])
+        // Enough for several pictures: draw before reading on.
+        if into.len() > 8_000_000 { return true }
+    }
+}
+
+/// Hands `urls` to the Seiva already running over this data. False when there is none.
+priv fn hand_over(data: str, urls: Vec<str>) -> bool needs { std.os.Libc } {
+    // Without a reader at the other end this fails at once.
+    let fd = std.os.Libc.open("$data/links", std.os.O_WRONLY | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0) catch { _ => return false }
+    let text = "\n"
+    for u in urls { text = "$text$u\n" }
+    let n = std.os.Libc.write(fd, std.bytes.of_str(text)) catch { _ => 0 }
+    std.sys.close_raw(fd)
+    n > 0
+}
+
+/// The end of the FIFO where links from other programs arrive. Open both ways, so it never runs dry.
+priv fn listen(data: str) -> i32 needs { Os, std.os.Libc } {
+    let path = "$data/links"
+    if !(std.sys.Fs.exists(path) ?? false) {
+        let mk = std.sys.command("mkfifo")
+        mk.args = ["-m", "600", path.clone()]
+        let _ = std.sys.Process.run_status(mk) catch { _ => return -1 }
+    }
+    std.os.Libc.open(path, std.os.O_RDWR | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0) catch { _ => -1 }
+}
+
+priv fn read_links(mut a: App, fd: i32, mut scratch: buf<u8>) needs { std.os.Libc } {
+    let n: i64 = std.os.Libc.read(fd, mut scratch.slice_mut(0, scratch.len())) catch { _ => return }
+    if n <= 0 { return }
+    let text = std.text.from_utf8_lossy(scratch.view_of()[0..n.to_u64()])
+    for line in text.split("\n") {
+        // What a file picker of ours sends back: the tab, the field and the files, with tabs between.
+        if line.starts_with("\tfiles\t") {
+            let parts = line.split("\t")
+            if parts.len() < 5 { continue }
+            let tab = std.num.parse_u64(parts[2]) catch { _ => continue }
+            let node = std.num.parse_u64(parts[3]) catch { _ => continue }
+            let paths = [parts[k].clone() for k in 4..parts.len() if parts[k].starts_with("/")]
+            a.chosen(tab, node, paths)
+            continue
+        }
+        if as_address(line) is .Some(url) { a.open(url) } }
+}
+
+/// Starts a program and forgets it. `$1` in `script` is `arg`, and `$2` is `more`.
+priv fn launch(script: str, arg: str, more: str = "") -> bool needs { Os } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", script.clone(), "seiva", arg.clone(), more.clone()]
+    let s = std.sys.Process.run_status(cmd) catch { _ => return false }
+    s.status is .Code { code: 0 }
+}
+
+priv const ELSEWHERE: str = "for b in firefox google-chrome chromium chromium-browser brave-browser microsoft-edge librewolf vivaldi; do if command -v $$b >/dev/null 2>&1; then setsid $$b \"$$1\" >/dev/null 2>&1 </dev/null & exit 0; fi; done; exit 1"
+/// Asks for files in a window of the system's, and answers through the FIFO for links.
+priv fn choose_script(many: bool) -> str {
+    let (z, k) = if many { ("--multiple", "--multiple --separate-output") } else { ("", "") }
+    "if command -v zenity >/dev/null 2>&1; then p=z; elif command -v kdialog >/dev/null 2>&1; then p=k; else exit 1; fi; ( t=$$(printf '\\t'); if [ $$p = z ]; then r=$$(zenity --file-selection $z --separator=\"$$t\"); else r=$$(kdialog $k --getopenfilename \"$$HOME\" | tr '\\n' '\\t'); fi; [ -z \"$$r\" ] || printf '\\tfiles\\t%s\\t%s\\n' \"$$2\" \"$$r\" >\"$$1\" ) >/dev/null 2>&1 </dev/null &"
+}
+
+priv const FOLDER: str = "command -v xdg-open >/dev/null 2>&1 || exit 1; setsid xdg-open \"$$1\" >/dev/null 2>&1 </dev/null &"
+
+/// A free name in `dir`: `a.pdf`, `a (1).pdf`...
+priv fn free_name(dir: str, name: str) -> str needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists("$dir/$name") ?? true) { return name.clone() }
+    let stem = name[0..name.len() - 4].clone()
+    for n in 1..1000 { if !(std.sys.Fs.exists("$dir/$stem ($n).pdf") ?? true) { return "$stem ($n).pdf" } }
+    name.clone()
+}
+
+priv fn save(mut a: App, path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    a.unsaved = false
+    let text = a.save()
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text)) catch { e => std.sys.Stdio.eprintln("seiva: $e") }
+}
+
+/// Puts new pictures in the window's memory. True when one is on show.
+priv fn show_icons(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
+    for i in 0..a.icons.len() {
+        if !a.icons[i].image.is_none() || a.icons[i].png.is_empty() { continue }
+        let png = std.enc.base64_decode_vec(std.bytes.of_str(a.icons[i].png), .Standard) catch { _ => [] }
+        let pixels: Vec<u8> = []
+        let id = {
+            let h = image.decode_into(png, image.Caps.default(), mut pixels) catch { _ => { a.icons[i].png = ""; continue } }
+            sh.upload_image(pixels, h.w.to_u64(), h.h.to_u64())
+        }
+        if id.is_none() { a.icons[i].png = "" } else { a.icons[i].image = id }
+    }
+    a.icons.retain { c => !c.png.is_empty() }
+}
+
+priv fn show_frames(mut a: App, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool needs { ui.WindowHost } {
+    let any = false
+    for f in move std.mem.replace(mut a.frames, []) {
+        let .Some(i) = a.at(f.tab) else { continue }
+        pixels.clear()
+        let (w, h) = image.decode_jpeg_into(f.jpeg, image.Caps.default(), image.JpegOptions {}, mut pixels) catch { _ => continue }
+        let old = match a.tabs[i].shot { .Some(s) => s.image, .None => ui.ImageId.none() }
+        let id = sh.replace_image(old, pixels, w.to_u64(), h.to_u64())
+        a.tabs[i].shot = if id.is_none() { .None } else { .Some(Shot { image: id, w, h }) }
+        any = true
+    }
+    for s in move std.mem.replace(mut a.stale, []) { sh.release_image(s) }
+    any
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, std.os.Libc } { run() }
+}
+
+priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
+    let data = data_dir()
+    std.sys.Fs.make_dir_all("$data/profile") catch { e => { std.sys.Stdio.eprintln("seiva: $e"); return 1 } }
+    let path = "$data/session.json"
+    let args = std.os.args()
+    let urls = [u for x in args if as_address(x) is .Some(u)]
+    if hand_over(data, urls) { return 0 }
+    let text = std.sys.Fs.read_text(path) catch { _ => "" }
+    let a = App.load_from(text) ?? App.new()
+    a.now_ns = std.sys.Clock.now()
+    for u in urls { a.open(u) }
+    a.load_icons(std.sys.Fs.read_text("$data/icons.json") catch { _ => "" })
+    if a.tabs.is_empty() { a.open_bar(.NewTab) }
+
+    let sh = ui.Window.open(a.window.w.to_f32(), a.window.h.to_f32(), "Seiva", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { min_w_pt: 560.0, min_h_pt: 380.0 })
+    if !sh.is_open() { std.sys.Stdio.eprintln("seiva: não consegui abrir uma janela (falta um driver Vulkan?)"); return 2 }
+    let engine = start_engine(data) catch {
+        _ => { std.sys.Stdio.eprintln("seiva: não consegui iniciar o motor ${engine_path()}"); sh.close(); return 1 }
+    }
+    a.hello()
+    let downloads = "${env("HOME")}/Downloads"
+    if (std.sys.Fs.exists(downloads) ?? false) { a.downloads_to(downloads) }
+
+    let scene = ui.Scene.open<Msg>(512, a.window.w.to_f32(), a.window.h.to_f32())
+    let hand = Hand {}
+    let heard = std.bytes.Bytes.new()
+    let scratch = std.buf.filled<u8>(262_144, 0)
+    let pixels: Vec<u8> = []
+    let events = std.buf.filled<ui.engine.HostEvent>(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let watch = sh.watch_fd(engine.fd, WAKE)
+    let links = listen(data)
+    let links_watch = if links >= 0 { sh.watch_fd(links, LINKS) } else { Option<ui.FdWake>.None }
+    let saved_ns: u64 = 0
+    let title = ""
+    let cursor = ui.PointerCursor.Default
+    let was_typing: Option<ui.Id> = .None
+    let dirty = true
+    let open = true
+    while open {
+        a.now_ns = std.sys.Clock.now()
+        if a.tick(a.now_ns) { dirty = true }
+        a.window.scale = sh.ui_scale()
+        if hand.pending && a.now_ns >= hand.moved_ns + MOVE_GAP_NS { a.pointer_moved(mut hand, 0, true) }
+        a.sync()
+        show_icons(mut a, mut sh)
+        if show_frames(mut a, mut sh, mut pixels) { dirty = true }
+        if !a.out.is_empty() {
+            engine.child.write_all(a.out.view_of()) catch { _ => a.lost = true }
+            a.out.clear()
+        }
+        if std.mem.replace(mut a.clipboard, Option<str>.None) is .Some(text) { let _ = sh.clipboard_write(text) }
+
+        // Give a field that just appeared the keyboard.
+        if dirty { scene.invalidate(); dirty = false }
+        let kind = scene.step_host_with(a, mut sh, draw)
+        let live = scene.wants_frame_now()
+        if !(kind is .Idle) || sh.has_pending_submit() || sh.needs_active_disarm(live) { let _ = sh.present(mut scene, kind, live) }
+        let typing = a.field()
+        if typing != was_typing {
+            if typing is .Some(id) { scene.input_with(mut a, ui.Input.Focus { id }, draw, on); dirty = true }
+            was_typing = typing
+        }
+        let name = match a.current() { .Some(i) => "${a.tabs[i].name()} — Seiva", .None => "Seiva" }
+        if name != title { let _ = sh.set_title(name); title = name }
+        let shape = if a.link { ui.PointerCursor.Pointer } else { ui.PointerCursor.Default }
+        if shape != cursor { let _ = sh.set_cursor(shape); cursor = shape }
+        if engine.heard && a.unsaved && a.now_ns > saved_ns + SAVE_GAP_NS { save(mut a, path); saved_ns = a.now_ns }
+
+        let wait: u64 = if dirty { 0 } else if live || hand.pending { 8 } else if !engine.heard && !a.lost { 100 } else if a.unsaved || !a.toast.is_empty() { 250 } else { 30_000 }
+        let n = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 64)
+            sh.poll(wait, mut into)
+        }
+        a.now_ns = std.sys.Clock.now()
+        for k in 0..n {
+            let ev = events.get(k)
+            if ev.kind == WAKE { continue }
+            if ev.kind == LINKS {
+                read_links(mut a, links, mut scratch)
+                if links_watch is .Some(w) { let _ = w.rearm() }
+                dirty = true
+                continue
+            }
+            if ev.kind == EV_RIGHT || ev.kind == EV_MIDDLE {
+                hand.x = ev.a.to_f32() / 16.0
+                hand.y = ev.b.to_f32() / 16.0
+                dirty = true
+                if a.bar is .Some(_) { continue }
+                let tab = if a.menu is .None { a.tab_of(scene.hovered()) } else { Option<u64>.None }
+                if ev.kind == EV_RIGHT { if tab is .Some(id) { a.tab_menu(id, hand) } else { a.context(hand, ev.mods) } }
+                else if tab is .Some(id) { a.close(id) } else { a.middle(hand) }
+                continue
+            }
+            if ev.kind == ui.engine.EV_QUIT { open = false; break }
+            if ev.kind != ui.engine.EV_TICK && ev.kind != ui.engine.EV_MOVE { dirty = true }
+            if !handle(mut a, mut hand, sh, ev) { continue }
+            if !sh.route_event_with(ev, mut scene, mut a, draw, on) { open = false; break }
+        }
+        for e in move std.mem.replace(mut a.errands, []) {
+            dirty = true
+            match move e {
+                .Save { name, bytes } => {
+                    let dir = if (std.sys.Fs.exists(downloads) ?? false) { downloads.clone() } else { env("HOME") }
+                    let free = free_name(dir, name)
+                    let ok = true
+                    std.sys.Fs.write_atomic("$dir/$free", bytes) catch { _ => ok = false }
+                    a.say(if ok { "PDF salvo em $dir" } else { "Não deu para salvar o PDF" })
+                }
+                .Elsewhere { url } => if !launch(ELSEWHERE, url) { a.say("Nenhum outro navegador encontrado") }
+                .Downloads => if !launch(FOLDER, downloads) { a.say("Não deu para abrir a pasta") }
+                .OpenFile { path } => if !launch(FOLDER, path) { a.say("Não deu para abrir o arquivo") }
+                .ChooseFiles { tab, node, many } => if !launch(choose_script(many), "$data/links", "$tab\t$node") { a.say("Instale o zenity ou o kdialog para escolher arquivos") }
+                .Paste => if sh.clipboard_read() is .Some(text) { a.page_text(text) }
+                .Restart => {
+                    if std.mem.replace(mut watch, Option<ui.FdWake>.None) is .Some(old) { let w = old; w.close() }
+                    let again = start_engine(data) catch { _ => { watch = .None; continue } }
+                    std.mem.replace(mut engine, move again).stop()
+                    heard.clear()
+                    a.revived()
+                    watch = sh.watch_fd(engine.fd, WAKE)
+                }
+            }
+        }
+        if a.icons_unsaved && engine.heard {
+            a.icons_unsaved = false
+            std.sys.Fs.write_atomic("$data/icons.json", std.bytes.of_str(a.save_icons())) catch { _ => () }
+        }
+        if !a.lost {
+            if !engine.drain(mut heard, mut scratch) { a.lost = true }
+            let before = heard.len()
+            a.receive(mut heard)
+            if heard.len() != before { dirty = true }
+            if watch is .Some(w) { let _ = w.rearm() }
+            if a.lost { a.engine_lost(engine.heard); dirty = true }
+        }
+    }
+    // An engine that never answered is most likely a second window: the session is the first one's.
+    if engine.heard { save(mut a, path) }
+    if watch is .Some(w) { w.close() }
+    if links_watch is .Some(w) { w.close() }
+    std.sys.close_raw(links)
+    scene.close()
+    sh.close()
+    engine.stop()
+    0
+}
+
+priv fn Engine.stop(move e: Engine) needs { Os, std.os.Libc } {
+    let Engine { child, fd, .. } = move e
+    // Closing its input is how the engine is asked to finish, and lets it write its cookies.
+    child.close_stdin()
+    let _ = child.wait_within(1_500_000_000) catch { _ => Option<std.sys.Exit>.None }
+    child.abort()
+    std.sys.close_raw(fd)
+}
+
+/// Takes one window event. True when the window's own widgets should see it too.
+priv fn handle(mut a: App, mut h: Hand, sh: ui.Window, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+    match ev.kind {
+        ui.engine.EV_RESIZE => {
+            a.window.w = std.num.max(ev.a / 16, 1).to_u32()
+            a.window.h = std.num.max(ev.b / 16, 1).to_u32()
+            true
+        }
+        ui.engine.EV_MOVE => {
+            h.x = ev.a.to_f32() / 16.0
+            h.y = ev.b.to_f32() / 16.0
+            a.pointer_moved(mut h, ev.mods, false)
+            h.held is .None
+        }
+        ui.engine.EV_DOWN => {
+            h.x = ev.a.to_f32() / 16.0
+            h.y = ev.b.to_f32() / 16.0
+            !a.pressed(mut h, ev.mods)
+        }
+        ui.engine.EV_UP => {
+            h.x = ev.a.to_f32() / 16.0
+            h.y = ev.b.to_f32() / 16.0
+            !a.released(mut h, ev.mods)
+        }
+        ui.engine.EV_SCROLL => {
+            let by = if ui.engine.wheel_precise(ev.mods) { 1.0 } else { NOTCH } / 16.0
+            !a.wheeled(h, ev.a.to_f32() * by, ev.b.to_f32() * by, ev.mods)
+        }
+        ui.engine.EV_KEY => {
+            if a.shortcut(ev.a, ev.mods) { return false }
+            if a.typing() { return true }
+            a.page_key(ev.a, ev.mods, if ev.a == 'v' && ev.mods & CTRL != 0 { sh.clipboard_read() } else { .None })
+            false
+        }
+        ui.engine.EV_TEXT => {
+            // Alt with a digit arrives as text.
+            if ev.mods & ALT != 0 && a.shortcut(ev.b, ev.mods) { return false }
+            if a.typing() { return true }
+            if ev.b > 0 { a.page_char(ev.b.to_u32()) }
+            false
+        }
+        ui.engine.EV_COMMIT => {
+            if a.typing() { return true }
+            if sh.event_input(ev, h.x, h.y) is .Some(.Commit { text, .. }) { a.page_text(text) }
+            false
+        }
+        ui.engine.EV_PREEDIT => a.typing()
+        _ => true
+    }
+}

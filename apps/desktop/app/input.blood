@@ -1,0 +1,286 @@
+/// Turns what the user does to the window into shortcuts, or into input for the page under it.
+namespace seiva
+
+pub const CTRL: u32 = 1
+pub const SHIFT: u32 = 2
+pub const ALT: u32 = 4
+pub const SUPER: u32 = 8
+
+/// The pointer, between events.
+pub struct Hand {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    /// The tab a press began in. It gets the moves and the release, wherever they happen.
+    held: Option<u64> = .None
+    clicks: u64 = 0
+    click_ns: u64 = 0
+    click_x: f32 = 0.0
+    click_y: f32 = 0.0
+    /// When the page was last told about a move, and whether the newest one still waits.
+    moved_ns: u64 = 0
+    pending: bool = false
+}
+
+priv const DOUBLE_NS: u64 = 450_000_000
+pub const MOVE_GAP_NS: u64 = 16_000_000
+
+/// The DevTools protocol's bits: Alt 1, Ctrl 2, Meta 4, Shift 8.
+priv fn bits(mods: u32) -> u32 {
+    (if mods & ALT != 0 { 1u32 } else { 0 }) + (if mods & CTRL != 0 { 2u32 } else { 0 })
+        + (if mods & SUPER != 0 { 4u32 } else { 0 }) + (if mods & SHIFT != 0 { 8u32 } else { 0 })
+}
+
+/// Whether the window's own fields have the keyboard.
+pub fn App.typing(a: App) -> bool {
+    if a.bar is .Some(_) || a.renaming || a.find is .Some(_) { return true }
+    match a.current() { .Some(i) => a.tabs[i].dialog is .Some(_), .None => false }
+}
+
+/// Runs the shortcut for a key. True when there was one.
+pub fn App.shortcut(mut a: App, key: i32, mods: u32) -> bool {
+    let m = mods & (CTRL | SHIFT | ALT | SUPER)
+    if key == ui.engine.HOST_KEY_ESCAPE && m == 0 {
+        if a.menu is .Some(_) { a.menu = .None; return true }
+        if a.renaming { a.renaming = false; return true }
+        if a.bar is .Some(_) { a.bar = .None; return true }
+        if a.find is .Some(_) { a.close_find(); return true }
+        if a.current() is .Some(i) {
+            if a.tabs[i].dialog is .Some(_) { a.answer_dialog(i, false); return true }
+            if a.tabs[i].loading { a.stop(); return true }
+        }
+        return false
+    }
+    if m == SHIFT && key == ui.engine.HOST_KEY_ENTER && a.bar is .None && a.find is .Some(_) { a.seek(-1); return true }
+    if m == 0 && a.typing() {
+        if key == ui.engine.HOST_KEY_ENTER {
+            if a.bar is .Some(b) { let at = b.picked; a.choose(at); return true }
+            if a.renaming { a.renaming = false; return true }
+            if a.find is .Some(_) { a.seek(1); return true }
+            if a.current() is .Some(i) { a.answer_dialog(i, true) }
+            return true
+        }
+        if a.bar is .Some(_) {
+            if key == ui.engine.HOST_KEY_DOWN { a.pick(1); return true }
+            if key == ui.engine.HOST_KEY_UP { a.pick(-1); return true }
+        }
+        return false
+    }
+    if m == 0 && key == ui.engine.HOST_KEY_F5 { a.reload(); return true }
+    if m == ALT {
+        if key == ui.engine.HOST_KEY_LEFT { a.go(false); return true }
+        if key == ui.engine.HOST_KEY_RIGHT { a.go(true); return true }
+        if key >= '1' && key <= '9' { a.go_space((key - '1').to_u64()); return true }
+        return false
+    }
+    if m == CTRL {
+        match key {
+            't' => a.open_bar(.NewTab)
+            'l' => a.open_bar(.Address)
+            'w' => if a.current() is .Some(i) { let id = a.tabs[i].id; a.close(id) }
+            's' => a.act(.Sidebar)
+            'r' => a.reload()
+            '[' => a.go(false)
+            ']' => a.go(true)
+            'd' => if a.current() is .Some(i) { let id = a.tabs[i].id; a.shelve(id, .Pinned) }
+            92 => a.toggle_split()
+            'f' => a.open_find()
+            'p' => a.save_pdf()
+            '=' | '+' => a.zoom(1)
+            '-' => a.zoom(-1)
+            '0' => a.zoom(0)
+            9 => a.step(1)
+            _ => {
+                if key < '1' || key > '9' { return false }
+                let order = a.order()
+                let n = (key - '1').to_u64()
+                // As elsewhere, 9 is the last one however many there are.
+                if key == '9' && !order.is_empty() { a.select(order[order.len() - 1]) } else if n < order.len() { a.select(order[n]) }
+            }
+        }
+        return true
+    }
+    if m == CTRL | SHIFT {
+        match key {
+            't' => a.reopen()
+            'd' => if a.current() is .Some(i) { let id = a.tabs[i].id; a.shelve(id, .Favorite) }
+            'c' => if a.current() is .Some(i) { a.clipboard = .Some(a.tabs[i].url.clone()); a.say("URL copiada") }
+            'n' => a.add_space()
+            'p' => a.act(.Secret)
+            '=' | '+' => a.zoom(1)
+            9 => a.step(-1)
+            _ => return false
+        }
+        return true
+    }
+    false
+}
+
+/// The pointer in the page's own pixels.
+pub fn App.on_page(a: App, h: Hand, pane: u64) -> (f32, f32) {
+    let r = a.areas()[pane]
+    let z = match a.at(a.spaces[a.space].panes[pane]) { .Some(i) => a.zoom_of(i), .None => 1.0 }
+    ((h.x - r.x) / z, (h.y - r.y) / z)
+}
+
+priv fn point(a: App, h: Hand, pane: u64) -> str {
+    let (x, y) = a.on_page(h, pane)
+    "\"x\":$x,\"y\":$y"
+}
+
+/// The pane whose page takes the pointer: the one a drag began in, else the one below.
+pub fn App.under(a: App, h: Hand) -> Option<u64> {
+    if h.held is .Some(id) { return (a.spaces[a.space].panes.find_index { p => p == id }) }
+    if a.bar is .Some(_) || a.menu is .Some(_) || a.on_find(h) { return .None }
+    let .Some(k) = a.pane_at(h.x, h.y) else { return .None }
+    let .Some(i) = a.at(a.spaces[a.space].panes[k]) else { return .None }
+    if a.tabs[i].dialog is .Some(_) || !a.tabs[i].error.is_empty() || !(a.tabs[i].life is .Live) { return .None }
+    .Some(k)
+}
+
+/// Whether the pointer is on the find box.
+priv fn App.on_find(a: App, h: Hand) -> bool {
+    let .Some(f) = a.find else { return false }
+    for k in 0..a.spaces[a.space].panes.len() {
+        if a.spaces[a.space].panes[k] != f.tab { continue }
+        let r = a.areas()[k]
+        return h.x > r.x + r.w - FIND_W - 12.0 && h.x < r.x + r.w - 12.0 && h.y > r.y && h.y < r.y + 60.0
+    }
+    false
+}
+
+/// The pointer moved. `flush` sends the newest place now.
+pub fn App.pointer_moved(mut a: App, mut h: Hand, mods: u32, flush: bool) {
+    h.pending = true
+    if !flush && a.now_ns < h.moved_ns + MOVE_GAP_NS { return }
+    h.pending = false
+    h.moved_ns = a.now_ns
+    let .Some(k) = a.under(h) else { a.link = false; return }
+    let .Some(i) = a.at(a.spaces[a.space].panes[k]) else { return }
+    let down = h.held is .Some(_)
+    let held: u32 = if down { 1 } else { 0 }
+    a.tell(i, .Nothing, "Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",${point(a, h, k)},\"button\":\"${if down { "left" } else { "none" }}\",\"buttons\":$held,\"modifiers\":${bits(mods)}}")
+    if !down {
+        let (x, y) = a.on_page(h, k)
+        a.eval(i, .Hover, "(e=>e?getComputedStyle(e).cursor:'')(document.elementFromPoint($x,$y))")
+    }
+}
+
+/// The button went down over a page. False when it is the window's to handle.
+pub fn App.pressed(mut a: App, mut h: Hand, mods: u32) -> bool {
+    let .Some(k) = a.under(h) else { return false }
+    let s = a.space
+    a.spaces[s].focus = k
+    let id = a.spaces[s].panes[k]
+    // The engine leaves Ctrl with a link to the browser around it.
+    if mods & CTRL != 0 { a.middle(h) }
+    let .Some(i) = a.at(id) else { return false }
+    a.renaming = false
+    a.close_find()
+    let near = std.f32.abs(h.x - h.click_x) < 5.0 && std.f32.abs(h.y - h.click_y) < 5.0
+    h.clicks = if near && a.now_ns < h.click_ns + DOUBLE_NS { h.clicks % 3 + 1 } else { 1 }
+    h.click_ns = a.now_ns
+    h.click_x = h.x
+    h.click_y = h.y
+    h.held = .Some(id)
+    a.tell(i, .Nothing, "Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",${point(a, h, k)},\"button\":\"left\",\"buttons\":1,\"clickCount\":${h.clicks},\"modifiers\":${bits(mods)}}")
+    true
+}
+
+pub fn App.released(mut a: App, mut h: Hand, mods: u32) -> bool {
+    let .Some(id) = h.held else { return false }
+    if h.pending { a.pointer_moved(mut h, mods, true) }
+    let pane = a.under(h)
+    h.held = .None
+    let .Some(k) = pane else { return true }
+    let .Some(i) = a.at(id) else { return true }
+    a.tell(i, .Nothing, "Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",${point(a, h, k)},\"button\":\"left\",\"buttons\":0,\"clickCount\":${h.clicks},\"modifiers\":${bits(mods)}}")
+    true
+}
+
+/// `dx` and `dy` say how far the content moves, so the page scrolls the other way.
+pub fn App.wheeled(mut a: App, h: Hand, dx: f32, dy: f32, mods: u32) -> bool {
+    if mods & CTRL != 0 { if dy != 0.0 { a.zoom(if dy > 0.0 { 1 } else { -1 }) }; return true }
+    let .Some(k) = a.under(h) else { return false }
+    let .Some(i) = a.at(a.spaces[a.space].panes[k]) else { return false }
+    a.tell(i, .Nothing, "Input.dispatchMouseEvent", "{\"type\":\"mouseWheel\",${point(a, h, k)},\"deltaX\":${0.0 - dx},\"deltaY\":${0.0 - dy},\"modifiers\":${bits(mods)}}")
+    true
+}
+
+priv struct Named { key: str, vk: u32, text: str = "" }
+
+priv fn named(key: i32) -> Option<Named> {
+    if key >= ui.engine.HOST_KEY_F1 && key <= ui.engine.HOST_KEY_F12 {
+        let n = (key - ui.engine.HOST_KEY_F1).to_u32()
+        return .Some(Named { key: "F${n + 1}", vk: 112 + n })
+    }
+    match key {
+        9 => .Some(Named { key: "Tab", vk: 9 })
+        13 => .Some(Named { key: "Enter", vk: 13, text: "\\r" })
+        27 => .Some(Named { key: "Escape", vk: 27 })
+        32 => .Some(Named { key: " ", vk: 32, text: " " })
+        127 => .Some(Named { key: "Backspace", vk: 8 })
+        63232 => .Some(Named { key: "ArrowUp", vk: 38 })
+        63233 => .Some(Named { key: "ArrowDown", vk: 40 })
+        63234 => .Some(Named { key: "ArrowLeft", vk: 37 })
+        63235 => .Some(Named { key: "ArrowRight", vk: 39 })
+        63272 => .Some(Named { key: "Delete", vk: 46 })
+        63273 => .Some(Named { key: "Home", vk: 36 })
+        63275 => .Some(Named { key: "End", vk: 35 })
+        63276 => .Some(Named { key: "PageUp", vk: 33 })
+        63277 => .Some(Named { key: "PageDown", vk: 34 })
+        _ => .None
+    }
+}
+
+/// A key without a character, or a letter with Ctrl or Alt, for the page.
+pub fn App.page_key(mut a: App, key: i32, mods: u32, paste: Option<str>) {
+    let .Some(i) = a.current() else { return }
+    if mods & (CTRL | SHIFT | ALT) == CTRL {
+        match key {
+            'c' => { a.eval(i, .Copy, SELECTED); return }
+            'x' => { a.eval(i, .Cut, SELECTED); return }
+            'v' => {
+                if paste is .Some(text) { a.page_text(text) }
+                return
+            }
+            _ => {}
+        }
+    }
+    let b = bits(mods)
+    let k = match named(key) {
+        .Some(n) => n
+        .None => {
+            if key < 33 || key > 126 { return }
+            let c = std.text.from_utf8_lossy([key.to_u8()])
+            Named { key: c, vk: (if key >= 'a' && key <= 'z' { key - 32 } else { key }).to_u32() }
+        }
+    }
+    let name = quoted(k.key)
+    let code = if k.key == " " { "\"Space\"" } else if k.key.len() == 1 && key >= 'a' && key <= 'z' { "\"Key${std.text.ascii_upper_str(k.key)}\"" } else { name.clone() }
+    let text = if k.text.is_empty() || mods & (CTRL | ALT) != 0 { "" } else { ",\"text\":\"${k.text}\"" }
+    let rest = "\"key\":$name,\"code\":$code,\"windowsVirtualKeyCode\":${k.vk},\"modifiers\":$b"
+    a.tabs[i].touched = true
+    a.tell(i, .Nothing, "Input.dispatchKeyEvent", "{\"type\":\"${if text.is_empty() { "rawKeyDown" } else { "keyDown" }}\",$rest$text}")
+    a.tell(i, .Nothing, "Input.dispatchKeyEvent", "{\"type\":\"keyUp\",$rest}")
+}
+
+pub const SELECTED: str = "(e=>e&&typeof e.selectionStart=='number'?e.value.slice(e.selectionStart,e.selectionEnd):String(getSelection()))(document.activeElement)"
+
+/// One typed character: a key press to the page, so that its listeners see it.
+pub fn App.page_char(mut a: App, c: u32) {
+    let .Some(i) = a.current() else { return }
+    let s = std.text.from_scalar(c)
+    let q = quoted(s)
+    a.tabs[i].touched = true
+    let vk = if c >= 'a' && c <= 'z' { c - 32 } else if c < 127 { c } else { 0 }
+    a.tell(i, .Nothing, "Input.dispatchKeyEvent", "{\"type\":\"keyDown\",\"key\":$q,\"text\":$q,\"windowsVirtualKeyCode\":$vk}")
+    a.tell(i, .Nothing, "Input.dispatchKeyEvent", "{\"type\":\"keyUp\",\"key\":$q,\"windowsVirtualKeyCode\":$vk}")
+}
+
+/// Pasted text, or a whole word from an input method.
+pub fn App.page_text(mut a: App, text: str) {
+    let .Some(i) = a.current() else { return }
+    let q = quoted(text)
+    a.tabs[i].touched = true
+    a.tell(i, .Nothing, "Input.insertText", "{\"text\":$q}")
+}

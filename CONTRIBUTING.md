@@ -12,7 +12,7 @@ security-related, follow [SECURITY.md](SECURITY.md) instead.
 
 ## Building and testing
 
-Build from source as in the [README](README.md#build-from-source):
+Build from source as in the [engine README](docs/ENGINE.md#build-from-source):
 
 ```sh
 ./install.sh doctor

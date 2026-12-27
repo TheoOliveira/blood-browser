@@ -1,0 +1,106 @@
+#!/bin/sh
+# O navegador de janela, em um passo.
+#
+#   ./build.sh [build|test|deps|install] [--prefix DIR]
+#
+#   build     compila out/seiva (padrão)
+#   test      roda os testes
+#   deps      baixa o wgpu-native fixado e o põe em /usr/local (pede sudo se preciso)
+#   install   compila e instala em ~/.local, com entrada no menu de aplicativos
+set -eu
+cd "$(dirname "$0")"
+
+blood_repo=https://github.com/anomalyco/blood.git
+blood_commit=37743b769c9addf5c6ed0357caede6d6e8979992 # o mesmo de ../../package.lock (v0.0.21)
+wgpu_url=https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.0.0/wgpu-linux-x86_64-release.zip
+wgpu_sha=cf614af80f23c6364a13f6569e7ae4ca7367ebf6062e3d3d6e80e205264636b4
+
+action=build prefix=${PREFIX:-"$HOME/.local"}
+while test $# -gt 0; do
+    case $1 in
+        build|test|deps|install) action=$1 ;;
+        --prefix) test $# -ge 2 || { echo "--prefix precisa de uma pasta" >&2; exit 2; }; prefix=$2; shift ;;
+        *) sed -n '4,9p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+    esac
+    shift
+done
+
+work=
+trap 'test -z "$work" || rm -rf "$work"' EXIT
+
+deps() {
+    test "$(uname -sm)" = "Linux x86_64" || { echo "deps só conhece Linux x86-64; instale o wgpu-native v29 à mão" >&2; exit 1; }
+    work=$(mktemp -d)
+    curl -fsSL "$wgpu_url" -o "$work/w.zip"
+    echo "$wgpu_sha  $work/w.zip" | sha256sum -c - >/dev/null
+    (cd "$work" && unzip -q w.zip)
+    as=; test -w /usr/local/lib || as=sudo
+    $as mkdir -p /usr/local/include/webgpu
+    $as install -m 644 "$work"/include/webgpu/*.h /usr/local/include/webgpu/
+    $as install -m 755 "$work/lib/libwgpu_native.so" /usr/local/lib/
+    echo "wgpu-native instalado em /usr/local"
+}
+
+# Só o pacote `ui` do repositório do Blood pode compilar o C da janela, por isso ele entra como
+# membro deste workspace em vez de dependência externa.
+# `buttons.patch` lhe acrescenta os botões direito e do meio.
+packages() {
+    want="$blood_commit $(sha256sum buttons.patch | cut -c1-16)"
+    test "$(cat pkg/.commit 2>/dev/null || :)" != "$want" || return 0
+    test ! -e pkg || test -e pkg/.commit || { echo "pkg/ não foi feita por este script: mova a pasta e rode de novo" >&2; exit 1; }
+    work=$(mktemp -d)
+    git -C "$work" init -q
+    git -C "$work" fetch -q --depth 1 --filter=blob:none "$blood_repo" "$blood_commit"
+    git -C "$work" sparse-checkout set pkg/abi pkg/image pkg/ui pkg/verify
+    git -C "$work" -c advice.detachedHead=false checkout -q FETCH_HEAD
+    git -C "$work" apply "$PWD/buttons.patch"
+    mkdir "$work/ready"
+    for p in abi image ui verify; do mv "$work/pkg/$p" "$work/ready/$p"; done
+    echo "$want" >"$work/ready/.commit"
+    rm -rf pkg
+    mv "$work/ready" pkg
+}
+
+need() {
+    PATH=$HOME/.blood/bin:$PATH
+    command -v blood >/dev/null || { echo "falta o Blood: rode ./install.sh toolchain na raiz do repositório" >&2; exit 1; }
+    if test -z "${BLOOD_CC:-}"; then
+        for c in clang-19 clang-20 clang-18 clang; do if command -v $c >/dev/null; then BLOOD_CC=$c; export BLOOD_CC; break; fi; done
+    fi
+}
+
+build() {
+    test -e /usr/local/include/webgpu/webgpu.h || test "$(uname -s)" != Linux || { echo "falta o wgpu-native: rode ./build.sh deps" >&2; exit 1; }
+    need; packages
+    mkdir -p out
+    blood build seiva.main -o out/seiva
+}
+
+case $action in
+    deps) deps ;;
+    build) build ;;
+    test) need; packages; blood test app/seiva_tests.blood ;;
+    install)
+        build
+        mkdir -p "$prefix/bin" "$prefix/share/applications"
+        install -m 755 out/seiva "$prefix/bin/seiva"
+        icon=web-browser
+        if test -f assets/seiva.svg; then
+            mkdir -p "$prefix/share/icons/hicolor/scalable/apps"
+            install -m 644 assets/seiva.svg "$prefix/share/icons/hicolor/scalable/apps/seiva.svg"
+            icon=seiva
+        fi
+        cat >"$prefix/share/applications/seiva.desktop" <<D
+[Desktop Entry]
+Type=Application
+Name=Seiva
+Comment=Navegador leve com barra lateral
+Exec="$prefix/bin/seiva" %U
+Icon=$icon
+Categories=Network;WebBrowser;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+D
+        echo "instalado: $prefix/bin/seiva"
+        command -v blood-browser >/dev/null || test -x "$prefix/bin/blood-browser" || echo "falta o motor: rode ./install.sh na raiz do repositório"
+        ;;
+esac

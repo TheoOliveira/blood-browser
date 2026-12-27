@@ -1,13 +1,13 @@
 #!/bin/bash
-# Every command of README.md, word for word, on a clean Ubuntu 24.04 (a container with nothing but the tools the README
+# Every command of docs/ENGINE.md, the engine's README, word for word, on a clean Ubuntu 24.04 (a container with nothing but the tools the README
 # asks for: gh, docker, node, python3, claude, codex). It installs and clones what GitHub's main branch holds now,
 # so run it after a push. It needs Docker and a GitHub login (or GITHUB_TOKEN), which goes into the container's environment only.
-#   tests/docs/readme [README.md]
+#   tests/docs/readme [docs/ENGINE.md]
 # At the same time a second clean container builds the browser as the README says: 20 GB of memory, 5 to 20 minutes.
 # BUILD=no leaves that out, UNIT_TESTS=1 runs the unit tests on top, with nothing but the packages and fonts the README names.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-readme=$(realpath "${1:-README.md}")
+readme=$(realpath "${1:-docs/ENGINE.md}")
 export GH_TOKEN=${GITHUB_TOKEN:-$(gh auth token)}
 unset GITHUB_TOKEN
 name="bb-readme-$$"

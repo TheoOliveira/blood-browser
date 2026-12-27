@@ -62,7 +62,7 @@ append `--only website` or `--only help`. On failure, check the named step again
 selector or assumption. Don't replace a content check with an exit-code test.
 
 The offline inventory in public-inventory.mjs checks the executable examples
-in the website docs, landing allowlist, docs/examples.md and the README.
+in the website docs, landing allowlist, docs/examples.md and docs/ENGINE.md.
 New public destinations must be reviewed, not automatically visited. Local
 fixtures, reserved .test literal origins, code that takes a URL from the
 reader, links and syntax descriptions are not public-site commands. Keep
@@ -70,7 +70,7 @@ the offline page without a heading so a missing h1 can't silently pass.
 
 ## README and troubleshooting
 
-`tests/docs/readme` reads README.md and runs every command in it word for word in a clean Ubuntu 24.04 container: the install line, each row of
+`tests/docs/readme` reads docs/ENGINE.md, the engine's README, and runs every command in it word for word in a clean Ubuntu 24.04 container: the install line, each row of
 the command table, the servers, the one-line changes for Playwright, Puppeteer and Selenium (inside a script like the ones people have), the full scripts
 with the file names and commands of the text, HTTP, MCP and `docker run`, and at the same time, in a second container, the build from source. A block or a command in the text that no check uses
 fails the test. It looks at the pages, pictures and files they make. Compose and the agent's first task, which the README only links to, are taken from

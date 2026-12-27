@@ -1,0 +1,53 @@
+# Seiva, por dentro
+
+Notas para quem vai mexer no código. A apresentação, a instalação e os atalhos estão no [README da raiz](../../README.md).
+
+## Compilar
+
+Instale antes os pacotes, o motor e o compilador, como no README da raiz.
+
+```sh
+./build.sh deps       # uma vez: baixa o wgpu-native fixado para /usr/local
+./build.sh            # compila out/seiva
+./build.sh test       # roda os testes
+./build.sh install    # compila e instala em ~/.local (ou em --prefix DIR)
+```
+
+Na primeira vez, `build.sh` baixa em `pkg/` os pacotes `ui`, `image`, `abi` e `verify` do Blood, no mesmo commit do compilador, e aplica `buttons.patch`: ele faz a janela receber os botões direito e do meio do mouse, que o `ui` ignora. `pkg/` não vai para o git.
+
+## Variáveis
+
+| | |
+| --- | --- |
+| `SEIVA_ENGINE` | caminho do motor. Senão: `blood-browser` ao lado do programa, ou no `PATH` |
+| `SEIVA_DATA` | pasta de dados. Senão: `$XDG_DATA_HOME/seiva`, ou `~/.local/share/seiva` |
+
+Para testar sem tocar na sua sessão:
+
+```sh
+SEIVA_DATA=$(mktemp -d) out/seiva exemplo.com
+```
+
+## Onde está o quê
+
+| Arquivo em `app/` | |
+| --- | --- |
+| `main.blood` | abre a janela, inicia o motor e espera os dois. É o único que toca o sistema |
+| `model.blood` | o estado: abas, espaços, histórico, barra de comando. Sem E/S |
+| `view.blood` | desenha o estado |
+| `input.blood` | atalhos, e teclado e mouse levados à página |
+| `page.blood` | o que se pede à página: busca, zoom, PDF, menus |
+| `shield.blood` | o bloqueio de anúncios e rastreadores |
+| `engine.blood` | o protocolo DevTools |
+| `store.blood` | a sessão em disco |
+| `seiva_tests.blood` | os testes |
+
+## Como as partes conversam
+
+- O motor roda como `blood-browser --remote-debugging-pipe`: comandos entram por um pipe, respostas voltam por um FIFO na pasta de dados. Nenhuma porta é aberta.
+- As páginas chegam como imagens JPEG (`Page.startScreencast`) e viram texturas.
+- `model`, `view` e `engine` não fazem E/S: mensagens para o motor se juntam em `App.out`, pedidos ao sistema em `App.errands`, e `main` os executa. Por isso os testes rodam sem janela.
+- Um segundo `seiva` sobre os mesmos dados entrega seus links ao primeiro, pelo FIFO `links`, e sai.
+- Com o navegador fechado, `session.json` pode ser editado à mão.
+
+O ícone é `assets/seiva.svg`; `assets/seiva.png` é o mesmo em 256 px. Depois de mudar um, exporte o outro.

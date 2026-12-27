@@ -161,7 +161,7 @@ test "a tab gets its page: create, attach, look, go" {
     assert said(mut a).contains("Target.attachToTarget")
     reply(mut a, "{\"sessionId\":\"S\"}")
     let s = said(mut a)
-    assert s.contains("Page.startScreencast")
+    assert !s.contains("Page.startScreencast")
     assert s.contains("\"url\":\"https://a.test/\"")
     assert a.tabs[0].life is .Live
 }
@@ -180,6 +180,9 @@ test "a page that opened another becomes a tab, with the address it went to" {
 
 test "pictures are acknowledged, and only the newest is kept" {
     let a = live()
+    a.unveil(0)
+    a.sync()
+    let _ = said(mut a)
     for n in 1..4 {
         hear(mut a, "{\"method\":\"Page.screencastFrame\",\"params\":{\"data\":\"AAEC\",\"metadata\":{\"offsetTop\":0},\"sessionId\":$n},\"sessionId\":\"S\"}")
         assert said(mut a).contains("\"sessionId\":$n}")
@@ -403,4 +406,58 @@ test "advertising is blocked before a page loads, except where the user lets it"
     assert !b.shielded(0)
     a.trust()
     assert said(mut a).contains("doubleclick")
+}
+
+test "a new document stays behind the old picture until it is fit to be seen" {
+    let a = live()
+    assert a.tabs[0].veil_ns > 0
+    a.now_ns = 1000
+    hear(mut a, "{\"method\":\"Page.frameNavigated\",\"params\":{\"frame\":{\"id\":\"T\",\"url\":\"https://a.test/\"}},\"sessionId\":\"S\"}")
+    a.sync()
+    let before = said(mut a)
+    assert before.contains("seivaFailed")
+    assert !before.contains("startScreencast")
+    let ask = a.asks.find_index { q => q.want is .Shown } ?? 999
+    let id = a.asks[ask].id
+    hear(mut a, "{\"id\":$id,\"result\":{\"result\":{\"type\":\"string\",\"value\":\"ok\"}}}")
+    a.sync()
+    assert said(mut a).contains("startScreencast")
+    // A page that never says so is shown all the same.
+    hear(mut a, "{\"method\":\"Page.frameNavigated\",\"params\":{\"frame\":{\"id\":\"T\",\"url\":\"https://a.test/b\"}},\"sessionId\":\"S\"}")
+    a.sync()
+    assert said(mut a).contains("stopScreencast")
+    let _ = a.tick(1000 + VEIL_NS)
+    a.sync()
+    assert said(mut a).contains("startScreencast")
+}
+
+test "an error names the site that failed, not the one that led there" {
+    let a = live()
+    let sent = "{\"method\":\"Network.requestWillBeSent\",\"params\":{\"requestId\":\"R\",\"frameId\":\"T\",\"type\":\"Document\",\"request\":{\"url\":\"https://docs.a.test/x\"}},\"sessionId\":\"S\"}"
+    hear(mut a, sent)
+    let ask = a.asks.find_index { q => q.want is .Navigate } ?? 999
+    let id = a.asks[ask].id
+    hear(mut a, "{\"id\":$id,\"result\":{\"frameId\":\"T\",\"errorText\":\"net::ERR_NAME_NOT_RESOLVED\"}}")
+    assert a.tabs[0].failed == "docs.a.test"
+    assert a.tabs[0].url == "https://a.test/"
+}
+
+test "a link that fails says so, and going back shows the page behind it" {
+    let a = live()
+    a.asks.clear()
+    a.tabs[0].loading = false
+    hear(mut a, "{\"method\":\"Network.requestWillBeSent\",\"params\":{\"requestId\":\"R\",\"frameId\":\"T\",\"type\":\"Document\",\"request\":{\"url\":\"https://morto.test/\"}},\"sessionId\":\"S\"}")
+    hear(mut a, "{\"method\":\"Network.loadingFailed\",\"params\":{\"requestId\":\"R\",\"type\":\"Document\",\"errorText\":\"net::ERR_NAME_NOT_RESOLVED\"},\"sessionId\":\"S\"}")
+    assert a.tabs[0].url == "https://morto.test/"
+    assert !a.tabs[0].error.is_empty()
+    a.go(false)
+    assert a.tabs[0].url == "https://a.test/"
+    assert a.tabs[0].error.is_empty()
+    // The same when the user typed the address.
+    a.navigate("https://nada.test/")
+    let ask = a.asks.find_index { q => q.want is .Navigate } ?? 999
+    let id = a.asks[ask].id
+    hear(mut a, "{\"id\":$id,\"result\":{\"frameId\":\"T\",\"errorText\":\"net::ERR_NAME_NOT_RESOLVED\"}}")
+    a.go(false)
+    assert a.tabs[0].url == "https://a.test/"
 }

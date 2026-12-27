@@ -87,7 +87,7 @@ pub fn App.sync(mut a: App) {
                     a.tabs[i].size = want
                     a.tell(i, .Nothing, "Emulation.setDeviceMetricsOverride", "{\"width\":${want.w},\"height\":${want.h},\"deviceScaleFactor\":${want.scale},\"mobile\":false}")
                 }
-                if !a.tabs[i].casting {
+                if !a.tabs[i].casting && a.tabs[i].veil_ns == 0 {
                     a.tabs[i].casting = true
                     a.tell(i, .Nothing, "Page.startScreencast", "{\"format\":\"jpeg\",\"quality\":92,\"maxFramesInFlight\":2}")
                 }
@@ -113,9 +113,12 @@ priv fn App.reset(mut a: App, i: u64) {
 /// Sends the focused tab to `url`.
 pub fn App.navigate(mut a: App, url: str) {
     let .Some(i) = a.current() else { a.open(url); return }
+    let old = if a.tabs[i].error.is_empty() { a.tabs[i].url.clone() } else { a.tabs[i].beneath.clone() }
+    a.tabs[i].before = if a.tabs[i].life is .Live && old != "about:blank" { old } else { "" }
     a.tabs[i].url = url.clone()
     a.tabs[i].title = ""
     a.tabs[i].error = ""
+    a.tabs[i].beneath = ""
     a.unsaved = true
     a.load(i)
 }
@@ -142,6 +145,17 @@ pub fn App.stop(mut a: App) {
 
 pub fn App.go(mut a: App, forward: bool) {
     let .Some(i) = a.current() else { return }
+    // An error is no entry of the page's history: going back is only looking behind it.
+    if !a.tabs[i].beneath.is_empty() {
+        if forward { return }
+        a.tabs[i].url = std.mem.replace(mut a.tabs[i].beneath, "")
+        a.tabs[i].error = ""
+        a.tabs[i].title = ""
+        a.unsaved = true
+        a.tell(i, .History, "Page.getNavigationHistory", "{}")
+        a.eval(i, .Title, "document.title")
+        return
+    }
     let entry = if forward { a.tabs[i].forward } else { a.tabs[i].back }
     if entry is .Some(e) { a.tell(i, .Nothing, "Page.navigateToHistoryEntry", "{\"entryId\":$e}") }
 }
@@ -210,6 +224,10 @@ priv const FRAME: str = "{\"method\":\"Page.screencastFrame\",\"params\":{\"data
 pub fn App.message(mut a: App, m: [u8]) {
     // Pictures are nearly all the traffic. Take them apart without building a tree.
     if std.bytes.starts_with(m, std.bytes.of_str(FRAME)) { a.frame(m); return }
+    // Of the page's traffic only the documents matter here.
+    if std.bytes.starts_with(m, std.bytes.of_str("{\"method\":\"Network.")) {
+        if !std.text.from_utf8_lossy(m).contains("\"type\":\"Document\"") { return }
+    }
     let v = std.json.Value.parse_bytes(m) catch { _ => return }
     if v.get_view("id") is .Some(idv) {
         let id = idv.as_u64() ?? 0
@@ -286,7 +304,10 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
             a.tell(i, .Nothing, "Page.setInterceptFileChooserDialog", "{\"enabled\":true}")
             let marks = quoted(SELECTION)
             a.tell(i, .Nothing, "Page.addScriptToEvaluateOnNewDocument", "{\"source\":$marks}")
+            a.tell(i, .Nothing, "Network.enable", "{\"maxTotalBufferSize\":0,\"maxResourceBufferSize\":0}")
             a.shield(i)
+            // A blank page is nothing to look at.
+            if !a.tabs[i].adopted && a.tabs[i].url != "about:blank" { a.tabs[i].veil_ns = std.u64.MAX }
             a.sync()
             if a.tabs[i].adopted {
                 a.eval(i, .Ready, "document.readyState")
@@ -299,8 +320,9 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
             a.tabs[i].loading = false
             let download = match r.get_view("isDownload") { .Some(b) => b.as_bool() ?? false, .None => false }
             // A newer navigation took this one's place.
-            if download || e == "net::ERR_ABORTED" { return }
-            a.tabs[i].error = reason(e)
+            if download || e == "net::ERR_ABORTED" { a.unveil(i); return }
+            a.tabs[i].beneath = std.mem.replace(mut a.tabs[i].before, "")
+            a.fail_with(i, e)
         }
         .History => {
             let at: i64 = match r.get_view("currentIndex") { .Some(x) => x.as_i64() ?? 0, .None => return }
@@ -341,9 +363,36 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
             if bytes.is_empty() { a.say("Não deu para salvar o PDF"); return }
             a.errands.push(.Save { name: "${file_name(a.tabs[i].name())}.pdf", bytes })
         }
+        .Shown => if value(r) == "ok" { a.unveil(i) }
+        .Title => { let t = value(r); if !t.is_empty() { a.tabs[i].title = t } }
         .Context => {}
         .Nothing => {}
     }
+}
+
+/// Whether the page is fit to be seen: its styles are in and there is something in it.
+priv const READY: str = "new Promise(done=>{const wait=setTimeout,t0=Date.now();const look=()=>{const b=document.body;const late=[...document.querySelectorAll('link[rel~=stylesheet]')].some(l=>l.href&&!l.disabled&&!l.sheet&&!l.dataset.seivaFailed&&(!l.media||matchMedia(l.media).matches));if((b&&(b.childElementCount||b.textContent.trim())&&!late)||document.readyState==='complete'||Date.now()-t0>2800)done('ok');else wait(look,20)};document.addEventListener('error',e=>{if(e.target.dataset)e.target.dataset.seivaFailed=1},true);look()})"
+
+/// Keeps the picture of the page before until the new one is fit to be seen.
+priv fn App.veil(mut a: App, i: u64) {
+    a.tabs[i].veil_ns = a.now_ns + VEIL_NS
+    if a.tabs[i].casting {
+        a.tabs[i].casting = false
+        a.tell(i, .Nothing, "Page.stopScreencast", "{}")
+    }
+    a.eval(i, .Shown, READY)
+}
+
+pub fn App.veiled(a: App) -> bool { a.tabs.any { t => t.veil_ns > 0 && t.veil_ns != std.u64.MAX } }
+
+pub fn App.unveil(mut a: App, i: u64) { a.tabs[i].veil_ns = 0 }
+
+priv fn App.fail_with(mut a: App, i: u64, code: str) {
+    a.tabs[i].loading = false
+    a.tabs[i].error = reason(code)
+    let host = host_of(a.tabs[i].asked)
+    a.tabs[i].failed = if a.tabs[i].asked.is_empty() || host == host_of(a.tabs[i].url) { "" } else { host }
+    a.unveil(i)
 }
 
 /// What a network error means, in words.
@@ -452,7 +501,26 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
             let .Some(f) = p.get_view("frame") else { return }
             if !field(f, "parentId").is_empty() { return }
             a.moved(i, field(f, "url"))
+            if field(f, "url") != "about:blank" { a.veil(i) }
             a.tabs[i].touched = false
+        }
+        "Network.requestWillBeSent" => {
+            if field(p, "frameId") != a.tabs[i].target || field(p, "type") != "Document" { return }
+            let .Some(q) = p.get_view("request") else { return }
+            a.tabs[i].asked = field(q, "url")
+            a.tabs[i].request = field(p, "requestId")
+        }
+        // Only a link's navigation: one the window asked for gets its answer.
+        "Network.loadingFailed" => {
+            let e = field(p, "errorText")
+            if field(p, "requestId") != a.tabs[i].request || a.tabs[i].request.is_empty() || e.is_empty() || e == "net::ERR_ABORTED" { return }
+            let tab = a.tabs[i].id
+            if (a.asks.find_index { q => q.tab == tab && q.want is .Navigate }) is .Some(_) || !a.tabs[i].error.is_empty() { return }
+            let to = a.tabs[i].asked.clone()
+            if to.is_empty() || to == a.tabs[i].url { return }
+            a.tabs[i].beneath = std.mem.replace(mut a.tabs[i].url, to)
+            a.tabs[i].title = ""
+            a.fail_with(i, e)
         }
         "Page.navigatedWithinDocument" => if field(p, "frameId") == a.tabs[i].target { a.moved(i, field(p, "url")) }
         "Page.javascriptDialogOpening" => {
@@ -475,6 +543,8 @@ priv fn App.moved(mut a: App, i: u64, url: str) {
         a.tabs[i].title = ""
     }
     a.tabs[i].error = ""
+    a.tabs[i].beneath = ""
+    a.tabs[i].before = ""
     a.shield(i)
     if a.find is .Some(f) { if f.tab == a.tabs[i].id { a.find = .None } }
     if !a.tabs[i].secret { a.visit(url, a.tabs[i].title.clone()) }

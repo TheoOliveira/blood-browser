@@ -236,7 +236,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
         if shape != cursor { let _ = sh.set_cursor(shape); cursor = shape }
         if engine.heard && a.unsaved && a.now_ns > saved_ns + SAVE_GAP_NS { save(mut a, path); saved_ns = a.now_ns }
 
-        let wait: u64 = if dirty { 0 } else if live || hand.pending { 8 } else if !engine.heard && !a.lost { 100 } else if a.unsaved || !a.toast.is_empty() { 250 } else { 30_000 }
+        let wait: u64 = if dirty { 0 } else if live || hand.pending { 8 } else if !engine.heard && !a.lost { 100 } else if a.unsaved || !a.toast.is_empty() || a.veiled() { 250 } else { 30_000 }
         let n = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 64)
             sh.poll(wait, mut into)

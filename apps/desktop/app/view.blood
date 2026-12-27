@@ -231,7 +231,7 @@ priv fn sidebar(a: App, mut v: ui.View<Msg>) {
         v.row("tools", ui.Box { gap: 2.0, align: .Center }) { mut v =>
             tool(mut v, "panel", .Panel, true, .Do { act: .Sidebar })
             v.space()
-            tool(mut v, "back", .Left, match cur { .Some(i) => a.tabs[i].back is .Some(_), .None => false }, .Do { act: .Back })
+            tool(mut v, "back", .Left, match cur { .Some(i) => a.tabs[i].back is .Some(_) || !a.tabs[i].beneath.is_empty(), .None => false }, .Do { act: .Back })
             tool(mut v, "forward", .Right, match cur { .Some(i) => a.tabs[i].forward is .Some(_), .None => false }, .Do { act: .Forward })
             if loading { tool(mut v, "stop", .Cross, true, .Do { act: .Stop }) }
             else { tool(mut v, "reload", .Reload, cur is .Some(_), .Do { act: .Reload }) }
@@ -399,7 +399,7 @@ priv fn page(a: App, t: Tab, r: Area, ring: bool, mut v: ui.View<Msg>, p: Palett
             // One texel to a pixel: while the window changes size the old picture is cut, not stretched.
             let img = v.style(ui.Style { radius: 10.0 })
             v.image_styled("shot", ui.Size { w: s.w.to_f32() / a.window.scale, h: s.h.to_f32() / a.window.scale }, s.image, img)
-        }
+        } else if t.loading { opening(a, t, mut v) }
         if a.find is .Some(f) { if f.tab == t.id { find_view(f, mut v, r) } }
         if t.dialog is .Some(d) { dialog(t, d, mut v, p) }
     }
@@ -420,9 +420,25 @@ priv fn nothing(_a: App, mut v: ui.View<Msg>, r: Area) {
     }
 }
 
+/// A page on its way, in place of an empty card.
+priv fn opening(a: App, t: Tab, mut v: ui.View<Msg>) {
+    v.col("opening", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 16.0 }) { mut v =>
+        if a.icon_of(t.url) is .Some(image) {
+            let st = v.style(ui.Style { radius: 9.0, opacity: 0.9 })
+            v.image_styled("icon", ui.Size { w: 40.0, h: 40.0 }, image, st)
+        }
+        let f = v.style(type_of(14.0, ui.FACE_REGULAR, ink(0.6)))
+        v.row("line", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            glyph(mut v, "spin", .Spin, 15.0, ink(0.6))
+            v.text("host", "Abrindo ${host_of(t.url)}", f)
+        }
+    }
+}
+
 priv fn broken(t: Tab, mut v: ui.View<Msg>) {
     v.col("broken", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 18.0 }) { mut v =>
-        center(mut v, "why", "Não deu para abrir ${host_of(t.url)}", t.error)
+        let title = "Não deu para abrir ${if t.failed.is_empty() { host_of(t.url) } else { t.failed.clone() }}"
+        center(mut v, "why", title, if t.failed.is_empty() { t.error.clone() } else { "${host_of(t.url)} levou a este endereço. ${t.error}" })
         push(mut v, "again", "Tentar de novo", true, 0x3a3a42, .Do { act: .Reload })
     }
 }

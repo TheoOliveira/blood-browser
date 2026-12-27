@@ -40,8 +40,7 @@ pub struct Player {
     began_ns: u64 = 0
 }
 
-/// The first picture stays this much longer, so that the next ones are there before their time. `voice.c`
-/// waits as long.
+/// The first picture stays this much longer, so that the next ones are there before their time.
 priv const SPARE_NS: u64 = 100_000_000
 
 /// When the picture that is being read should be on show.
@@ -94,7 +93,7 @@ pub fn App.run_players(mut a: App, mut all: Vec<Player>, sh: ui.Window, data: st
 /// Reads what the processes have ready. True when there is a new picture to show.
 pub fn App.read_players(mut a: App, mut all: Vec<Player>) -> bool needs { Os, ui.WindowHost, std.os.Libc } {
     let news = false
-    let first: Option<(u64, u64)> = .None
+    let first: Option<(u64, u64, u64)> = .None
     for p in mut all {
         if p.sound { continue }
         let .Some(k) = a.video_at(p.tab, p.id) else { continue }
@@ -111,7 +110,7 @@ pub fn App.read_players(mut a: App, mut all: Vec<Player>) -> bool needs { Os, ui
                 p.got = 0
                 a.videos[k].w = p.w
                 a.videos[k].h = p.h
-                if p.pictures == 0 { first = .Some((p.tab, p.id)); p.began_ns = a.now_ns + SPARE_NS }
+                if p.pictures == 0 { p.began_ns = a.now_ns + SPARE_NS; first = .Some((p.tab, p.id, p.began_ns)) }
                 a.video_frame(k, p.from + p.pictures.to_f64() / p.fps, p.pictures == 0)
                 p.pictures += 1
                 taken += 1
@@ -133,8 +132,8 @@ pub fn App.read_players(mut a: App, mut all: Vec<Player>) -> bool needs { Os, ui
         if p.probe { a.video_probed(k, std.text.from_utf8_lossy(p.into.view_of()[0..p.got])) } else { a.video_over(k, p.pictures) }
         news = true
     }
-    // The sound has waited for the picture.
-    if first is .Some((tab, id)) { for p in mut all { if p.voice && p.tab == tab && p.id == id { p.child.write_all(std.bytes.of_str("\n")) catch { _ => () } } } }
+    // The sound has waited for the picture. It may still be starting, so it is told when that was.
+    if first is .Some((tab, id, at)) { for p in mut all { if p.voice && p.tab == tab && p.id == id { p.child.write_all(std.bytes.of_str("${at / 1000}\n")) catch { _ => () } } } }
     news
 }
 

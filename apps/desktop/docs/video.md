@@ -48,7 +48,7 @@ Visto na tela, no Linux com X11 e placa de vídeo emulada, com vídeos de teste 
 | Medida, 1280×720 a 30 quadros por segundo, exibido em 800×450 | |
 | --- | ---: |
 | Quadros mostrados | cerca de 27 por segundo |
-| Som em relação à imagem | até 60 ms de diferença, na maioria das medições até 40 ms |
+| Som em relação à imagem | até 70 ms de diferença; em geral menos de 20 em arquivo direto e menos de 55 no MSE |
 | `ffmpeg` | cerca de 17% de um núcleo, 95 MB; no MSE são dois, 155 MB |
 | Tocador do som | cerca de 1% de um núcleo, 11 MB |
 | Motor | cerca de 3% de um núcleo |
@@ -64,6 +64,7 @@ A placa emulada ocupa quase três núcleos para desenhar a janela. Com uma placa
 - `<audio>`, e `<video>` dentro de `<iframe>`
 - Tela cheia, velocidade, legendas `<track>`, `requestVideoFrameCallback`, vídeo em `<canvas>`
 - Vídeo de outro endereço, quando a regra `connect-src` do site (CSP) não permite que a página o busque
+- Ao abrir o primeiro vídeo, o som pode começar até 0,8 s depois da imagem, já no ponto certo
 - Escolha de qualidade no HLS: fica a primeira da lista
 - Mudar o volume ou saltar reinicia o `ffmpeg`, com 0,1 a 0,2 s de pausa
 - Ao rolar, a faixa do vídeo pode piscar em verde por um quadro

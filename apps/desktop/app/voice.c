@@ -2,7 +2,7 @@
 // PipeWire in its place, says how late a sample will be heard; FFmpeg's own output does not tell.
 //
 // Descriptor 0 brings the samples: 16 bits, two at a time, 48000 times a second. Descriptor 3 brings a
-// byte once the first picture is there, and closes when the window is gone or wants no more.
+// line once the first picture is there, with the time it counts from, and closes when the window is gone or wants no more.
 #define _GNU_SOURCE
 #include <stdint.h>
 
@@ -25,8 +25,7 @@ enum { S16LE = 3, PLAYBACK = 1 };
 
 enum { BLOCK = 960, ROOM = 1 << 21 };       // 5 ms, and 11 s
 static const int64_t PER_MS = 192;          // bytes
-static const int64_t SHOWN_US = 125000;     // from the first picture's arrival: 100 ms to spare, as in
-                                            // `player.blood`, and 25 until it is on the screen
+static const int64_t SHOWN_US = 25000;      // from a picture's time until it is on the screen
 
 static int64_t now_us(void) {
     struct timespec t;
@@ -62,7 +61,7 @@ int32_t seiva_voice(void) {
     static const uint8_t silence[BLOCK];
     if (!kept) return 1;
     size_t from = 0, have = 0;
-    int64_t began = 0;                      // when the first picture came
+    int64_t began = 0, told = 0;             // the time of the first picture, and what has been read of it
     int64_t place = 0, checked = 0;          // how much of the sound has been given, and when that was compared
     int open = 1, joined = 0;
     fcntl(0, F_SETFL, O_NONBLOCK);
@@ -75,7 +74,8 @@ int32_t seiva_voice(void) {
             if (p[0].revents) {
                 char word;
                 if (read(3, &word, 1) <= 0) return 0;
-                if (!began) began = now_us();
+                if (word >= '0' && word <= '9' && told < INT64_MAX / 100) told = told * 10 + (word - '0');
+                else if (!began) began = told;
             }
             if (p[1].revents) {
                 ssize_t n = read(0, kept + have, ROOM - have);

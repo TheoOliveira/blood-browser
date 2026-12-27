@@ -147,8 +147,7 @@ pub fn App.pressed(mut a: App, mut h: Hand, mods: u32) -> bool {
     // The engine leaves Ctrl with a link to the browser around it.
     if mods & CTRL != 0 { a.middle(h) }
     let .Some(i) = a.at(id) else { return false }
-    a.renaming = false
-    a.named_folder()
+    a.end_names()
     a.close_find()
     let near = std.f32.abs(h.x - h.click_x) < 5.0 && std.f32.abs(h.y - h.click_y) < 5.0
     h.clicks = if near && a.now_ns < h.click_ns + DOUBLE_NS { h.clicks % 3 + 1 } else { 1 }

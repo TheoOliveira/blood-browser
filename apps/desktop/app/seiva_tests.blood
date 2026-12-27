@@ -980,3 +980,15 @@ test "a shortcut is changed, kept, and brought back" {
     assert a.shortcut(27, 0) && a.settings
     assert a.shortcut(27, 0) && !a.settings
 }
+
+test "a name being written ends when its field goes away" {
+    let a = three()
+    a.add_space()
+    a.go_space(0)
+    a.new_folder(0)
+    assert a.shortcut('2', ALT)
+    assert !a.typing() && a.folders[0].name == "Pasta"
+    a.act(.Rename)
+    assert a.shortcut('s', CTRL)
+    assert !a.typing()
+}

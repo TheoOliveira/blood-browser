@@ -337,6 +337,7 @@ pub fn App.open_from(mut a: App, i: u64, url: str, show: bool) -> u64 {
 /// Shows a tab, going to its space if it lives in another.
 pub fn App.select(mut a: App, id: u64) {
     let .Some(i) = a.at(id) else { return }
+    a.end_names()
     if !(a.tabs[i].shelf is .Favorite) { a.space = a.tabs[i].space }
     let s = a.space
     match (a.spaces[s].panes.find_index { p => p == id }) {
@@ -459,6 +460,7 @@ pub fn App.shelve(mut a: App, id: u64, shelf: Shelf) {
 
 pub fn App.go_space(mut a: App, at: u64) {
     if at >= a.spaces.len() { return }
+    a.end_names()
     a.space = at
     a.link = false
     a.unsaved = true
@@ -522,6 +524,7 @@ pub fn App.margin(a: App) -> f32 { if a.fullscreen && !a.sidebar { 0.0 } else { 
 pub fn App.set_fullscreen(mut a: App, on: bool) {
     if a.fullscreen == on { return }
     a.fullscreen = on
+    a.end_names()
     if on { a.had_sidebar = a.sidebar; a.sidebar = false } else { a.sidebar = a.had_sidebar }
 }
 

@@ -904,7 +904,7 @@ pub fn App.act(mut a: App, act: Act) {
         .Forward => a.go(true)
         .Reload => a.reload()
         .Stop => a.stop()
-        .Sidebar => { a.sidebar = !a.sidebar; a.unsaved = true }
+        .Sidebar => { a.end_names(); a.sidebar = !a.sidebar; a.unsaved = true }
         .Split => a.toggle_split()
         .AddSpace => a.add_space()
         .Rename => a.renaming = true

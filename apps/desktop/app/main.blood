@@ -218,6 +218,8 @@ priv fn show_frames(mut a: App, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool 
         let .Some(i) = a.at(f.tab) else { continue }
         pixels.clear()
         let (w, h) = image.decode_jpeg_into(f.jpeg, image.Caps.default(), image.JpegOptions {}, mut pixels) catch { _ => continue }
+        a.punch(f.tab, mut pixels, w, h)
+        a.tabs[i].paper = if a.has_videos(f.tab) { move f.jpeg } else { [] }
         let old = match a.tabs[i].shot { .Some(s) => s.image, .None => ui.ImageId.none() }
         let id = sh.replace_image(old, pixels, w.to_u64(), h.to_u64())
         a.tabs[i].shot = if id.is_none() { .None } else { .Some(Shot { image: id, w, h }) }
@@ -228,6 +230,8 @@ priv fn show_frames(mut a: App, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool 
 }
 
 pub fn main() -> u8 {
+    let args = provide { std.sys.Host } { std.os.args() }
+    if args.len() > 1 && args[0] == CAGE { return provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, Cage } { enter_cage(args[1..args.len()].to_vec()) } }
     provide { std.sys.Host, ui.WindowHost, std.os.Libc } { run() }
 }
 
@@ -264,6 +268,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
     let watch = sh.watch_fd(engine.fd, WAKE)
     let links = listen(data)
     let links_watch = if links >= 0 { sh.watch_fd(links, LINKS) } else { Option<ui.FdWake>.None }
+    let players: Vec<Player> = []
     let saved_ns: u64 = 0
     let title = ""
     let cursor = ui.PointerCursor.Default
@@ -278,6 +283,8 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
         a.sync()
         show_icons(mut a, mut sh)
         if show_frames(mut a, mut sh, mut pixels) { dirty = true }
+        a.run_players(mut players, sh, data)
+        if a.show_videos(mut sh, mut pixels) { dirty = true }
         if !a.out.is_empty() {
             engine.child.write_all(a.out.view_of()) catch { _ => a.lost = true }
             a.out.clear()
@@ -308,7 +315,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
         a.now_ns = std.sys.Clock.now()
         for k in 0..n {
             let ev = events.get(k)
-            if ev.kind == WAKE { continue }
+            if ev.kind == WAKE || ev.kind == PICTURES { continue }
             if ev.kind == LINKS {
                 read_links(mut a, links, mut scratch)
                 if links_watch is .Some(w) { let _ = w.rearm() }
@@ -369,6 +376,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
                 }
             }
         }
+        if a.read_players(mut players) { dirty = true }
         if a.icons_unsaved && engine.heard {
             a.icons_unsaved = false
             std.sys.Fs.write_atomic("$data/icons.json", std.bytes.of_str(a.save_icons())) catch { _ => () }
@@ -388,6 +396,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
     }
     // An engine that never answered is most likely a second window: the session is the first one's.
     if engine.heard { save(mut a, path) }
+    for p in move players { stop_player(move p) }
     if watch is .Some(w) { w.close() }
     if links_watch is .Some(w) { w.close() }
     std.sys.close_raw(links)

@@ -7,6 +7,13 @@ priv const HOSTS: str = "doubleclick.net googlesyndication.com googleadservices.
 /// Whether requests of the page of tab `i` go through the filter.
 pub fn App.shielded(a: App, i: u64) -> bool { a.blocking && !a.trusted.contains(host_of(a.tabs[i].url)) }
 
+/// Whether `url` is on a host of the list, for what is fetched without the engine.
+pub fn is_blocked(url: str) -> bool {
+    let host = lower(host_of(url)).split(":")[0].clone()
+    for h in HOSTS.split(" ") { if host == h || host.ends_with(".$h") { return true } }
+    false
+}
+
 /// Tells the page of tab `i` what to block, when that changed. Call it before the page goes anywhere.
 pub fn App.shield(mut a: App, i: u64) {
     if !(a.tabs[i].life is .Live) { return }

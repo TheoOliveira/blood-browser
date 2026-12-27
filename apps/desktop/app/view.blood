@@ -421,6 +421,7 @@ priv fn page(a: App, t: Tab, r: Area, ring: bool, mut v: ui.View<Msg>, p: Palett
     v.stack_at("page", t.id, ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: st }) { mut v =>
         if !t.error.is_empty() { broken(t, mut v) }
         else if t.shot is .Some(s) {
+            videos(a, t, r, mut v)
             // One texel to a pixel: while the window changes size the old picture is cut, not stretched.
             let img = v.style(ui.Style { radius: 10.0 })
             v.image_styled("shot", ui.Size { w: s.w.to_f32() / a.window.scale, h: s.h.to_f32() / a.window.scale }, s.image, img)
@@ -428,6 +429,23 @@ priv fn page(a: App, t: Tab, r: Area, ring: bool, mut v: ui.View<Msg>, p: Palett
         if a.find is .Some(f) { if f.tab == t.id { find_view(f, mut v, r) } }
         if !t.prompts.is_empty() && t.error.is_empty() { permit_view(t, mut v, r, p) }
         if t.dialog is .Some(d) { dialog(t, d, mut v, p) }
+    }
+}
+
+/// The videos lie under the page, which is transparent where they are.
+priv fn videos(a: App, t: Tab, r: Area, mut v: ui.View<Msg>) {
+    let z = match a.at(t.id) { .Some(i) => a.zoom_of(i), .None => 1.0 }
+    for x in a.videos {
+        if x.tab != t.id || x.image.is_none() { continue }
+        let .Some(c) = x.cut(z, r) else { continue }
+        let b = x.box(z, r)
+        let black = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 1.0)) })
+        v.col_at("video-box", x.id, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: b.x, top: b.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.rect("black", ui.Box { w: .Fixed { pt: b.w }, h: .Fixed { pt: b.h }, style: black })
+        }
+        v.col_at("video", x.id, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: c.to.x, top: c.to.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.image("picture", ui.Size { w: c.to.w, h: c.to.h }, x.image)
+        }
     }
 }
 

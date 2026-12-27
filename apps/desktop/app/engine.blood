@@ -110,6 +110,7 @@ pub fn App.sleep(mut a: App, i: u64) {
 priv fn App.reset(mut a: App, i: u64) {
     let t = std.mem.replace(mut a.tabs[i], Tab { id: 0, url: "" })
     if t.shot is .Some(s) { a.stale.push(s.image) }
+    a.drop_videos(t.id)
     let Tab { id, url, title, shelf, space, seen_ns, secret, .. } = move t
     a.tabs[i] = Tab { id, url, title, shelf, space, seen_ns, secret }
 }
@@ -310,6 +311,7 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
             a.tell(i, .Nothing, "Page.addScriptToEvaluateOnNewDocument", "{\"source\":$marks}")
             a.guard(i)
             a.tell(i, .Nothing, "Network.enable", "{\"maxTotalBufferSize\":0,\"maxResourceBufferSize\":0}")
+            a.watch_videos(i)
             a.shield(i)
             // A blank page is nothing to look at.
             if !a.tabs[i].adopted && a.tabs[i].url != "about:blank" { a.tabs[i].veil_ns = std.u64.MAX }
@@ -506,6 +508,8 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
         "Page.frameNavigated" => {
             let .Some(f) = p.get_view("frame") else { return }
             if !field(f, "parentId").is_empty() { return }
+            let tab = a.tabs[i].id
+            a.drop_videos(tab)
             a.moved(i, field(f, "url"))
             if field(f, "url") != "about:blank" { a.veil(i) }
             a.attend(i)
@@ -537,6 +541,7 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
             let many = field(p, "mode") == "selectMultiple"
             a.errands.push(.ChooseFiles { tab: a.tabs[i].id, node: number(p, "backendNodeId"), many })
         }
+        "Runtime.bindingCalled" => if field(p, "name") == BINDING { a.video_said(i, field(p, "payload")) }
         "Page.javascriptDialogClosed" => a.tabs[i].dialog = .None
         "Inspector.targetCrashed" => a.crashed(i)
         _ => {}

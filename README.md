@@ -158,7 +158,7 @@ Se `seiva` não for encontrado, ponha `~/.local/bin` no seu `PATH`. Com o Seiva 
 O Seiva é jovem. Melhor saber antes de instalar:
 
 - **Não use para banco**, nem para páginas em que você não confia. O motor e a criptografia dele nunca passaram por uma auditoria de segurança.
-- **Vídeo é experimental** e precisa do `ffmpeg`. [O que toca e o que não toca](apps/desktop/docs/video.md). `<audio>` ainda não toca.
+- **Vídeo é experimental** e precisa do `ffmpeg`. [O que toca e o que não toca](apps/desktop/docs/video.md).
 - **Aplicativos web pesados ficam lentos**, e alguns sites aparecem errados.
 - **Sites que verificam robôs** podem barrar o Seiva.
 - **Não há extensões nem gerenciador de senhas.**

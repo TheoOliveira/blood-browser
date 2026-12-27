@@ -49,6 +49,7 @@ pub fn App.downloads_to(mut a: App, dir: str) {
 /// Makes the engine match what is on show: starts pages, sizes them, and has only the visible ones drawn.
 pub fn App.sync(mut a: App) {
     if a.lost { return }
+    a.settle_full()
     let areas = a.areas()
     let panes = a.spaces[a.space].panes.clone()
     if !a.context.is_empty() && (a.tabs.find_index { t => t.secret }) is .None {
@@ -270,6 +271,7 @@ priv fn App.frame(mut a: App, m: [u8]) {
     let tab = a.tabs[i].id
     a.frames.retain { f => f.tab != tab }
     a.frames.push(Frame { tab, jpeg })
+    a.find_frames(i)
 }
 
 priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
@@ -295,6 +297,9 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
         return
     }
     match q.want {
+        .Owner { world } => a.frame_owner(i, world, r)
+        .Box { world } => a.frame_box(i, world, r)
+        .Stretch { on } => a.frame_element(i, on, r)
         .Create => {
             let t = field(r, "targetId")
             if t.is_empty() { a.reset(i); a.tabs[i].error = "O motor não conseguiu criar a página."; return }
@@ -516,6 +521,8 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
             if !field(f, "parentId").is_empty() { return }
             let tab = a.tabs[i].id
             a.drop_videos(tab)
+            a.tabs[i].inners.clear()
+            a.tabs[i].full = 0
             a.moved(i, field(f, "url"))
             if field(f, "url") != "about:blank" { a.veil(i) }
             a.attend(i)
@@ -547,7 +554,14 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
             let many = field(p, "mode") == "selectMultiple"
             a.errands.push(.ChooseFiles { tab: a.tabs[i].id, node: number(p, "backendNodeId"), many })
         }
-        "Runtime.bindingCalled" => if field(p, "name") == BINDING { a.video_said(i, field(p, "payload")) }
+        "Runtime.bindingCalled" => if field(p, "name") == BINDING { a.video_said(i, field(p, "payload"), number(p, "executionContextId")) }
+        "Page.frameAttached" => a.frame_came(i, field(p, "frameId"), field(p, "parentFrameId"))
+        "Page.frameDetached" => a.frame_gone(i, field(p, "frameId"))
+        "Runtime.executionContextCreated" => {
+            let .Some(c) = p.get_view("context") else { return }
+            let .Some(x) = c.get_view("auxData") else { return }
+            if flag(x, "isDefault") { a.frame_world(i, field(x, "frameId"), number(c, "id"), field(c, "origin")) }
+        }
         "Fetch.requestPaused" => a.pull_paused(i, p)
         "Page.javascriptDialogClosed" => a.tabs[i].dialog = .None
         "Inspector.targetCrashed" => a.crashed(i)

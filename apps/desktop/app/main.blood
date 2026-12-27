@@ -277,6 +277,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
     let saved_ns: u64 = 0
     let title = ""
     let cursor = ui.PointerCursor.Default
+    let was_full = false
     let was_typing: Option<ui.Id> = .None
     let dirty = true
     let open = true
@@ -297,6 +298,8 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
             a.out.clear()
         }
         if std.mem.replace(mut a.clipboard, Option<str>.None) is .Some(text) { let _ = sh.clipboard_write(text) }
+
+        if (a.full() is .Some(_)) != was_full { was_full = !was_full; ui.engine.Backend.fullscreen(mut sh); dirty = true }
 
         // Give a field that just appeared the keyboard.
         if dirty { scene.invalidate(); dirty = false }

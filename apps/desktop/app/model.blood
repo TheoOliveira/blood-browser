@@ -55,6 +55,9 @@ pub struct Tab {
     secret: bool = false
     /// The newest picture of a page with videos, encoded: it is cut anew when they move.
     paper: Vec<u8> = []
+    /// The frames in it, and the context of the document that has an element filling the screen, or 0.
+    inners: Vec<Inner> = []
+    full: u64 = 0
     /// The page was told to block advertising.
     shield: bool = false
     /// The new document is not fit to be seen yet: until then the old picture stays, but no longer than this.
@@ -117,7 +120,7 @@ pub enum Row {
 }
 
 @derive(Copy, Eq)
-pub enum Want { Nothing, Create, Attach, Navigate, History, Ready, Copy, Cut, Hover, Menu, Beside, Icon, Find, Pdf, Context, Shown, Title, Asked, Body { n: u64 } }
+pub enum Want { Nothing, Create, Attach, Navigate, History, Ready, Copy, Cut, Hover, Menu, Beside, Icon, Find, Pdf, Context, Shown, Title, Asked, Body { n: u64 }, Owner { world: u64 }, Box { world: u64 }, Stretch { on: bool } }
 
 @derive(Copy)
 pub struct Ask { id: u64, want: Want, tab: u64 }
@@ -471,6 +474,15 @@ pub fn App.tick(mut a: App, now_ns: u64) -> bool {
 
 /// Where the shown pages go, in points.
 pub fn App.areas(a: App) -> Vec<Area> {
+    if a.full() is .Some(k) {
+        let all = a.areas_beside()
+        all[k] = Area { x: 0.0, y: 0.0, w: a.window.w.to_f32(), h: a.window.h.to_f32() }
+        return all
+    }
+    a.areas_beside()
+}
+
+priv fn App.areas_beside(a: App) -> Vec<Area> {
     let n = a.spaces[a.space].panes.len()
     let left = if a.sidebar { SIDEBAR_W } else { MARGIN }
     let w = std.f32.max(a.window.w.to_f32() - left - MARGIN, 40.0)
@@ -482,6 +494,7 @@ pub fn App.areas(a: App) -> Vec<Area> {
 
 /// The pane under a point.
 pub fn App.pane_at(a: App, x: f32, y: f32) -> Option<u64> {
+    if a.full() is .Some(k) { return .Some(k) }
     let areas = a.areas()
     for i in 0..a.spaces[a.space].panes.len() { if areas[i].has(x, y) { return .Some(i) } }
     .None

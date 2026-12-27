@@ -876,6 +876,78 @@ test "the key colour becomes transparent only where the video is" {
 test "a turned video swaps its sides, and a cover picture is no video" {
     let n = natural_of("{\"streams\":[{\"codec_type\":\"video\",\"width\":500,\"height\":500,\"disposition\":{\"attached_pic\":1}},{\"codec_type\":\"video\",\"width\":1920,\"height\":1080,\"avg_frame_rate\":\"0/0\",\"side_data_list\":[{\"rotation\":-90}]}],\"format\":{}}")
     assert n == .Some(Natural { w: 1080, h: 1920, fps: 30.0, seconds: 0.0, sound: false })
-    assert natural_of("{\"streams\":[{\"codec_type\":\"audio\"}]}") is .None
+    assert natural_of("{\"streams\":[{\"codec_type\":\"audio\"}]}") == .Some(Natural { sound: true })
+    assert natural_of("{\"streams\":[]}") is .None
     assert natural_of("") is .None
+}
+
+priv fn frame_says(mut a: App, world: u64, m: str) {
+    hear(mut a, "{\"method\":\"Runtime.bindingCalled\",\"params\":{\"name\":\"__seivaVideo\",\"payload\":${quoted(m)},\"executionContextId\":$world},\"sessionId\":\"S\"}")
+}
+
+/// A page with the frame F, whose scripts run in context 7, at (100, 50), 300 by 200.
+priv fn with_frame() -> App {
+    let a = live()
+    hear(mut a, "{\"method\":\"Page.frameAttached\",\"params\":{\"frameId\":\"F\",\"parentFrameId\":\"T\"},\"sessionId\":\"S\"}")
+    hear(mut a, "{\"method\":\"Runtime.executionContextCreated\",\"params\":{\"context\":{\"id\":7,\"origin\":\"https://b.test\",\"auxData\":{\"isDefault\":true,\"frameId\":\"F\"}}},\"sessionId\":\"S\"}")
+    frame_says(mut a, 7, "{\"op\":\"load\",\"id\":1,\"run\":1,\"url\":\"https://v.test/b.mp4\"}")
+    assert said(mut a).contains("DOM.getFrameOwner")
+    reply(mut a, "{\"backendNodeId\":42}")
+    assert said(mut a).contains("DOM.getBoxModel")
+    reply(mut a, "{\"model\":{\"content\":[100,50,400,50,400,250,100,250]}}")
+    a
+}
+
+test "a video in a frame is told from the page's own, and placed and cut by its frame" {
+    let a = with_frame()
+    page_says(mut a, "{\"op\":\"load\",\"id\":1,\"run\":1,\"url\":\"https://v.test/a.mp4\"}")
+    assert a.videos.len() == 2
+    frame_says(mut a, 7, "{\"op\":\"place\",\"id\":1,\"run\":1,\"x\":10,\"y\":20,\"w\":640,\"h\":360,\"fit\":\"contain\"}")
+    assert a.videos[0].box(1.0, Area { w: 1000.0, h: 800.0 }) == Area { x: 110.0, y: 70.0, w: 290.0, h: 180.0 }
+    let _ = said(mut a)
+    a.video_probed(0, PROBED)
+    let out = said(mut a)
+    assert out.contains("(1,1,'meta'") && out.contains("\"contextId\":7")
+    // The frame goes elsewhere, and its video with it.
+    hear(mut a, "{\"method\":\"Page.frameDetached\",\"params\":{\"frameId\":\"F\"},\"sessionId\":\"S\"}")
+    assert a.videos.len() == 1 && a.videos[0].world == 0
+}
+
+test "a page on disk may show files, but not a site framed in it" {
+    let a = with_frame()
+    a.tabs[0].url = "file:///home/a.html"
+    assert a.is_local(0, 0) && !a.is_local(0, 7)
+    frame_says(mut a, 7, "{\"op\":\"load\",\"id\":2,\"run\":1,\"url\":\"file:///etc/passwd\"}")
+    assert a.videos[a.videos.len() - 1].known is .Failed
+}
+
+test "a page fills the window while it is looked at, and Escape ends that" {
+    let a = with_frame()
+    frame_says(mut a, 7, "{\"op\":\"full\",\"on\":true}")
+    assert a.full() == .Some(0) && a.areas()[0] == Area { x: 0.0, y: 0.0, w: a.window.w.to_f32(), h: a.window.h.to_f32() }
+    // The frame must fill its page too.
+    assert said(mut a).contains("DOM.resolveNode") && a.behind(0, 0) && !a.behind(0, 7)
+    assert a.shortcut(ui.engine.HOST_KEY_ESCAPE, 0)
+    assert a.full() is .None && said(mut a).contains("exitFullscreen")
+    page_says(mut a, "{\"op\":\"full\",\"on\":true}")
+    assert a.full() == .Some(0)
+    a.open("https://c.test/")
+    a.sync()
+    assert a.tabs[0].full == 0
+}
+
+test "sound alone tells the time by pictures of itself, and speed leaves its pitch" {
+    let a = live()
+    page_says(mut a, "{\"op\":\"load\",\"id\":1,\"run\":1,\"url\":\"https://v.test/a.mp3\",\"unseen\":true}")
+    a.video_probed(0, PROBED)
+    assert a.videos[0].bare()
+    page_says(mut a, "{\"op\":\"play\",\"id\":1,\"run\":2,\"from\":0,\"still\":false,\"volume\":1,\"rate\":0.25}")
+    let args = std.text.join(decode_args(a.videos[0], 2, 2, true), " ")
+    assert args.contains("showwaves") && args.contains("atempo=0.5,atempo=0.5,") && args.contains("pipe:4") && !args.contains("-re ")
+    a.videos[0].volume = 0.0
+    assert !std.text.join(decode_args(a.videos[0], 2, 2, true), " ").contains("pipe:4")
+    let b = with_video()
+    page_says(mut b, "{\"op\":\"play\",\"id\":1,\"run\":2,\"from\":0,\"still\":false,\"volume\":1,\"rate\":2}")
+    // As many pictures a second on the screen as before.
+    assert b.videos[0].fps() < 15.0 && std.text.join(decode_args(b.videos[0], 2, 2, true), " ").contains("atempo=2")
 }

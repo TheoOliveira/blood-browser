@@ -446,17 +446,17 @@ const run = s => {
   }
   if (!(s.paused ? ahead(s, t) >= 0 : enough(s, t))) { wait(s); return }
   for (const b of ms.list) { const f = line(b, t); if (f) s.lines.push(f) }
-  const v = s.lines.find(f => f.b.info.video);
+  const v = s.lines.find(f => s.bare || f.b.info.video);
   if (!v) { wait(s); return }
   s.stalled = false;
   const i = v.last.info, rate = v.last.count / Math.max(v.last.end - v.last.start, 0.001);
-  if (i.w !== s.w || i.h !== s.h) { s.w = i.w; s.h = i.h; if (s.ready) fire(s, 'resize') }
+  if (!s.bare && (i.w !== s.w || i.h !== s.h)) { s.w = i.w; s.h = i.h; if (s.ready) fire(s, 'resize') }
   if (s.paused) { const u = v.b.units, k = u.findIndex(x => x.end > t); v.list = v.list.slice(0, 2 + Math.max(0, v.list.indexOf((u[k] || v.last).n) - 1) + 1); v.done = true }
   // One buffer may hold both, and then feeds both decoders.
   const feeds = [];
-  for (const f of s.lines) for (const sound of [false, true]) if (sound ? f.b.info.sound && !s.paused : f === v) feeds.push({ sound, webm: f.b.form === webm, list: f.list, done: f.done });
+  for (const f of s.lines) for (const sound of s.bare ? [false] : [false, true]) if (sound ? f.b.info.sound && !s.paused : f === v) feeds.push({ sound, webm: f.b.form === webm, list: f.list, done: f.done });
   s.fed = feeds.map(f => s.lines.find(l => l.list === f.list));
-  tell('play', s, { from: t, still: s.paused, volume: s.el.muted ? 0 : s.el.volume, w: i.w, h: i.h, fps: Math.min(60, Math.max(1, Math.round(rate * 100) / 100)), until: Math.min(v.turn, 1e6), feeds });
+  tell('play', s, { from: t, still: s.paused, ...how(s), unseen: s.bare, w: i.w, h: i.h, fps: Math.min(60, Math.max(1, Math.round(rate * 100) / 100)), until: Math.min(v.turn, 1e6), feeds });
 };
 const wait = s => {
   s.time = now(s); s.running = false; s.run++;
@@ -468,10 +468,9 @@ const grown = s => {
   const ms = s.ms;
   if (s.error || !ms.list.length || ms.list.some(b => !b.info)) return;
   if (!s.ready) {
-    const v = ms.list.find(b => b.info.video);
-    if (!v) return;
-    s.w = v.info.w; s.h = v.info.h; s.length = ms.duration; s.ready = 1;
-    size(s);
+    const v = !s.unseen && ms.list.find(b => b.info.video);
+    s.bare = !v; s.w = v ? v.info.w : 0; s.h = v ? v.info.h : 0; s.length = ms.duration; s.ready = 1;
+    if (v) size(s);
     fire(s, 'durationchange', 'loadedmetadata');
   }
   const t = now(s);
@@ -499,10 +498,12 @@ const check = s => {
   grade(s, t);
   if (s.paused || !s.running) return;
   if (ahead(s, t) < 0.05 && !(s.ms.state === 'ended' && t > s.length - 0.5)) { wait(s); grown(s); return }
-  if (s.fed && s.fed.some(f => !f.b.info.video && f.turn <= t)) start(s);
+  if (s.fed && s.fed.some(f => f !== lead(s) && f.turn <= t)) start(s);
 };
+/// The feed whose pictures tell the time.
+const lead = s => (s.fed || []).find(f => s.bare || f.b.info.video);
 const over = (s, pictures) => {
-  const t = now(s), v = (s.fed || []).find(f => f.b.info.video);
+  const t = now(s), v = lead(s);
   // Nothing came of more than a second of video: it cannot be decoded.
   if (!pictures && v && Math.min(v.turn, v.last.end) - s.time > 1) { hear.fail(s, 3); return false }
   if (s.ms.state === 'ended' && !(v && v.turn < Infinity)) return true;
@@ -524,7 +525,7 @@ const given = new WeakMap(), old = Object.getOwnPropertyDescriptor(HTMLMediaElem
 Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', { configurable: true, enumerable: true,
   get() { return given.get(this) || (old && old.get ? old.get.call(this) : null) },
   set(v) {
-    if (v instanceof MediaSource && this instanceof HTMLVideoElement) { given.set(this, v); load(this); return }
+    if (v instanceof MediaSource && this instanceof HTMLMediaElement) { given.set(this, v); load(this); return }
     const had = given.delete(this);
     if (old && old.set) old.set.call(this, v);
     if (had) load(this);

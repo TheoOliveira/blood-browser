@@ -1,0 +1,199 @@
+/// Frames within a page, and pages that fill the screen. The engine keeps the frames of a page in one
+/// session, and numbers the contexts their scripts run in; a video says where it is in its own frame,
+/// and the window asks the engine where that is on the page.
+namespace seiva
+
+pub struct Inner {
+    frame: str
+    parent: str
+    /// The context of its document, and whether that came from the disk.
+    world: u64 = 0
+    local: bool = false
+    /// The engine's number for its element in the page around it, once known.
+    owner: u64 = 0
+    /// Where its content is, in the page's own pixels from the corner of the viewport.
+    at: Area = Area {}
+    /// Its place was asked for, and may have changed since.
+    asked: bool = false
+    again: bool = false
+}
+
+/// Videos are numbered by their page. Those of a frame get its context's number in front.
+priv const OF_WORLD: u64 = 1_000_000
+
+pub fn App.frame_came(mut a: App, i: u64, frame: str, parent: str) {
+    a.frame_gone(i, frame)
+    a.tabs[i].inners.push(Inner { frame: frame.clone(), parent: parent.clone() })
+}
+
+pub fn App.frame_gone(mut a: App, i: u64, frame: str) {
+    let .Some(k) = a.tabs[i].inners.find_index { f => f.frame == frame } else { return }
+    let gone = a.tabs[i].inners.remove(k) catch { _ => return }
+    a.world_gone(i, gone.world)
+    let below: Vec<str> = []
+    for f in a.tabs[i].inners { if f.parent == frame { below.push(f.frame.clone()) } }
+    for f in below { a.frame_gone(i, f) }
+}
+
+/// The frame `frame` has a new document, whose scripts run in `world`.
+pub fn App.frame_world(mut a: App, i: u64, frame: str, world: u64, origin: str) {
+    let .Some(k) = a.tabs[i].inners.find_index { f => f.frame == frame } else { return }
+    let old = std.mem.replace(mut a.tabs[i].inners[k].world, world)
+    a.tabs[i].inners[k].local = origin.starts_with("file:")
+    a.world_gone(i, old)
+}
+
+priv fn App.world_gone(mut a: App, i: u64, world: u64) {
+    if world == 0 { return }
+    if a.tabs[i].full == world { a.leave_full(i) }
+    let tab = a.tabs[i].id
+    for v in a.videos { if v.tab == tab && v.world == world && !v.image.is_none() { a.stale.push(v.image) } }
+    a.videos.retain { v => v.tab != tab || v.world != world }
+}
+
+/// Which context spoke: 0 for the page itself.
+pub fn App.world_of(a: App, i: u64, context: u64) -> u64 { if a.inner_of(i, context) is .Some(_) { context } else { 0 } }
+
+priv fn App.inner_of(a: App, i: u64, world: u64) -> Option<u64> {
+    if world == 0 { .None } else { a.tabs[i].inners.find_index { f => f.world == world } }
+}
+
+/// The number the window knows a video by, from the page's own.
+pub fn whole_id(world: u64, id: u64) -> u64 { world * OF_WORLD + id % OF_WORLD }
+pub fn own_id(id: u64) -> u64 { id % OF_WORLD }
+
+/// Whether the document in `world` may be shown files.
+pub fn App.is_local(a: App, i: u64, world: u64) -> bool {
+    if !a.tabs[i].url.starts_with("file://") { return false }
+    match a.inner_of(i, world) { .Some(k) => a.tabs[i].inners[k].local, .None => true }
+}
+
+/// Asks where the frame with context `world` is now. One question at a time.
+pub fn App.find_frame(mut a: App, i: u64, world: u64) {
+    let .Some(k) = a.inner_of(i, world) else { return }
+    if a.tabs[i].inners[k].asked { a.tabs[i].inners[k].again = true; return }
+    a.tabs[i].inners[k].asked = true
+    let owner = a.tabs[i].inners[k].owner
+    if owner == 0 { a.tell(i, .Owner { world }, "DOM.getFrameOwner", "{\"frameId\":${quoted(a.tabs[i].inners[k].frame)}}") }
+    else { a.tell(i, .Box { world }, "DOM.getBoxModel", "{\"backendNodeId\":$owner}") }
+}
+
+/// The page of tab `i` was painted anew: its frames may have moved.
+pub fn App.find_frames(mut a: App, i: u64) {
+    if a.tabs[i].inners.is_empty() { return }
+    let tab = a.tabs[i].id
+    let worlds: Vec<u64> = []
+    for v in a.videos { if v.tab == tab && v.world != 0 && !worlds.contains(v.world) { worlds.push(v.world) } }
+    for w in worlds { a.find_frame(i, w) }
+}
+
+pub fn App.frame_owner(mut a: App, i: u64, world: u64, r: std.json.Value) {
+    let .Some(k) = a.inner_of(i, world) else { return }
+    a.tabs[i].inners[k].asked = false
+    a.tabs[i].inners[k].owner = number(r, "backendNodeId")
+    if a.tabs[i].inners[k].owner == 0 { return }
+    a.find_frame(i, world)
+    if a.tabs[i].full != 0 { a.stretch(i, true) }
+}
+
+pub fn App.frame_box(mut a: App, i: u64, world: u64, r: std.json.Value) {
+    let .Some(k) = a.inner_of(i, world) else { return }
+    a.tabs[i].inners[k].asked = false
+    let to = Area {}
+    if r.get_view("model") is .Some(m) {
+        if m.get_view("content") is .Some(q) {
+            if q.len() == 8 { to = Area { x: corner(q, 0), y: corner(q, 1), w: std.f32.max(corner(q, 4) - corner(q, 0), 0.0), h: std.f32.max(corner(q, 5) - corner(q, 1), 0.0) } }
+        }
+    }
+    if a.tabs[i].inners[k].at != to {
+        a.tabs[i].inners[k].at = to
+        let tab = a.tabs[i].id
+        for v in 0..a.videos.len() { if a.videos[v].tab == tab && a.videos[v].world == world { a.videos[v].within = .Some(to); a.videos[v].stale = true } }
+        a.cut_anew(i)
+    }
+    if std.mem.replace(mut a.tabs[i].inners[k].again, false) { a.find_frame(i, world) }
+}
+
+pub fn App.within(a: App, i: u64, world: u64) -> Option<Area> {
+    match a.inner_of(i, world) { .Some(k) => .Some(a.tabs[i].inners[k].at), .None => .None }
+}
+
+priv fn corner(q: std.json.Value, n: u64) -> f32 {
+    let x = if q.at_view(n) is .Some(v) { v.as_f64() ?? 0.0 } else { 0.0 }
+    if x.is_finite() { std.f64.clamp(x, -1.0e6, 1.0e6).to_f32() } else { 0.0 }
+}
+
+// Filling the screen. The engine lets an element cover its own page; the window gives the page the screen.
+
+/// The document in `context` has an element that fills it, or no longer.
+pub fn App.fills(mut a: App, i: u64, context: u64, on: bool) {
+    let world = std.num.max(context, 1)
+    if !on { if a.tabs[i].full == world { a.unfilled(i) }; return }
+    // Only what the user is looking at.
+    if a.current() != .Some(i) || a.tabs[i].full == world { return }
+    if a.tabs[i].full != 0 { a.stretch(i, false) }
+    a.tabs[i].full = world
+    a.stretch(i, true)
+    a.say("Esc sai da tela cheia")
+}
+
+priv fn App.unfilled(mut a: App, i: u64) {
+    a.stretch(i, false)
+    a.tabs[i].full = 0
+}
+
+/// Has the page of tab `i` give the screen back.
+pub fn App.leave_full(mut a: App, i: u64) {
+    let world = a.tabs[i].full
+    if world == 0 { return }
+    a.unfilled(i)
+    let context = if a.inner_of(i, world) is .Some(_) { ",\"contextId\":$world" } else { "" }
+    a.tell(i, .Nothing, "Runtime.evaluate", "{\"expression\":\"document.fullscreenElement&&document.exitFullscreen()\"$context}")
+}
+
+/// An element that fills a frame needs the frame to fill the page around it, which the engine leaves out.
+priv fn App.stretch(mut a: App, i: u64, on: bool) {
+    let next = a.inner_of(i, a.tabs[i].full)
+    // Frames in frames, but never in a circle.
+    for _ in 0..a.tabs[i].inners.len() {
+        let .Some(k) = next else { return }
+        let owner = a.tabs[i].inners[k].owner
+        if owner == 0 { let w = a.tabs[i].inners[k].world; a.find_frame(i, w) } else { a.tell(i, .Stretch { on }, "DOM.resolveNode", "{\"backendNodeId\":$owner}") }
+        let up = a.tabs[i].inners[k].parent.clone()
+        next = a.tabs[i].inners.find_index { f => f.frame == up }
+    }
+}
+
+priv const STRETCH: str = "function(on){const k=Symbol.for('seiva.full'),s=this.style;if(!on){if(k in this){s.cssText=this[k];delete this[k]}return}if(k in this)return;this[k]=s.cssText;for(const [p,v] of Object.entries({position:'fixed',inset:'0',width:'100vw',height:'100vh','max-width':'none','max-height':'none',margin:'0',padding:'0',border:'0',transform:'none','z-index':'2147483647'}))s.setProperty(p,v,'important')}"
+
+pub fn App.frame_element(mut a: App, i: u64, on: bool, r: std.json.Value) {
+    let .Some(o) = r.get_view("object") else { return }
+    a.tell(i, .Nothing, "Runtime.callFunctionOn", "{\"objectId\":${quoted(field(o, "objectId"))},\"functionDeclaration\":${quoted(STRETCH)},\"arguments\":[{\"value\":$on}]}")
+}
+
+/// The pane whose page fills the screen.
+pub fn App.full(a: App) -> Option<u64> {
+    let .Some(i) = a.current() else { return .None }
+    if a.tabs[i].full == 0 || !a.tabs[i].error.is_empty() { return .None }
+    .Some(a.spaces[a.space].focus)
+}
+
+/// Whether a video of `world` lies behind what fills the screen: that is another frame, not around its own.
+pub fn App.behind(a: App, i: u64, world: u64) -> bool {
+    let top = a.inner_of(i, a.tabs[i].full)
+    if a.tabs[i].full == 0 || top is .None { return false }
+    let next = a.inner_of(i, world)
+    for _ in 0..a.tabs[i].inners.len() {
+        let .Some(k) = next else { return true }
+        if top == .Some(k) { return false }
+        let up = a.tabs[i].inners[k].parent.clone()
+        next = a.tabs[i].inners.find_index { f => f.frame == up }
+    }
+    true
+}
+
+/// A page keeps the screen only while it is the one looked at.
+pub fn App.settle_full(mut a: App) {
+    let now = a.current()
+    for i in 0..a.tabs.len() { if a.tabs[i].full != 0 && now != .Some(i) { a.leave_full(i) } }
+}

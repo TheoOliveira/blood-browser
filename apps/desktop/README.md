@@ -45,6 +45,7 @@ SEIVA_DATA=$(mktemp -d) out/seiva exemplo.com
 | `mse.blood` | os vídeos que a página monta por JavaScript (MSE) |
 | `player.blood` | os processos `ffprobe` e `ffmpeg` por trás dos vídeos |
 | `pull.blood` | busca os vídeos pelo motor, porque esses processos não têm rede |
+| `frames.blood` | os `<iframe>` de uma página, e a página em tela cheia |
 | `voice.c` | o som dos vídeos, no compasso da imagem |
 | `cage.blood`, `cage.c` | o isolamento desses processos |
 | `engine.blood` | o protocolo DevTools |

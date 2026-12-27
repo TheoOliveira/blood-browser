@@ -228,10 +228,11 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let p = PALETTES[a.spaces[a.space].color % THEMES]
     let bg = v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(p.from, 1.0), to: ui.Color.from_rgb(p.to, 1.0), vertical: true }), bg: .Some(ui.Color.from_rgb(p.to, 1.0)) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: bg }) { mut v =>
-        v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if a.full() is .Some(k) { filling(a, k, mut v, p) }
+        else { v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if a.sidebar { sidebar(a, mut v) } else { v.spacer("edge", .Fixed { pt: MARGIN }, .Fixed { pt: 1.0 }) }
             pages(a, mut v, p)
-        }
+        } }
         if a.drag is .Some(d) { if d.moving { drag_view(a, d, mut v, p) } }
         if a.menu is .Some(m) { menu_view(m, mut v) }
         if a.bar is .Some(b) { bar_view(a, b, mut v, p) }
@@ -406,10 +407,17 @@ priv fn pages(a: App, mut v: ui.View<Msg>, p: Palette) {
     }
 }
 
+/// The one page that has the whole window.
+priv fn filling(a: App, k: u64, mut v: ui.View<Msg>, p: Palette) {
+    let .Some(i) = a.at(a.spaces[a.space].panes[k]) else { return }
+    page(a, a.tabs[i], a.areas()[k], false, mut v, p)
+}
+
 priv fn page(a: App, t: Tab, r: Area, ring: bool, mut v: ui.View<Msg>, p: Palette) {
+    let round: f32 = if t.full != 0 && a.full() is .Some(_) { 0.0 } else { 10.0 }
     let blank = t.shot is .None || !t.error.is_empty()
     let st = v.style(ui.Style {
-        radius: 10.0
+        radius: round
         clip_children: true
         bg: if blank { .Some(ui.Color.from_rgb(0x1b1b1f, 1.0)) } else { .None }
         shadow_blur: 16.0
@@ -423,7 +431,7 @@ priv fn page(a: App, t: Tab, r: Area, ring: bool, mut v: ui.View<Msg>, p: Palett
         else if t.shot is .Some(s) {
             videos(a, t, r, mut v)
             // One texel to a pixel: while the window changes size the old picture is cut, not stretched.
-            let img = v.style(ui.Style { radius: 10.0 })
+            let img = v.style(ui.Style { radius: round })
             v.image_styled("shot", ui.Size { w: s.w.to_f32() / a.window.scale, h: s.h.to_f32() / a.window.scale }, s.image, img)
         } else if t.loading { opening(a, t, mut v) }
         if a.find is .Some(f) { if f.tab == t.id { find_view(f, mut v, r) } }
@@ -434,9 +442,10 @@ priv fn page(a: App, t: Tab, r: Area, ring: bool, mut v: ui.View<Msg>, p: Palett
 
 /// The videos lie under the page, which is transparent where they are.
 priv fn videos(a: App, t: Tab, r: Area, mut v: ui.View<Msg>) {
-    let z = match a.at(t.id) { .Some(i) => a.zoom_of(i), .None => 1.0 }
+    let .Some(i) = a.at(t.id) else { return }
+    let z = a.zoom_of(i)
     for x in a.videos {
-        if x.tab != t.id || x.image.is_none() { continue }
+        if x.tab != t.id || x.image.is_none() || a.behind(i, x.world) { continue }
         let .Some(c) = x.cut(z, r) else { continue }
         let b = x.box(z, r)
         let black = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 1.0)) })

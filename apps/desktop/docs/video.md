@@ -1,6 +1,6 @@
 # Vídeo: o que o protótipo mostrou
 
-O Seiva toca `<video>` com arquivo direto (MP4, WebM), HLS e o vídeo que a página monta por JavaScript (MSE, o
+O Seiva toca `<video>` e `<audio>` com arquivo direto (MP4, WebM), HLS e o vídeo que a página monta por JavaScript (MSE, o
 formato do YouTube e da maioria dos players grandes), com som, sem mudar uma linha do motor.
 O YouTube em si ainda não foi testado: ele recusa a máquina de teste, que fica em um datacenter.
 
@@ -27,6 +27,13 @@ janela os guarda, e dois `ffmpeg` os decodificam, um para a imagem e outro para 
 A janela mostra cada quadro na sua hora. O tocador pergunta ao PulseAudio quanto falta para uma amostra ser ouvida e
 entra no ponto em que a imagem está, por isso os dois seguem o mesmo relógio.
 
+Dentro de um `<iframe>`, o script diz onde o vídeo está no quadro, e a janela pergunta ao motor onde o quadro está na
+página. O motor deixa um elemento ocupar a própria página; em tela cheia, a janela dá a ela a tela inteira, e estica o
+`<iframe>` quando o pedido vem de dentro dele. (`app/frames.blood`)
+
+Um `<audio>` anda pelo mesmo caminho: o `ffmpeg` desenha imagens de 2×2 a partir do som, que ninguém vê, só para marcar
+o tempo.
+
 O motor não precisou mudar porque só pinta a página parada: com o vídeo tocando, ele fica quase ocioso.
 
 ## O que funciona
@@ -35,6 +42,10 @@ Visto na tela, no Linux com X11 e placa de vídeo emulada, com vídeos de teste 
 
 - MP4 (H.264 e AAC), WebM (VP9), MP4 (AV1) e HLS (`.m3u8`); três ao mesmo tempo
 - MSE, em MP4 e WebM, com [hls.js](https://github.com/video-dev/hls.js), dash.js, Shaka Player e video.js, inclusive a troca de qualidade
+- `<audio>`, inclusive `new Audio()` e MSE só com som
+- Vídeo dentro de `<iframe>`, de outro site e aninhado, cortado e rolado junto com a página
+- Tela cheia, pelo site ou pelos controles, inclusive de dentro de um `<iframe>`; Esc sai
+- Velocidade de 0,0625 a 16 vezes, sem mudar o tom do som
 - Tocar, pausar, saltar, repetir, mudo, `autoplay` sem som, `object-fit`, rolagem
 - Elementos da página por cima do vídeo, inclusive meio transparentes
 - Controles próprios em `<video controls>`, que o motor não desenha
@@ -59,10 +70,11 @@ A placa emulada ocupa quase três núcleos para desenhar a janela. Com uma placa
 ## O que não funciona
 
 - **DRM** (Netflix e outros serviços pagos)
-- MSE dentro de um *worker*, e em `<audio>`
+- MSE dentro de um *worker*
 - No MSE, a troca de qualidade para o vídeo por 0,2 a 0,4 s
-- `<audio>`, e `<video>` dentro de `<iframe>`
-- Tela cheia, velocidade, legendas `<track>`, `requestVideoFrameCallback`, vídeo em `<canvas>`
+- Som gerado por JavaScript (Web Audio), como em jogos
+- Mais de 32 vídeos e sons ao mesmo tempo
+- Legendas `<track>`, `requestVideoFrameCallback`, vídeo em `<canvas>`
 - Vídeo de outro endereço, quando a regra `connect-src` do site (CSP) não permite que a página o busque
 - Ao abrir o primeiro vídeo, o som pode começar até 0,8 s depois da imagem, já no ponto certo
 - Escolha de qualidade no HLS: fica a primeira da lista
@@ -92,17 +104,16 @@ Cada linha de "não podem" foi tentada de dentro do isolamento e recusada. O que
 
 ## O tamanho do que falta
 
-O vídeo ocupa cerca de 2100 linhas, 780 delas de JavaScript. As estimativas abaixo são palpites a partir dele.
+O vídeo ocupa cerca de 2500 linhas, 780 delas de JavaScript. As estimativas abaixo são palpites a partir dele.
 
 | Parte | Linhas | Risco | Muda o motor? |
 | --- | ---: | --- | --- |
-| 1. `<audio>`, `<iframe>`, velocidade, tela cheia | 400 a 600 | baixo | não |
-| 2. Um decodificador que fica vivo (libav ou processo próprio), para saltos e volume sem pausa | 800 a 1200 | médio | não |
-| 3. Decodificação pela placa (VA-API, VideoToolbox) sem copiar cada quadro | 600 a 1000 | alto | não, mas muda o pacote `ui` |
-| 4. macOS, Windows e Wayland | 300 a 600 | médio | não |
-| 5. DRM (Widevine) | — | licença do Google | fora do alcance |
+| 1. Um decodificador que fica vivo (libav ou processo próprio), para saltos e volume sem pausa | 800 a 1200 | médio | não |
+| 2. Decodificação pela placa (VA-API, VideoToolbox) sem copiar cada quadro | 600 a 1000 | alto | não, mas muda o pacote `ui` |
+| 3. macOS, Windows e Wayland | 300 a 600 | médio | não |
+| 4. DRM (Widevine) | — | licença do Google | fora do alcance |
 
 A dúvida que resta no MSE é se o JavaScript interpretado aguenta o player do YouTube. Se não aguentar, o caminho é o JIT
 que já está no `ROADMAP.md`, e não o vídeo.
 
-**Ordem:** 1 e 2, depois o resto.
+**Ordem:** 1, depois o resto.

@@ -1,0 +1,23 @@
+--- a/pkg/ui/linux/x11_linux.c
++++ b/pkg/ui/linux/x11_linux.c
+@@ -1221,6 +1221,9 @@
+                 if (bp->detail == 1) {
+                     push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, x11_pointer_mods(s, bp->state),
+                                bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
++                } else if (type == XCB_BUTTON_PRESS && (bp->detail == 2 || bp->detail == 3)) {
++                    push_point(s, bp->detail == 3 ? 0x5001u : 0x5002u, x11_pointer_mods(s, bp->state),
++                               bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
+                 } else if (type == XCB_BUTTON_PRESS && (bp->detail == 4 || bp->detail == 5)) {
+                     ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = x11_pointer_mods(s, bp->state),
+                                                  .b = (bp->detail == 4 ? 24 : -24) * 16, .t_ns = mono_ns() });
+--- a/pkg/ui/linux/wayland_linux.c
++++ b/pkg/ui/linux/wayland_linux.c
+@@ -574,6 +574,8 @@
+     if (button == 0x110u) {
+         s->ptr_down = state == WL_POINTER_BUTTON_STATE_PRESSED;
+         push_point(s, s->ptr_down ? EV_DOWN : EV_UP, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
++    } else if ((button == 0x111u || button == 0x112u) && state == WL_POINTER_BUTTON_STATE_PRESSED) {
++        push_point(s, button == 0x111u ? 0x5001u : 0x5002u, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
+     }
+ }
+ // Wayland scrolls down by positive points; the Mac's deltas run the other way, a wheel notch at 24.

@@ -1,6 +1,6 @@
 /// What the browser knows: its tabs, spaces and history, and what the user does to them.
 /// Nothing here does I/O. Messages for the engine collect in `App.out`, and `main` sends them.
-namespace desktop
+namespace seiva
 
 @derive(Copy, Eq, Show)
 pub enum Shelf {
@@ -51,6 +51,8 @@ pub struct Tab {
     seen_ns: u64 = 0
     /// Another page opened this one, so it is loading already.
     adopted: bool = false
+    /// Lives in a throwaway profile, and leaves nothing behind here either.
+    secret: bool = false
 }
 
 @derive(Copy, Eq, Show)
@@ -72,7 +74,7 @@ pub struct Space {
 pub struct Visit { url: str, title: str, count: u64 = 1 }
 
 @derive(Copy, Eq, Show)
-pub enum BarUse { NewTab, Address, Split }
+pub enum BarUse { NewTab, Address, Split, Secret }
 
 /// The command bar in the middle of the window.
 pub struct Bar {
@@ -89,13 +91,47 @@ pub enum Row {
     Search { text: str }
     Switch { tab: u64, title: str, url: str }
     Visited { url: str, title: str }
+    Command { act: Act, label: str }
 }
 
 @derive(Copy, Eq)
-pub enum Want { Nothing, Create, Attach, Navigate, History, Ready, Copy, Cut, Hover }
+pub enum Want { Nothing, Create, Attach, Navigate, History, Ready, Copy, Cut, Hover, Menu, Beside, Icon, Find, Pdf, Context }
 
 @derive(Copy)
 pub struct Ask { id: u64, want: Want, tab: u64 }
+
+/// A site's icon: 32 by 32 pixels, as a PNG in base64.
+pub struct Icon { host: str, png: str, image: ui.ImageId = ui.ImageId.none() }
+
+pub struct Zoom { host: str, percent: u32 }
+
+/// The search inside a page.
+pub struct Find { tab: u64, text: str = "", found: str = "" }
+
+/// The menu of the right button.
+pub struct Menu { x: f32, y: f32, items: Vec<Item> = [] }
+pub struct Item { label: str, does: Pick }
+pub enum Pick {
+    Do { act: Act }
+    Open { url: str }
+    Beside { url: str }
+    Copy { text: str }
+    Search { text: str }
+    CopySelection
+    CutSelection
+    Paste
+    Shelve { tab: u64, shelf: Shelf }
+    Close { tab: u64 }
+}
+
+/// What only `main` can do, having the system at hand.
+pub enum Errand {
+    Save { name: str, bytes: Vec<u8> }
+    Elsewhere { url: str }
+    Downloads
+    Paste
+    Restart
+}
 
 pub struct Closed { url: str, title: str }
 
@@ -128,6 +164,21 @@ pub struct App {
     unsaved: bool = false
     /// The engine went away.
     lost: bool = false
+    menu: Option<Menu> = .None
+    /// Where the right button went down, while the page says what is there.
+    menu_x: f32 = 0.0
+    menu_y: f32 = 0.0
+    find: Option<Find> = .None
+    icons: Vec<Icon> = []
+    /// Sites asked for their icon since the start.
+    iconed: Vec<str> = []
+    icons_unsaved: bool = false
+    zooms: Vec<Zoom> = []
+    errands: Vec<Errand> = []
+    /// The throwaway profile of the private tabs, while there are any.
+    context: str = ""
+    context_asked: bool = false
+    downloads: str = ""
 }
 
 pub struct Frame { tab: u64, jpeg: Vec<u8> }
@@ -161,6 +212,18 @@ pub fn App.add(mut a: App, url: str, shelf: Shelf) -> u64 {
     let space = a.space
     a.tabs.push(Tab { id, url: url.clone(), shelf, space, seen_ns: a.now_ns })
     a.unsaved = true
+    id
+}
+
+/// Opens `url` from the page of tab `i`: next to it in every sense, private if it is.
+pub fn App.open_from(mut a: App, i: u64, url: str, show: bool) -> u64 {
+    let secret = a.tabs[i].secret
+    let space = a.tabs[i].space
+    let id = a.add(url, .Today)
+    let last = a.tabs.len() - 1
+    a.tabs[last].secret = secret
+    if !(a.tabs[i].shelf is .Favorite) { a.tabs[last].space = space }
+    if show { a.select(id) } else { a.say("Aberta em outra aba") }
     id
 }
 
@@ -230,7 +293,7 @@ pub fn App.close(mut a: App, id: u64) {
         s.focus = 0
     }
     if !kept {
-        a.closed.push(Closed { url: a.tabs[i].url.clone(), title: a.tabs[i].title.clone() })
+        if !a.tabs[i].secret { a.closed.push(Closed { url: a.tabs[i].url.clone(), title: a.tabs[i].title.clone() }) }
         if a.closed.len() > CLOSED_CAP { a.closed.remove(0) catch { std.NotFound {} => Closed { url: "", title: "" } } }
         a.tabs.retain { t => t.id != id }
     }
@@ -272,6 +335,7 @@ pub fn App.step(mut a: App, by: i64) {
 /// Moves a tab to `shelf`, or back among today's if it is there already.
 pub fn App.shelve(mut a: App, id: u64, shelf: Shelf) {
     let .Some(i) = a.at(id) else { return }
+    if a.tabs[i].secret { a.say("Abas privadas não ficam guardadas"); return }
     a.tabs[i].shelf = if a.tabs[i].shelf == shelf { .Today } else { shelf }
     a.tabs[i].space = a.space
     a.unsaved = true
@@ -289,6 +353,20 @@ pub fn App.add_space(mut a: App) {
     let n = a.spaces.len()
     a.spaces.push(Space { name: "Espaço ${n + 1}", color: n % THEMES })
     a.go_space(n)
+}
+
+/// Removes the space on show. Its tabs move to the one before, so nothing is lost.
+pub fn App.remove_space(mut a: App) {
+    if a.spaces.len() < 2 { a.say("Este é o único espaço"); return }
+    let gone = a.space
+    let into = if gone == 0 { 0 } else { gone - 1 }
+    for i in 0..a.tabs.len() {
+        let s = a.tabs[i].space
+        if s == gone { a.tabs[i].space = into } else if s > gone { a.tabs[i].space = s - 1 }
+    }
+    let _ = a.spaces.remove(gone) catch { std.NotFound {} => return }
+    a.space = into
+    a.unsaved = true
 }
 
 pub fn App.say(mut a: App, text: str) {
@@ -346,7 +424,15 @@ pub fn App.open_bar(mut a: App, purpose: BarUse) {
 pub fn App.suggest(mut a: App) {
     let .Some(bar) = std.mem.replace(mut a.bar, Option<Bar>.None) else { return }
     let text = bar.field.value.trim()
-    let query = lower(text)
+    let query = plain(text)
+    // `>` asks for the commands alone.
+    if query.starts_with(">") {
+        let want = query[1..query.len()].trim()
+        bar.rows = [Row.Command { act: c.act, label: c.label.clone() } for c in commands() if plain(c.label).contains(want)]
+        bar.picked = 0
+        a.bar = .Some(move bar)
+        return
+    }
     let rows: Vec<Row> = []
     if !text.is_empty() && (bar.edited || bar.purpose is .Address) {
         match as_address(text) {
@@ -360,14 +446,20 @@ pub fn App.suggest(mut a: App) {
     for t in a.tabs {
         if rows.len() + beside.len() >= ROWS { break }
         if a.shows(t.id) || (bar.purpose is .Address && !typed) { continue }
-        if typed && !lower(t.title).contains(query) && !lower(t.url).contains(query) { continue }
+        if typed && !plain(t.title).contains(query) && !lower(t.url).contains(query) { continue }
         rows.push(.Switch { tab: t.id, title: t.title.clone(), url: t.url.clone() })
+    }
+    if typed && query.len() > 2 && !(bar.purpose is .Split) {
+        let n: u64 = 0
+        for c in commands() {
+            if n < 2 && plain(c.label).contains(query) { n += 1; rows.push(.Command { act: c.act, label: c.label.clone() }) }
+        }
     }
     for r in move beside { rows.push(move r) }
     if typed || !(bar.purpose is .Address) {
         for v in a.history {
             if rows.len() >= ROWS { break }
-            if typed && !lower(v.title).contains(query) && !lower(v.url).contains(query) { continue }
+            if typed && !plain(v.title).contains(query) && !lower(v.url).contains(query) { continue }
             if (a.tabs.find_index { t => t.url == v.url }) is .Some(_) { continue }
             rows.push(.Visited { url: v.url.clone(), title: v.title.clone() })
         }
@@ -392,7 +484,9 @@ pub fn App.pick(mut a: App, by: i64) {
 pub fn App.choose(mut a: App, at: u64) {
     let .Some(bar) = std.mem.replace(mut a.bar, Option<Bar>.None) else { return }
     if at >= bar.rows.len() { return }
+    if bar.rows[at] is .Command { act, .. } { let act = act; a.act(act); return }
     let url: str = match bar.rows[at] {
+        .Command { .. } => return
         .Go { url } => url.clone()
         .Visited { url, .. } => url.clone()
         .Search { text } => {
@@ -408,12 +502,97 @@ pub fn App.choose(mut a: App, at: u64) {
     }
     match bar.purpose {
         .NewTab => a.open(url)
+        .Secret => a.open_secret(url)
         .Address => a.navigate(url)
         .Split => {
             let id = a.add(url, .Today)
             a.split_with(id)
         }
     }
+}
+
+pub fn App.open_secret(mut a: App, url: str) {
+    let id = a.add(url, .Today)
+    a.tabs[a.tabs.len() - 1].secret = true
+    a.select(id)
+}
+
+pub struct Command { act: Act, label: str }
+
+pub const ENGINES: [(str, str); 6] = [
+    ("DuckDuckGo", "https://html.duckduckgo.com/html/?q=")
+    ("Google", "https://www.google.com/search?q=")
+    ("Bing", "https://www.bing.com/search?q=")
+    ("Brave", "https://search.brave.com/search?q=")
+    ("Startpage", "https://www.startpage.com/sp/search?query=")
+    ("Ecosia", "https://www.ecosia.org/search?q=")
+]
+
+/// What the command bar can do besides going places.
+pub fn commands() -> Vec<Command> {
+    let all = [
+        Command { act: .Secret, label: "Nova aba privada" }
+        Command { act: .Find, label: "Buscar na página" }
+        Command { act: .Pdf, label: "Salvar página como PDF" }
+        Command { act: .Elsewhere, label: "Abrir página em outro navegador" }
+        Command { act: .Split, label: "Dividir a tela" }
+        Command { act: .Sidebar, label: "Mostrar ou esconder a barra lateral" }
+        Command { act: .Downloads, label: "Abrir a pasta de downloads" }
+        Command { act: .AddSpace, label: "Novo espaço" }
+        Command { act: .Rename, label: "Renomear este espaço" }
+        Command { act: .Recolor, label: "Trocar a cor deste espaço" }
+        Command { act: .RemoveSpace, label: "Apagar este espaço (as abas vão para o anterior)" }
+        Command { act: .ClearHistory, label: "Limpar o histórico" }
+        Command { act: .ClearCookies, label: "Limpar cookies e sair dos sites" }
+    ]
+    for i in 0..ENGINES.len() { all.push(Command { act: .Engine { at: i }, label: "Usar ${ENGINES[i].0} como buscador" }) }
+    all
+}
+
+/// Lower case and without the accents of Portuguese, for comparing what people type.
+pub fn plain(s: str) -> str {
+    let r = lower(s)
+    for (from, to) in [("á", "a"), ("à", "a"), ("â", "a"), ("ã", "a"), ("é", "e"), ("ê", "e"), ("í", "i"), ("ó", "o"), ("ô", "o"), ("õ", "o"), ("ú", "u"), ("ü", "u"), ("ç", "c")] {
+        if r.contains(from) { r = r.replace(from, to) }
+    }
+    r
+}
+
+// Zoom, kept for each site.
+
+priv const STEPS: [u32; 13] = [30, 50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300]
+
+pub fn App.zoom_of(a: App, i: u64) -> f32 {
+    if a.zooms.is_empty() { return 1.0 }
+    let host = host_of(a.tabs[i].url)
+    for z in a.zooms { if z.host == host { return z.percent.to_f32() / 100.0 } }
+    1.0
+}
+
+/// One step up or down for the focused page's site; 0 goes back to its own size.
+pub fn App.zoom(mut a: App, by: i64) {
+    let .Some(i) = a.current() else { return }
+    let host = host_of(a.tabs[i].url)
+    let now = (a.zoom_of(i) * 100.0 + 0.5).to_u32()
+    let to: u32 = 100
+    if by > 0 {
+        to = STEPS[STEPS.len() - 1]
+        for k in 0..STEPS.len() { let s = STEPS[STEPS.len() - 1 - k]; if s > now { to = s } }
+    }
+    if by < 0 {
+        to = STEPS[0]
+        for s in STEPS { if s < now { to = s } }
+    }
+    a.zooms.retain { z => z.host != host }
+    if to != 100 { a.zooms.push(Zoom { host, percent: to }) }
+    a.unsaved = true
+    a.say("Zoom $to%")
+}
+
+pub fn App.icon_of(a: App, url: str) -> Option<ui.ImageId> {
+    let host = host_of(url)
+    for c in a.icons { if c.host == host && !c.image.is_none() { return .Some(c.image) } }
+    .None
 }
 
 // History.

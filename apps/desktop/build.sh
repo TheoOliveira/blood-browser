@@ -3,7 +3,7 @@
 #
 #   ./build.sh [build|test|deps|install] [--prefix DIR]
 #
-#   build     compila out/blood-desktop (padrão)
+#   build     compila out/seiva (padrão)
 #   test      roda os testes
 #   deps      baixa o wgpu-native fixado e o põe em /usr/local (pede sudo se preciso)
 #   install   compila e instala em ~/.local, com entrada no menu de aplicativos
@@ -43,17 +43,21 @@ deps() {
 
 # Só o pacote `ui` do repositório do Blood pode compilar o C da janela, por isso ele entra como
 # membro deste workspace em vez de dependência externa.
+# `buttons.patch` lhe acrescenta os botões direito e do meio.
 packages() {
-    test "$(cat pkg/.commit 2>/dev/null || :)" != "$blood_commit" || return 0
-    test ! -e pkg || { echo "pkg/ é de outro commit do Blood: apague a pasta e rode de novo" >&2; exit 1; }
+    want="$blood_commit $(sha256sum buttons.patch | cut -c1-16)"
+    test "$(cat pkg/.commit 2>/dev/null || :)" != "$want" || return 0
+    test ! -e pkg || test -e pkg/.commit || { echo "pkg/ não foi feita por este script: mova a pasta e rode de novo" >&2; exit 1; }
     work=$(mktemp -d)
     git -C "$work" init -q
     git -C "$work" fetch -q --depth 1 --filter=blob:none "$blood_repo" "$blood_commit"
     git -C "$work" sparse-checkout set pkg/abi pkg/image pkg/ui pkg/verify
     git -C "$work" -c advice.detachedHead=false checkout -q FETCH_HEAD
+    git -C "$work" apply "$PWD/buttons.patch"
     mkdir "$work/ready"
     for p in abi image ui verify; do mv "$work/pkg/$p" "$work/ready/$p"; done
-    echo "$blood_commit" >"$work/ready/.commit"
+    echo "$want" >"$work/ready/.commit"
+    rm -rf pkg
     mv "$work/ready" pkg
 }
 
@@ -69,28 +73,34 @@ build() {
     test -e /usr/local/include/webgpu/webgpu.h || test "$(uname -s)" != Linux || { echo "falta o wgpu-native: rode ./build.sh deps" >&2; exit 1; }
     need; packages
     mkdir -p out
-    blood build desktop.main -o out/blood-desktop
+    blood build seiva.main -o out/seiva
 }
 
 case $action in
     deps) deps ;;
     build) build ;;
-    test) need; packages; blood test app/desktop_tests.blood ;;
+    test) need; packages; blood test app/seiva_tests.blood ;;
     install)
         build
         mkdir -p "$prefix/bin" "$prefix/share/applications"
-        install -m 755 out/blood-desktop "$prefix/bin/blood-desktop"
-        cat >"$prefix/share/applications/blood-desktop.desktop" <<D
+        install -m 755 out/seiva "$prefix/bin/seiva"
+        icon=web-browser
+        if test -f assets/seiva.svg; then
+            mkdir -p "$prefix/share/icons/hicolor/scalable/apps"
+            install -m 644 assets/seiva.svg "$prefix/share/icons/hicolor/scalable/apps/seiva.svg"
+            icon=seiva
+        fi
+        cat >"$prefix/share/applications/seiva.desktop" <<D
 [Desktop Entry]
 Type=Application
-Name=Blood
+Name=Seiva
 Comment=Navegador leve com barra lateral
-Exec="$prefix/bin/blood-desktop" %u
-Icon=web-browser
+Exec="$prefix/bin/seiva" %U
+Icon=$icon
 Categories=Network;WebBrowser;
 MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
 D
-        echo "instalado: $prefix/bin/blood-desktop"
+        echo "instalado: $prefix/bin/seiva"
         command -v blood-browser >/dev/null || test -x "$prefix/bin/blood-browser" || echo "falta o motor: rode ./install.sh na raiz do repositório"
         ;;
 esac

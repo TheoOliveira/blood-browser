@@ -1,6 +1,6 @@
 /// The conversation with `blood-browser` over the DevTools protocol: what to ask it for, and what its
 /// answers and events change. Messages are JSON, one after another with a zero byte between.
-namespace desktop
+namespace seiva
 
 priv fn quoted(s: str) -> str {
     let b = std.bytes.Bytes.with_capacity(s.len() + 2)
@@ -18,7 +18,7 @@ priv fn quoted(s: str) -> str {
     std.text.from_utf8_lossy(b.view_of())
 }
 
-priv fn App.ask(mut a: App, want: Want, tab: u64, session: str, method: str, params: str) {
+pub fn App.ask(mut a: App, want: Want, tab: u64, session: str, method: str, params: str) {
     let id = a.next
     a.next += 1
     if !(want is .Nothing) { a.asks.push(Ask { id, want, tab }) }
@@ -39,6 +39,7 @@ pub fn App.tell(mut a: App, i: u64, want: Want, method: str, params: str) {
 pub fn App.hello(mut a: App) { a.ask(.Nothing, 0, "", "Target.setDiscoverTargets", "{\"discover\":true}") }
 
 pub fn App.downloads_to(mut a: App, dir: str) {
+    a.downloads = dir.clone()
     a.ask(.Nothing, 0, "", "Browser.setDownloadBehavior", "{\"behavior\":\"allow\",\"downloadPath\":${quoted(dir)},\"eventsEnabled\":true}")
 }
 
@@ -47,6 +48,12 @@ pub fn App.sync(mut a: App) {
     if a.lost { return }
     let areas = a.areas()
     let panes = a.spaces[a.space].panes.clone()
+    if !a.context.is_empty() && (a.tabs.find_index { t => t.secret }) is .None {
+        // The last private tab closed: its cookies and storage go with it.
+        let c = std.mem.replace(mut a.context, "")
+        a.context_asked = false
+        a.ask(.Nothing, 0, "", "Target.disposeBrowserContext", "{\"browserContextId\":\"$c\"}")
+    }
     for i in 0..a.tabs.len() {
         let id = a.tabs[i].id
         let pane = panes.find_index { p => p == id }
@@ -61,13 +68,21 @@ pub fn App.sync(mut a: App) {
             .Asleep => {
                 // It crashed. Starting it unasked could go on forever.
                 if !a.tabs[i].error.is_empty() { continue }
+                let secret = a.tabs[i].secret
+                if secret && a.context.is_empty() {
+                    if !a.context_asked { a.context_asked = true; a.ask(.Context, id, "", "Target.createBrowserContext", "{}") }
+                    continue
+                }
                 a.tabs[i].life = .Starting
                 a.tabs[i].loading = true
-                a.ask(.Create, id, "", "Target.createTarget", "{\"url\":\"about:blank\"}")
+                let within = if secret { ",\"browserContextId\":\"${a.context}\"" } else { "" }
+                a.ask(.Create, id, "", "Target.createTarget", "{\"url\":\"about:blank\"$within}")
             }
             .Starting => {}
             .Live => {
-                let want = Viewport { w: areas[at].w.to_u32(), h: areas[at].h.to_u32(), scale: a.window.scale }
+                // A larger page is a smaller viewport with more pixels to a point.
+                let z = a.zoom_of(i)
+                let want = Viewport { w: (areas[at].w / z).to_u32(), h: (areas[at].h / z).to_u32(), scale: a.window.scale * z }
                 if a.tabs[i].size != want {
                     a.tabs[i].size = want
                     a.tell(i, .Nothing, "Emulation.setDeviceMetricsOverride", "{\"width\":${want.w},\"height\":${want.h},\"deviceScaleFactor\":${want.scale},\"mobile\":false}")
@@ -91,8 +106,8 @@ pub fn App.sleep(mut a: App, i: u64) {
 priv fn App.reset(mut a: App, i: u64) {
     let t = std.mem.replace(mut a.tabs[i], Tab { id: 0, url: "" })
     if t.shot is .Some(s) { a.stale.push(s.image) }
-    let Tab { id, url, title, shelf, space, seen_ns, .. } = move t
-    a.tabs[i] = Tab { id, url, title, shelf, space, seen_ns }
+    let Tab { id, url, title, shelf, space, seen_ns, secret, .. } = move t
+    a.tabs[i] = Tab { id, url, title, shelf, space, seen_ns, secret }
 }
 
 /// Sends the focused tab to `url`.
@@ -113,6 +128,7 @@ priv fn App.load(mut a: App, i: u64) {
 }
 
 pub fn App.reload(mut a: App) {
+    if a.lost { a.errands.push(.Restart); return }
     let .Some(i) = a.current() else { return }
     if a.tabs[i].error.is_empty() { a.tell(i, .Nothing, "Page.reload", "{}") } else { a.tabs[i].error = ""; a.load(i) }
 }
@@ -139,7 +155,7 @@ pub fn App.answer_dialog(mut a: App, i: u64, accept: bool) {
 /// Evaluates `script` in the page, for `want`.
 pub fn App.eval(mut a: App, i: u64, want: Want, script: str) {
     let s = quoted(script)
-    a.tell(i, want, "Runtime.evaluate", "{\"expression\":$s,\"returnByValue\":true}")
+    a.tell(i, want, "Runtime.evaluate", "{\"expression\":$s,\"returnByValue\":true,\"awaitPromise\":true}")
 }
 
 // What the engine says.
@@ -205,6 +221,14 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
     let failed = v.get_view("error") is .Some(_)
     let empty = std.json.Value.from_u64(0)
     let r = v.get("result") ?? empty
+    if q.want is .Context {
+        a.context = field(r, "browserContextId")
+        if !a.downloads.is_empty() {
+            let (dir, c) = (quoted(a.downloads), a.context.clone())
+            a.ask(.Nothing, 0, "", "Browser.setDownloadBehavior", "{\"behavior\":\"allow\",\"downloadPath\":$dir,\"eventsEnabled\":true,\"browserContextId\":\"$c\"}")
+        }
+        return
+    }
     let .Some(i) = found else {
         // Closed while its page was being made.
         if q.want is .Create {
@@ -231,6 +255,8 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
             a.tabs[i].session = s
             a.tabs[i].life = .Live
             a.tell(i, .Nothing, "Page.enable", "{}")
+            let marks = quoted(SELECTION)
+            a.tell(i, .Nothing, "Page.addScriptToEvaluateOnNewDocument", "{\"source\":$marks}")
             a.sync()
             if a.tabs[i].adopted {
                 a.eval(i, .Ready, "document.readyState")
@@ -252,7 +278,7 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
             a.tabs[i].back = entry(all, at - 1)
             a.tabs[i].forward = entry(all, at + 1)
         }
-        .Ready => if value(r) == "complete" { a.tabs[i].loading = false }
+        .Ready => if value(r) == "complete" { a.settled(i) }
         .Copy | .Cut => {
             let text = value(r)
             if text.is_empty() { return }
@@ -260,6 +286,32 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
             if q.want is .Cut { a.tell(i, .Nothing, "Input.insertText", "{\"text\":\"\"}") }
         }
         .Hover => a.link = value(r) == "pointer"
+        .Menu => { if r.get_view("result") is .Some(x) { if x.get_view("value") is .Some(d) { a.page_menu(i, d) } } }
+        .Beside => { let u = value(r); if !u.is_empty() { let _ = a.open_from(i, u, false) } }
+        .Icon => {
+            let said = value(r)
+            let cut = said.find(" ") catch { _ => return }
+            let host = host_of("https://${said[0..cut]}/")
+            a.icons.retain { c => c.host != host || !c.image.is_none() }
+            let png = said[cut + 1..said.len()].clone()
+            if png.is_empty() || png.len() > 40_000 { return }
+            if (a.icons.find_index { c => c.host == host && c.png == png }) is .Some(_) { return }
+            for k in 0..a.icons.len() { if a.icons[k].host == host { a.stale.push(a.icons[k].image) } }
+            a.icons.retain { c => c.host != host }
+            a.icons.push(Icon { host, png })
+            if a.icons.len() > ICONS_CAP {
+                let old = a.icons.remove(0) catch { std.NotFound {} => return }
+                if !old.image.is_none() { a.stale.push(old.image) }
+            }
+            a.icons_unsaved = true
+        }
+        .Find => { let n = value(r); if a.find is .Some(f) { let text = f.text.clone(); a.find = .Some(Find { tab: q.tab, text, found: n }) } }
+        .Pdf => {
+            let bytes = std.enc.base64_decode_vec(std.bytes.of_str(field(r, "data")), .Standard) catch { _ => [] }
+            if bytes.is_empty() { a.say("Não deu para salvar o PDF"); return }
+            a.errands.push(.Save { name: "${file_name(a.tabs[i].name())}.pdf", bytes })
+        }
+        .Context => {}
         .Nothing => {}
     }
 }
@@ -313,7 +365,7 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
             let target = field(t, "targetId")
             let id = a.add(if url.is_empty() { "about:blank" } else { url }, .Today)
             let last = a.tabs.len() - 1
-            if (a.tabs.find_index { x => x.target == opener }) is .Some(from) { a.tabs[last].space = a.tabs[from].space }
+            if (a.tabs.find_index { x => x.target == opener }) is .Some(from) { a.tabs[last].space = a.tabs[from].space; a.tabs[last].secret = a.tabs[from].secret }
             a.tabs[last].life = .Starting
             a.tabs[last].loading = true
             a.tabs[last].adopted = true
@@ -345,8 +397,8 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
     let .Some(i) = a.tabs.find_index { t => !t.session.is_empty() && t.session == session } else { return }
     match method {
         "Page.frameStartedLoading" => if field(p, "frameId") == a.tabs[i].target { a.tabs[i].loading = true }
-        "Page.frameStoppedLoading" => if field(p, "frameId") == a.tabs[i].target { a.tabs[i].loading = false }
-        "Page.loadEventFired" => a.tabs[i].loading = false
+        "Page.frameStoppedLoading" => if field(p, "frameId") == a.tabs[i].target { a.settled(i) }
+        "Page.loadEventFired" => a.settled(i)
         "Page.frameNavigated" => {
             let .Some(f) = p.get_view("frame") else { return }
             if !field(f, "parentId").is_empty() { return }
@@ -370,8 +422,28 @@ priv fn App.moved(mut a: App, i: u64, url: str) {
         a.tabs[i].title = ""
     }
     a.tabs[i].error = ""
-    a.visit(url, a.tabs[i].title.clone())
+    if a.find is .Some(f) { if f.tab == a.tabs[i].id { a.find = .None } }
+    if !a.tabs[i].secret { a.visit(url, a.tabs[i].title.clone()) }
     a.tell(i, .History, "Page.getNavigationHistory", "{}")
+}
+
+/// The page finished loading.
+priv fn App.settled(mut a: App, i: u64) {
+    a.tabs[i].loading = false
+    if a.tabs[i].secret || !a.tabs[i].url.starts_with("http") { return }
+    let host = host_of(a.tabs[i].url)
+    if a.iconed.contains(host) { return }
+    a.iconed.push(host)
+    a.eval(i, .Icon, ICON)
+}
+
+/// The engine is back: every page starts over when it is shown.
+pub fn App.revived(mut a: App) {
+    a.lost = false
+    a.out.clear()
+    for i in 0..a.tabs.len() { a.tabs[i].error = "" }
+    a.hello()
+    if !a.downloads.is_empty() { let d = a.downloads.clone(); a.downloads_to(d) }
 }
 
 priv fn App.crashed(mut a: App, i: u64) {
@@ -383,9 +455,13 @@ priv fn App.crashed(mut a: App, i: u64) {
 pub fn App.engine_lost(mut a: App, heard: bool) {
     a.lost = true
     a.asks.clear()
+    a.context = ""
+    a.context_asked = false
+    a.menu = .None
+    a.find = .None
     for i in 0..a.tabs.len() {
         a.tabs[i].target = ""
         a.reset(i)
-        a.tabs[i].error = if heard { "O motor do navegador parou. Reabra o Blood para continuar." } else { "O motor não iniciou. Veja se o Blood já está aberto em outra janela." }
+        a.tabs[i].error = if heard { "O motor do navegador parou. Tente de novo para abri-lo outra vez." } else { "O motor não iniciou. Veja se o Seiva já está aberto em outra janela." }
     }
 }

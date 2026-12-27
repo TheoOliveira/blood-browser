@@ -1,6 +1,6 @@
 /// The parts that need neither a window nor an engine: tabs, spaces, addresses, the session file,
 /// and what is said over the DevTools pipe.
-namespace desktop
+namespace seiva
 
 priv fn three() -> App {
     let a = App.new()
@@ -237,4 +237,117 @@ test "shortcuts" {
     assert a.bar is .None
     // Ordinary letters belong to the page.
     assert !a.shortcut('s', 0)
+}
+
+test "a private tab leaves nothing behind, and its profile goes with it" {
+    let a = live()
+    a.open_secret("https://segredo.test/")
+    a.sync()
+    assert said(mut a).contains("Target.createBrowserContext")
+    reply(mut a, "{\"browserContextId\":\"X\"}")
+    a.sync()
+    assert said(mut a).contains("\"browserContextId\":\"X\"")
+    reply(mut a, "{\"targetId\":\"P\"}")
+    reply(mut a, "{\"sessionId\":\"Q\"}")
+    hear(mut a, "{\"method\":\"Page.frameNavigated\",\"params\":{\"frame\":{\"id\":\"P\",\"url\":\"https://segredo.test/a\"}},\"sessionId\":\"Q\"}")
+    let id = a.tabs[1].id
+    a.shelve(id, .Pinned)
+    assert a.tabs[1].shelf is .Today
+    assert !a.save().contains("segredo")
+    a.close(id)
+    assert a.closed.is_empty()
+    let _ = said(mut a)
+    a.sync()
+    assert said(mut a).contains("Target.disposeBrowserContext")
+}
+
+test "panes still name the right tabs when a private one is left out" {
+    let a = App.new()
+    a.open_secret("https://p.test/")
+    a.open("https://a.test/")
+    let .Some(b) = App.load_from(a.save()) else { assert false; return }
+    assert b.tabs.len() == 1
+    let .Some(i) = b.current() else { assert false; return }
+    assert b.tabs[i].url == "https://a.test/"
+}
+
+test "zoom is kept for a site and changes the page's viewport and pointer" {
+    let a = live()
+    let before = a.tabs[0].size.w
+    a.zoom(1)
+    a.zoom(1)
+    assert a.zoom_of(0) == 1.25
+    a.sync()
+    assert a.tabs[0].size.w < before
+    let (x, _) = a.on_page(Hand { x: a.areas()[0].x + 125.0, y: 100.0 }, 0)
+    assert x == 100.0
+    let .Some(b) = App.load_from(a.save()) else { assert false; return }
+    assert b.zoom_of(0) == 1.25
+    a.zoom(0)
+    assert a.zoom_of(0) == 1.0
+    for _ in 0..20 { a.zoom(-1) }
+    assert a.zoom_of(0) == 0.3
+}
+
+test "commands are found without accents, and run" {
+    let a = three()
+    a.open_bar(.NewTab)
+    type_in(mut a, ">historico")
+    a.suggest()
+    let .Some(b) = a.bar else { assert false; return }
+    assert b.rows.len() == 1
+    a.visit("https://a.test/", "A")
+    a.choose(0)
+    assert a.bar is .None
+    assert a.history.is_empty()
+}
+
+test "removing a space keeps its tabs" {
+    let a = three()
+    a.add_space()
+    a.open("https://d.test/")
+    a.remove_space()
+    assert a.spaces.len() == 1
+    assert a.space == 0
+    for t in a.tabs { assert t.space == 0 }
+    a.remove_space()
+    assert a.spaces.len() == 1
+}
+
+test "the menu offers what is under the pointer, unless the page has its own" {
+    let a = live()
+    a.eval(0, .Menu, "")
+    reply(mut a, "{\"result\":{\"value\":{\"own\":true,\"link\":\"https://b.test/\"}}}")
+    assert a.menu is .None
+    a.menu_x = 5000.0
+    a.eval(0, .Menu, "")
+    reply(mut a, "{\"result\":{\"value\":{\"own\":false,\"link\":\"https://b.test/\",\"image\":\"\",\"text\":\"\",\"field\":false}}}")
+    let .Some(m) = a.menu else { assert false; return }
+    assert m.items.len() == 3
+    assert m.x + MENU_W <= a.window.w.to_f32()
+    a.pick_item(0)
+    assert a.tabs.len() == 2
+    assert a.tabs[1].url == "https://b.test/"
+    // Behind the page it came from.
+    assert a.shows(a.tabs[0].id)
+}
+
+test "icons are kept by site and come back" {
+    let a = live()
+    a.eval(0, .Icon, "")
+    reply(mut a, "{\"result\":{\"value\":\"www.a.test AAEC\"}}")
+    assert a.icons.len() == 1
+    assert a.icons[0].host == "a.test"
+    let b = App.new()
+    b.load_icons(a.save_icons())
+    assert b.icons.len() == 1
+    b.load_icons("junk")
+    assert b.icons.len() == 1
+}
+
+test "a title makes a safe file name" {
+    assert file_name("a/b: c?") == "a b  c"
+    assert file_name("../..") == "pagina"
+    assert file_name("") == "pagina"
+    assert file_name("Olá") == "Olá"
 }

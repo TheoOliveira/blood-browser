@@ -1,38 +1,65 @@
-# Roadmap
+# Rumo a um navegador completo
 
-Blood Browser is pre-alpha. The following focus areas are grounded in the
-repository's existing documentation and test suites; they are not release
-commitments or dates.
+O Seiva é um fork independente do [Blood Browser](https://github.com/context-dot-dev/blood-browser):
+o que se faz aqui fica aqui. Do original ainda trazemos melhorias do motor, por isso a janela mora em
+`apps/desktop` e o motor muda o mínimo possível.
 
-## Compatibility and conformance
+A lista junta duas fontes: o que falta na **janela** e o que o próprio motor declara não fazer, em
+[docs/SUPPORT.md](docs/SUPPORT.md), a mesma lista da página oficial do Blood Browser. Não há datas. Um item só é marcado
+quando foi visto funcionando.
 
-The project tracks browser behavior through the [conformance guide](docs/CONFORMANCE.md),
-[WebDriver results](tests/webdriver/RESULTS.md), and suites for web-platform
-and JavaScript tests. Useful contributions include reduced public test cases,
-new regression coverage near the affected subsystem, and site compatibility
-reports that compare Blood Browser with Chromium. Use the site-compatibility
-issue form and remove sensitive data.
+## 1. Uso diário
 
-## Automation protocols and clients
+- [x] Barra lateral, espaços, favoritos, abas fixadas, tela dividida, sessão restaurada
+- [x] Barra de comando com abas, histórico e comandos (`>`)
+- [x] Menu do botão direito em páginas e abas; botão do meio e `Ctrl`+clique abrem atrás
+- [x] Busca na página, zoom por site, salvar em PDF
+- [x] Abas privadas
+- [x] Ícones dos sites, escolha do buscador
+- [x] Links de outros programas abrem na janela que já existe
+- [x] O motor reinicia sem perder as abas
+- [ ] Lista de downloads com progresso, cancelar e abrir
+- [ ] Permissões por site (localização, câmera, notificações) com pergunta na tela
+- [ ] Aviso claro de site sem HTTPS e detalhes do certificado
+- [ ] Escolher arquivo para enviar em formulários
+- [ ] Reordenar abas arrastando; pastas de abas; largura da barra ajustável
+- [ ] Importar favoritos e histórico do Chrome e do Firefox
+- [ ] Bloqueio de anúncios e rastreadores
+- [ ] Senhas: ler do cofre do sistema (Secret Service, Keychain)
+- [ ] Tela de ajustes, atalhos configuráveis e tela cheia
 
-Blood Browser documents CDP, WebDriver, BiDi, Playwright, Puppeteer, Selenium,
-and MCP support in [the documentation](docs/CDP.md), [WebDriver guide](docs/WEBDRIVER.md),
-and [MCP guide](docs/MCP.md). Help by testing a small reproduction against the
-relevant client, documenting expected Chromium behavior, and adding a focused
-test where practical.
+## 2. O motor
 
-## Rendering, performance, and portability
+O que mais separa o Seiva de um navegador comum, do maior para o menor:
 
-The repository maintains [benchmarks](docs/BENCHMARKS.md), portability notes in
-[packaging/PORTABILITY.md](packaging/PORTABILITY.md), and native build workflows
-for Linux and Apple silicon. Contributions are most useful when they preserve a
-reproducible measurement or test, identify the compared Chromium version where
-applicable, and avoid committing build output or fetched test suites.
+- [ ] **Áudio e vídeo.** Hoje a mídia nem é baixada. Precisa de demultiplexação (MP4, WebM), decodificação (Opus,
+      AAC, VP9, AV1, H.264), saída de som, sincronia e MSE, sem o qual o YouTube não toca. É a maior obra da lista.
+      Caminho provável: usar a decodificação do sistema (VA-API, VideoToolbox) atrás de uma interface própria
+- [ ] **Segurança.** Auditoria do TLS e das bibliotecas de imagem e fonte; isolar cada página do sistema
+      (seccomp, namespaces); atualização automática. Sem isso, não serve para banco
+- [ ] **JavaScript mais rápido.** Hoje é interpretado: aplicativos pesados ficam lentos. Um JIT básico é o próximo degrau
+- [ ] **Compatibilidade.** Medir os sites mais usados no Brasil contra o Chrome e corrigir o que diverge
+- [ ] **Seleção de texto.** O motor não a pinta; a janela o faz por cima. Falta dentro de campos de formulário
+- [ ] **CSS Highlight, notificações, WebRTC** e demais APIs que faltam
+- [ ] WebGL na placa de vídeo, hoje por software e com limite de tempo
 
-## Documentation and operability
+## 3. Janela mais leve
 
-The [contribution guide](CONTRIBUTING.md) describes building and testing, and
-[docs/SUPPORT.md](docs/SUPPORT.md) documents supported use. Improvements to
-examples, diagnostics, installation instructions, and security guidance are
-welcome when they can be checked against the documented commands. For security
-issues, follow [SECURITY.md](SECURITY.md), not public issues.
+- [ ] Receber só a parte da página que mudou, em vez de uma imagem JPEG inteira por quadro
+- [ ] Memória compartilhada entre motor e janela, sem JPEG no caminho
+- [ ] Medir memória e bateria com placa de vídeo real
+
+## 4. Chegar às pessoas
+
+- [ ] Testar em Wayland, macOS e Windows (botões direito e do meio só existem no Linux por enquanto)
+- [ ] Binários prontos: AppImage, `.deb`, Flatpak
+- [ ] Integração contínua própria, no lugar dos fluxos herdados que publicam o projeto original
+- [ ] Acessibilidade: leitor de tela dentro das páginas
+- [ ] Interface em outros idiomas
+
+## A seguir
+
+1. Downloads com progresso e envio de arquivos em formulários
+2. Aviso de HTTPS e permissões por site
+3. Bloqueio de anúncios
+4. Estudo do áudio e vídeo: um protótipo que toque um MP4 local, para saber o tamanho real da obra

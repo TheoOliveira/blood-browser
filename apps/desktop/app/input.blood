@@ -1,5 +1,5 @@
 /// Turns what the user does to the window into shortcuts, or into input for the page under it.
-namespace desktop
+namespace seiva
 
 pub const CTRL: u32 = 1
 pub const SHIFT: u32 = 2
@@ -32,7 +32,7 @@ priv fn bits(mods: u32) -> u32 {
 
 /// Whether the window's own fields have the keyboard.
 pub fn App.typing(a: App) -> bool {
-    if a.bar is .Some(_) || a.renaming { return true }
+    if a.bar is .Some(_) || a.renaming || a.find is .Some(_) { return true }
     match a.current() { .Some(i) => a.tabs[i].dialog is .Some(_), .None => false }
 }
 
@@ -40,18 +40,22 @@ pub fn App.typing(a: App) -> bool {
 pub fn App.shortcut(mut a: App, key: i32, mods: u32) -> bool {
     let m = mods & (CTRL | SHIFT | ALT | SUPER)
     if key == ui.engine.HOST_KEY_ESCAPE && m == 0 {
+        if a.menu is .Some(_) { a.menu = .None; return true }
         if a.renaming { a.renaming = false; return true }
         if a.bar is .Some(_) { a.bar = .None; return true }
+        if a.find is .Some(_) { a.close_find(); return true }
         if a.current() is .Some(i) {
             if a.tabs[i].dialog is .Some(_) { a.answer_dialog(i, false); return true }
             if a.tabs[i].loading { a.stop(); return true }
         }
         return false
     }
+    if m == SHIFT && key == ui.engine.HOST_KEY_ENTER && a.bar is .None && a.find is .Some(_) { a.seek(-1); return true }
     if m == 0 && a.typing() {
         if key == ui.engine.HOST_KEY_ENTER {
             if a.bar is .Some(b) { let at = b.picked; a.choose(at); return true }
             if a.renaming { a.renaming = false; return true }
+            if a.find is .Some(_) { a.seek(1); return true }
             if a.current() is .Some(i) { a.answer_dialog(i, true) }
             return true
         }
@@ -79,6 +83,11 @@ pub fn App.shortcut(mut a: App, key: i32, mods: u32) -> bool {
             ']' => a.go(true)
             'd' => if a.current() is .Some(i) { let id = a.tabs[i].id; a.shelve(id, .Pinned) }
             92 => a.toggle_split()
+            'f' => a.open_find()
+            'p' => a.save_pdf()
+            '=' | '+' => a.zoom(1)
+            '-' => a.zoom(-1)
+            '0' => a.zoom(0)
             9 => a.step(1)
             _ => {
                 if key < '1' || key > '9' { return false }
@@ -96,6 +105,8 @@ pub fn App.shortcut(mut a: App, key: i32, mods: u32) -> bool {
             'd' => if a.current() is .Some(i) { let id = a.tabs[i].id; a.shelve(id, .Favorite) }
             'c' => if a.current() is .Some(i) { a.clipboard = .Some(a.tabs[i].url.clone()); a.say("URL copiada") }
             'n' => a.add_space()
+            'p' => a.act(.Secret)
+            '=' | '+' => a.zoom(1)
             9 => a.step(-1)
             _ => return false
         }
@@ -104,19 +115,37 @@ pub fn App.shortcut(mut a: App, key: i32, mods: u32) -> bool {
     false
 }
 
-priv fn point(a: App, h: Hand, pane: u64) -> str {
+/// The pointer in the page's own pixels.
+pub fn App.on_page(a: App, h: Hand, pane: u64) -> (f32, f32) {
     let r = a.areas()[pane]
-    "\"x\":${h.x - r.x},\"y\":${h.y - r.y}"
+    let z = match a.at(a.spaces[a.space].panes[pane]) { .Some(i) => a.zoom_of(i), .None => 1.0 }
+    ((h.x - r.x) / z, (h.y - r.y) / z)
+}
+
+priv fn point(a: App, h: Hand, pane: u64) -> str {
+    let (x, y) = a.on_page(h, pane)
+    "\"x\":$x,\"y\":$y"
 }
 
 /// The pane whose page takes the pointer: the one a drag began in, else the one below.
-priv fn App.under(a: App, h: Hand) -> Option<u64> {
+pub fn App.under(a: App, h: Hand) -> Option<u64> {
     if h.held is .Some(id) { return (a.spaces[a.space].panes.find_index { p => p == id }) }
-    if a.bar is .Some(_) { return .None }
+    if a.bar is .Some(_) || a.menu is .Some(_) || a.on_find(h) { return .None }
     let .Some(k) = a.pane_at(h.x, h.y) else { return .None }
     let .Some(i) = a.at(a.spaces[a.space].panes[k]) else { return .None }
     if a.tabs[i].dialog is .Some(_) || !a.tabs[i].error.is_empty() || !(a.tabs[i].life is .Live) { return .None }
     .Some(k)
+}
+
+/// Whether the pointer is on the find box.
+priv fn App.on_find(a: App, h: Hand) -> bool {
+    let .Some(f) = a.find else { return false }
+    for k in 0..a.spaces[a.space].panes.len() {
+        if a.spaces[a.space].panes[k] != f.tab { continue }
+        let r = a.areas()[k]
+        return h.x > r.x + r.w - FIND_W - 12.0 && h.x < r.x + r.w - 12.0 && h.y > r.y && h.y < r.y + 60.0
+    }
+    false
 }
 
 /// The pointer moved. `flush` sends the newest place now.
@@ -131,8 +160,8 @@ pub fn App.pointer_moved(mut a: App, mut h: Hand, mods: u32, flush: bool) {
     let held: u32 = if down { 1 } else { 0 }
     a.tell(i, .Nothing, "Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",${point(a, h, k)},\"button\":\"${if down { "left" } else { "none" }}\",\"buttons\":$held,\"modifiers\":${bits(mods)}}")
     if !down {
-        let r = a.areas()[k]
-        a.eval(i, .Hover, "(e=>e?getComputedStyle(e).cursor:'')(document.elementFromPoint(${h.x - r.x},${h.y - r.y}))")
+        let (x, y) = a.on_page(h, k)
+        a.eval(i, .Hover, "(e=>e?getComputedStyle(e).cursor:'')(document.elementFromPoint($x,$y))")
     }
 }
 
@@ -142,8 +171,11 @@ pub fn App.pressed(mut a: App, mut h: Hand, mods: u32) -> bool {
     let s = a.space
     a.spaces[s].focus = k
     let id = a.spaces[s].panes[k]
+    // The engine leaves Ctrl with a link to the browser around it.
+    if mods & CTRL != 0 { a.middle(h) }
     let .Some(i) = a.at(id) else { return false }
     a.renaming = false
+    a.close_find()
     let near = std.f32.abs(h.x - h.click_x) < 5.0 && std.f32.abs(h.y - h.click_y) < 5.0
     h.clicks = if near && a.now_ns < h.click_ns + DOUBLE_NS { h.clicks % 3 + 1 } else { 1 }
     h.click_ns = a.now_ns
@@ -167,6 +199,7 @@ pub fn App.released(mut a: App, mut h: Hand, mods: u32) -> bool {
 
 /// `dx` and `dy` say how far the content moves, so the page scrolls the other way.
 pub fn App.wheeled(mut a: App, h: Hand, dx: f32, dy: f32, mods: u32) -> bool {
+    if mods & CTRL != 0 { if dy != 0.0 { a.zoom(if dy > 0.0 { 1 } else { -1 }) }; return true }
     let .Some(k) = a.under(h) else { return false }
     let .Some(i) = a.at(a.spaces[a.space].panes[k]) else { return false }
     a.tell(i, .Nothing, "Input.dispatchMouseEvent", "{\"type\":\"mouseWheel\",${point(a, h, k)},\"deltaX\":${0.0 - dx},\"deltaY\":${0.0 - dy},\"modifiers\":${bits(mods)}}")
@@ -231,7 +264,7 @@ pub fn App.page_key(mut a: App, key: i32, mods: u32, paste: Option<str>) {
     a.tell(i, .Nothing, "Input.dispatchKeyEvent", "{\"type\":\"keyUp\",$rest}")
 }
 
-priv const SELECTED: str = "(e=>e&&typeof e.selectionStart=='number'?e.value.slice(e.selectionStart,e.selectionEnd):String(getSelection()))(document.activeElement)"
+pub const SELECTED: str = "(e=>e&&typeof e.selectionStart=='number'?e.value.slice(e.selectionStart,e.selectionEnd):String(getSelection()))(document.activeElement)"
 
 /// One typed character: a key press to the page, so that its listeners see it.
 pub fn App.page_char(mut a: App, c: u32) {

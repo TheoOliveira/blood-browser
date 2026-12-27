@@ -1,0 +1,159 @@
+/// Tools that work on the page: the menu, the search in it, its icon, saving it.
+namespace seiva
+
+pub const ICONS_CAP: u64 = 300
+
+/// Paints the selection, which the engine does not do. Boxes lie over the page and take no clicks.
+priv const SELECTION: str = "(()=>{let box,due=0;const draw=()=>{due=0;const s=getSelection();if(box)box.remove(),box=null;if(!s||!s.rangeCount||s.isCollapsed||!document.documentElement)return;box=document.createElement('div');box.style.cssText='position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2147483646';const seen=[];for(const r of [...s.getRangeAt(0).getClientRects()].slice(0,800)){if(!r.width||!r.height||seen.some(o=>o.left<=r.left+1&&o.right>=r.right-1&&o.top<=r.top+1&&o.bottom>=r.bottom-1))continue;seen.push(r);const d=document.createElement('div');d.style.cssText='position:absolute;pointer-events:none;background:rgba(56,132,255,.32);left:'+(r.left+scrollX)+'px;top:'+(r.top+scrollY)+'px;width:'+r.width+'px;height:'+r.height+'px';box.appendChild(d)}document.documentElement.appendChild(box)};document.addEventListener('selectionchange',()=>{if(!due)due=setTimeout(draw,16)})})()"
+
+/// The site's icon as `host base64`, or nothing after the space when it has none to give.
+priv const ICON: str = "(async()=>{const l=[...document.querySelectorAll('link[rel~=icon]')].filter(x=>x.href);const n=x=>/svg/.test(x.type+x.href)?64:parseInt(x.getAttribute('sizes'))||16;l.sort((p,q)=>Math.abs(n(p)-48)-Math.abs(n(q)-48));for(const u of [...l.map(x=>x.href).slice(0,3),location.origin+'/favicon.ico']){const r=await new Promise(done=>{const i=new Image();if(!u.startsWith('data:'))i.crossOrigin='anonymous';i.onload=()=>{try{const c=document.createElement('canvas');c.width=c.height=32;c.getContext('2d').drawImage(i,0,0,32,32);done(c.toDataURL('image/png').split(',')[1])}catch(e){done('')}};i.onerror=()=>done('');setTimeout(()=>done(''),5000);i.src=u});if(r)return location.host+' '+r}return location.host+' '})()"
+
+/// Finds `q` in the page, marks every place, goes `d` places on, and says `3/17`.
+priv const FIND: str = "((q,d)=>{const K=Symbol.for('seiva.find');let s=window[K];if(s&&s.box)s.box.remove();if(!q){delete window[K];return ''}if(!s||s.q!==q){const at=[];let text='';const w=document.createTreeWalker(document.body,4);let n;while(n=w.nextNode()){const p=n.parentElement;if(!p||/^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA|TEMPLATE)$/.test(p.tagName)||!p.getClientRects().length)continue;at.push([text.length,n]);text+=n.data}const low=t=>{const l=t.toLowerCase().replace(/[\\u00c0-\\u024f]/g,c=>c.normalize('NFD')[0]);return l.length===t.length?l:t};const hay=low(text),needle=low(q);const place=(o,end)=>{let a=0,b=at.length-1;while(a<b){const m=(a+b+1)>>1;if(end?at[m][0]<o:at[m][0]<=o)a=m;else b=m-1}return[at[a][1],o-at[a][0]]};const hits=[];for(let i=hay.indexOf(needle);i>=0&&hits.length<999;i=hay.indexOf(needle,i+needle.length)){const r=document.createRange();r.setStart(...place(i,false));r.setEnd(...place(i+needle.length,true));if(r.getClientRects().length)hits.push(r)}let first=hits.findIndex(r=>r.getBoundingClientRect().top>=0);s={q,hits,i:first<0?0:first}}else if(s.hits.length)s.i=(s.i+d+s.hits.length)%s.hits.length;window[K]=s;if(!s.hits.length)return '0/0';let r=s.hits[s.i].getBoundingClientRect();if(r.top<0||r.bottom>innerHeight||r.left<0||r.right>innerWidth){s.hits[s.i].startContainer.parentElement.scrollIntoView({block:'center'})}s.box=document.createElement('div');s.box.style.cssText='position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2147483647';s.hits.forEach((h,k)=>{for(const r of h.getClientRects()){const e=document.createElement('div');e.style.cssText='position:absolute;pointer-events:none;border-radius:2px;background:'+(k===s.i?'rgba(255,120,0,.55)':'rgba(255,214,0,.4)')+';left:'+(r.left+scrollX)+'px;top:'+(r.top+scrollY)+'px;width:'+r.width+'px;height:'+r.height+'px';s.box.appendChild(e)}});document.documentElement.appendChild(s.box);return(s.i+1)+'/'+s.hits.length})"
+
+priv const LINK: str = "(e=>{e=e&&e.closest('a[href]');return e&&/^(https?|data|about|file):/.test(e.href)?e.href:''})"
+
+/// Looks for the text of the find field; `by` moves among the places found.
+pub fn App.seek(mut a: App, by: i64) {
+    let .Some(f) = a.find else { return }
+    let .Some(i) = a.at(f.tab) else { return }
+    let q = quoted(f.text)
+    a.eval(i, .Find, "$FIND($q,$by)")
+}
+
+pub fn App.open_find(mut a: App) {
+    let .Some(i) = a.current() else { return }
+    if !(a.tabs[i].life is .Live) || a.find is .Some(_) { return }
+    a.find = .Some(Find { tab: a.tabs[i].id })
+}
+
+pub fn App.close_find(mut a: App) {
+    let .Some(f) = std.mem.replace(mut a.find, Option<Find>.None) else { return }
+    if a.at(f.tab) is .Some(i) { a.eval(i, .Nothing, "$FIND('',0)") }
+}
+
+pub fn App.save_pdf(mut a: App) {
+    let .Some(i) = a.current() else { return }
+    if !(a.tabs[i].life is .Live) { return }
+    a.say("Gerando o PDF…")
+    a.tell(i, .Pdf, "Page.printToPDF", "{\"printBackground\":true,\"preferCSSPageSize\":true}")
+}
+
+/// A title as a file's name.
+pub fn file_name(title: str) -> str {
+    let b = std.bytes.Bytes.new()
+    for i in 0..title.len() {
+        let c = title.byte(i)
+        b.push_byte(if c < 32 || c == '/' || c == 92u8 || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' { ' ' } else { c })
+    }
+    let s = std.text.from_utf8_lossy(b.view_of())
+    let cut = s[0..s.floor_char_boundary(std.num.min(s.len(), 90))].trim()
+    if cut.is_empty() || cut.starts_with(".") { "pagina" } else { cut }
+}
+
+/// The right button over a page. The page hears of it first, and may show a menu of its own.
+pub fn App.context(mut a: App, h: Hand, mods: u32) {
+    a.menu = .None
+    let .Some(k) = a.under(h) else { return }
+    let s = a.space
+    a.spaces[s].focus = k
+    let .Some(i) = a.at(a.spaces[s].panes[k]) else { return }
+    a.menu_x = h.x
+    a.menu_y = h.y
+    let (x, y) = a.on_page(h, k)
+    let place = point(a, h, k)
+    a.eval(i, .Nothing, "(()=>{const K=Symbol.for('seiva.menu');if(!window[K]){window[K]={};addEventListener('contextmenu',e=>{window[K].own=e.defaultPrevented})}window[K].own=false})()")
+    a.tell(i, .Nothing, "Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",$place,\"button\":\"right\",\"buttons\":2,\"clickCount\":1,\"modifiers\":${bits(mods)}}")
+    a.tell(i, .Nothing, "Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",$place,\"button\":\"right\",\"buttons\":0,\"clickCount\":1,\"modifiers\":${bits(mods)}}")
+    a.eval(i, .Menu, "(e=>{const m=window[Symbol.for('seiva.menu')];const g=e&&e.closest('img');const f=document.activeElement;return{own:!!(m&&m.own),link:$LINK(e),image:g?g.currentSrc||g.src:'',text:$SELECTED.slice(0,5000),field:!!(e&&e.closest('input:not([type=button]):not([type=submit]):not([type=checkbox]):not([type=radio]),textarea,[contenteditable]'))}})(document.elementFromPoint($x,$y))")
+}
+
+/// The middle button: opens a link in a tab behind this one.
+pub fn App.middle(mut a: App, h: Hand) {
+    let .Some(k) = a.under(h) else { return }
+    let .Some(i) = a.at(a.spaces[a.space].panes[k]) else { return }
+    let (x, y) = a.on_page(h, k)
+    a.eval(i, .Beside, "$LINK(document.elementFromPoint($x,$y))")
+}
+
+/// The page said what the right button hit.
+pub fn App.page_menu(mut a: App, i: u64, d: std.json.Value) {
+    if d.get_view("own") is .Some(o) { if o.as_bool() ?? false { return } }
+    let (link, image, text) = (field(d, "link"), field(d, "image"), field(d, "text"))
+    let editable = match d.get_view("field") { .Some(x) => x.as_bool() ?? false, .None => false }
+    let items: Vec<Item> = []
+    if !link.is_empty() {
+        items.push(Item { label: "Abrir link em nova aba", does: .Open { url: link.clone() } })
+        items.push(Item { label: "Abrir link ao lado", does: .Beside { url: link.clone() } })
+        items.push(Item { label: "Copiar endereço do link", does: .Copy { text: link } })
+    }
+    if image.starts_with("http") {
+        items.push(Item { label: "Abrir imagem em nova aba", does: .Open { url: image.clone() } })
+        items.push(Item { label: "Copiar endereço da imagem", does: .Copy { text: image } })
+    }
+    if !text.is_empty() {
+        if editable { items.push(Item { label: "Recortar", does: .CutSelection }) }
+        items.push(Item { label: "Copiar", does: .CopySelection })
+    }
+    if editable { items.push(Item { label: "Colar", does: .Paste }) }
+    else if !text.trim().is_empty() { items.push(Item { label: "Buscar o texto na web", does: .Search { text: text.trim() } }) }
+    if items.is_empty() {
+        if a.tabs[i].back is .Some(_) { items.push(Item { label: "Voltar", does: .Do { act: .Back } }) }
+        if a.tabs[i].forward is .Some(_) { items.push(Item { label: "Avançar", does: .Do { act: .Forward } }) }
+        items.push(Item { label: "Recarregar", does: .Do { act: .Reload } })
+        items.push(Item { label: "Buscar na página", does: .Do { act: .Find } })
+        items.push(Item { label: "Salvar como PDF", does: .Do { act: .Pdf } })
+        items.push(Item { label: "Copiar endereço da página", does: .Copy { text: a.tabs[i].url.clone() } })
+        items.push(Item { label: "Abrir em outro navegador", does: .Do { act: .Elsewhere } })
+    }
+    a.show_menu(move items)
+}
+
+priv fn App.show_menu(mut a: App, move items: Vec<Item>) {
+    let h = items.len().to_f32() * MENU_ROW + 12.0
+    let x = std.f32.max(std.f32.min(a.menu_x, a.window.w.to_f32() - MENU_W - 6.0), 6.0)
+    let y = std.f32.max(std.f32.min(a.menu_y, a.window.h.to_f32() - h - 6.0), 6.0)
+    a.menu = .Some(Menu { x, y, items: move items })
+}
+
+/// The right button over a tab in the sidebar.
+pub fn App.tab_menu(mut a: App, id: u64, h: Hand) {
+    let .Some(i) = a.at(id) else { return }
+    a.menu_x = h.x
+    a.menu_y = h.y
+    let items: Vec<Item> = []
+    if !a.tabs[i].secret {
+        if !(a.tabs[i].shelf is .Pinned) { items.push(Item { label: "Fixar neste espaço", does: .Shelve { tab: id, shelf: .Pinned } }) }
+        if !(a.tabs[i].shelf is .Favorite) { items.push(Item { label: "Pôr nos favoritos", does: .Shelve { tab: id, shelf: .Favorite } }) }
+        if !(a.tabs[i].shelf is .Today) { items.push(Item { label: "Soltar para as abas de hoje", does: .Shelve { tab: id, shelf: .Today } }) }
+    }
+    items.push(Item { label: "Copiar endereço", does: .Copy { text: a.tabs[i].url.clone() } })
+    items.push(Item { label: "Fechar", does: .Close { tab: id } })
+    a.show_menu(move items)
+}
+
+/// Does what the menu's row `at` says.
+pub fn App.pick_item(mut a: App, at: u64) {
+    let .Some(m) = std.mem.replace(mut a.menu, Option<Menu>.None) else { return }
+    if at >= m.items.len() { return }
+    match m.items[at].does {
+        .Do { act } => a.act(act)
+        .Open { url } => if a.current() is .Some(i) { let _ = a.open_from(i, url, false) }
+        .Beside { url } => if a.current() is .Some(i) {
+            let id = a.open_from(i, url, false)
+            a.split_with(id)
+        }
+        .Copy { text } => { a.clipboard = .Some(text.clone()); a.say("Copiado") }
+        .Search { text } => {
+            let url = a.search.clone()
+            std.url.encode_component(mut url, text)
+            if a.current() is .Some(i) { let _ = a.open_from(i, url, true) }
+        }
+        .CopySelection => a.page_key('c', CTRL, .None)
+        .CutSelection => a.page_key('x', CTRL, .None)
+        .Paste => a.errands.push(.Paste)
+        .Shelve { tab, shelf } => { let (t, s) = (tab, shelf); a.shelve(t, s) }
+        .Close { tab } => { let t = tab; a.close(t) }
+    }
+}

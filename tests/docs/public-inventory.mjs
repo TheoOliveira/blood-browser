@@ -28,16 +28,16 @@ export function inventory() {
   const docs='apps/web/content/docs';
   const pages=fs.readdirSync(path.join(REPO,docs),{recursive:true}).filter(f=>f.endsWith('.mdx')).map(f=>docs+'/'+f);
   const hits=[];
-  for(const page of [...pages,'README.md','docs/examples.md']) {
+  for(const page of [...pages,'docs/ENGINE.md','docs/examples.md']) {
     const source=fs.readFileSync(path.join(REPO,page),'utf8');
     const blocks=[...source.matchAll(/^```(sh|bash|js|python)\n([\s\S]*?)^```$/gm)];
     blocks.forEach(([,lang,code],i)=>{
       for(const host of publicHosts(code)) hits.push([page,i+1,lang,host].join(':'));
     });
   }
-  // tests/docs/oneline runs the install lines, tests/docs/readme every line of the README.
+  // tests/docs/oneline runs the install lines, tests/docs/readme every line of docs/ENGINE.md.
   // packaging/npm/test and packaging/docker/test.sh run the npx and Docker lines of the install page.
-  const live=hits.filter(hit=>!/^(README\.md:.*:(example\.com|raw\.githubusercontent\.com)|.*\/install\.mdx:.*:(example\.com|raw\.githubusercontent\.com))$/.test(hit));
+  const live=hits.filter(hit=>!/^(docs\/ENGINE\.md:.*:(example\.com|raw\.githubusercontent\.com)|.*\/install\.mdx:.*:(example\.com|raw\.githubusercontent\.com))$/.test(hit));
   assert.deepEqual(live.sort(),['agent','saved-scripts'].map(name=>docs+'/'+name+'.mdx:1:sh:example.com'),
     'review public docs samples in tests/docs/live.mjs');
   const passed=JSON.parse(fs.readFileSync(path.join(examples,'passed.json'),'utf8'));

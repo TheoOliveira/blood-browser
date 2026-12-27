@@ -1,4 +1,4 @@
-"""Inside the clean container of tests/docs/readme: run the README's commands as they are written and look at what they made."""
+"""Inside the clean container of tests/docs/readme: run the commands of docs/ENGINE.md as they are written and look at what they made."""
 import json, os, re, signal, struct, subprocess, time
 from http.client import HTTPConnection
 from pathlib import Path

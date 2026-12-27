@@ -37,8 +37,8 @@ fi
 if [[ $what = all || $what = public ]]; then
   # The line itself, as an ordinary user, against a stand-in for GitHub: no token, plain curl, redirects as there.
   mkdir -p "$work/pub"; block $install 1 >"$work/pub/line.sh"
-  # The README opens with the same line.
-  awk '/^```sh$/ { on = 1; next } /^```$/ { if (on) exit } on' README.md | cmp - "$work/pub/line.sh"
+  # The engine's README opens with the same line.
+  awk '/^```sh$/ { on = 1; next } /^```$/ { if (on) exit } on' docs/ENGINE.md | cmp - "$work/pub/line.sh"
   gh release download -R context-dot-dev/blood-browser -D "$work/pub/files" -p '*'
   cp install.sh "$work/pub/files/install.sh"
   (cd "$work/pub" && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=stand-in -keyout key.pem -out cert.pem \

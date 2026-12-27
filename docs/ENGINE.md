@@ -1,4 +1,8 @@
-# [![Blood Browser by Context.dev](docs/assets/banner.png)](https://link.context.dev/blood)
+> This is the README of [Blood Browser](https://github.com/context-dot-dev/blood-browser) by Context.dev, kept here
+> because its engine draws the pages of [Seiva](../README.md), an independent fork. The installers, packages and
+> images below are the original project's.
+
+# [![Blood Browser by Context.dev](assets/banner.png)](https://link.context.dev/blood)
 
 <p align="center">
   <b>A whole browser in one 26 MB file.</b><br>
@@ -6,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="MIT License" src="https://shieldcn.dev/badge/license-MIT.svg?size=xs&amp;variant=secondary"></a>
+  <a href="../LICENSE"><img alt="MIT License" src="https://shieldcn.dev/badge/license-MIT.svg?size=xs&amp;variant=secondary"></a>
   <a href="#quickstart"><img alt="Linux and macOS" src="https://shieldcn.dev/badge/platform-Linux_%26_macOS.svg?size=xs&amp;variant=secondary"></a>
   <a href="https://blood-lang.org"><img alt="Written in Blood" src="https://shieldcn.dev/badge/written_in-Blood.svg?size=xs&amp;variant=secondary"></a>
 </p>
@@ -35,7 +39,7 @@
 blood-browser html example.com
 ```
 
-The [Windows CLI](docs/WINDOWS.md) requires AVX2. To update, run the installer again.
+The [Windows CLI](WINDOWS.md) requires AVX2. To update, run the installer again.
 
 **Linux and macOS**
 
@@ -85,7 +89,7 @@ Btw, since you're here already, mind dropping a star? [![Star on GitHub](https:/
 | HTML from 240 real pages | 8.6 pages/s | 4.7 pages/s | **1.8x faster** |
 | Size on disk | 26 MB | 273 MB | **10x less** |
 
-<sub>Headless Chromium is `chrome-headless-shell` 151. The crawl and the Puppeteer script are public scripts, used unchanged. The gap is biggest on light pages. On heavy sites it shrinks, and Chrome wins some. <a href="docs/BENCHMARKS.md">Every number, and how to run them yourself</a>.</sub>
+<sub>Headless Chromium is `chrome-headless-shell` 151. The crawl and the Puppeteer script are public scripts, used unchanged. The gap is biggest on light pages. On heavy sites it shrinks, and Chrome wins some. <a href="BENCHMARKS.md">Every number, and how to run them yourself</a>.</sub>
 
 ## Commands
 
@@ -216,15 +220,11 @@ It's early, and it's moving fast. Not there yet:
 - **Windows x64** has an experimental [native CLI build](#windows-x64). For the full CLI use WSL or Docker. Intel Macs can use Docker.
 - **It hasn't had a security audit.** Don't open pages you don't trust on a machine with secrets.
 
-[What works and what doesn't](docs/SUPPORT.md) · [How close it gets to Chrome](docs/CONFORMANCE.md)
-
-## Desktop
-
-This fork adds [a light, Arc-style desktop browser](apps/desktop/README.md) around the engine, also written in Blood.
+[What works and what doesn't](SUPPORT.md) · [How close it gets to Chrome](CONFORMANCE.md)
 
 ## Docs
 
-[Commands](apps/web/content/docs/cli.mdx) · [HTTP](apps/web/content/docs/http-api.mdx) · [Playwright](apps/web/content/docs/playwright.mdx) · [Puppeteer](apps/web/content/docs/puppeteer.mdx) · [Selenium](apps/web/content/docs/selenium.mdx) · [MCP](apps/web/content/docs/mcp.mdx) · [AI agent](apps/web/content/docs/agent.mdx) · [Scraping guide](apps/web/content/docs/guides/scraping.mdx) · [Servers](apps/web/content/docs/server.mdx) · [Troubleshooting](apps/web/content/docs/about/troubleshooting.mdx)
+[Commands](../apps/web/content/docs/cli.mdx) · [HTTP](../apps/web/content/docs/http-api.mdx) · [Playwright](../apps/web/content/docs/playwright.mdx) · [Puppeteer](../apps/web/content/docs/puppeteer.mdx) · [Selenium](../apps/web/content/docs/selenium.mdx) · [MCP](../apps/web/content/docs/mcp.mdx) · [AI agent](../apps/web/content/docs/agent.mdx) · [Scraping guide](../apps/web/content/docs/guides/scraping.mdx) · [Servers](../apps/web/content/docs/server.mdx) · [Troubleshooting](../apps/web/content/docs/about/troubleshooting.mdx)
 
 ## Build from source
 
@@ -232,9 +232,9 @@ This fork adds [a light, Arc-style desktop browser](apps/desktop/README.md) arou
 
 The release workflow cross-compiles the Windows executable on Linux with the pinned
 Blood compiler, Clang, LLD and MinGW-w64, then tests it on Windows Server 2025.
-See [build and test instructions](docs/WINDOWS.md#build-and-test).
+See [build and test instructions](WINDOWS.md#build-and-test).
 
-The [Windows release](docs/WINDOWS.md) processes multiple URLs sequentially. The worker
+The [Windows release](WINDOWS.md) processes multiple URLs sequentially. The worker
 pool, servers, MCP, agent and saved scripts still need Unix process support.
 
 ### Linux and macOS
@@ -251,12 +251,12 @@ gh repo clone context-dot-dev/blood-browser && cd blood-browser
 ./install.sh build
 ```
 
-On another system, `doctor` names the packages it needs. [How the code is laid out](docs/ARCHITECTURE.md)
+On another system, `doctor` names the packages it needs. [How the code is laid out](ARCHITECTURE.md)
 
 </details>
 
 ## License
 
-[MIT](LICENSE). Fork it, change it, make it better. Fonts and other third-party files keep [their own terms](THIRD-PARTY.md).
+[MIT](../LICENSE). Fork it, change it, make it better. Fonts and other third-party files keep [their own terms](../THIRD-PARTY.md).
 
 **Why it exists:** we're [Context.dev](https://link.context.dev/blood), and we wanted to see if our web crawler could run faster on far fewer resources. So we built it a browser.

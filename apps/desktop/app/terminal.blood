@@ -1,0 +1,215 @@
+/// Tabs that are terminals: what is on their screens, and what the user does to them.
+/// Nothing here does I/O: `shell.blood` runs the shells. The emulator is Blood's own `ui.terminal`.
+///
+/// Only the user opens a terminal. What makes a tab one is `Tab.term`, which `add_terminal` and the
+/// session file set, and never an address: no page or link can ask for it. The engine does not know
+/// these tabs exist, so nothing a page does reaches them.
+namespace seiva
+
+/// The screen of one running shell.
+pub struct Shell {
+    tab: u64
+    /// Tells this shell from an earlier one of the same tab.
+    run: u64
+    pane: ui.terminal.PaneState
+    keys: ui.terminal.InputTracker
+    /// What the shell has yet to be told.
+    input: std.bytes.Bytes
+    resized: bool = false
+    w: f32 = 0.0
+    h: f32 = 0.0
+    pt: f32 = 0.0
+}
+
+/// The letters of the terminals, measured by `main`: they are the same for all.
+@derive(Copy)
+pub struct Letters {
+    pt: f32 = 0.0
+    scale: f32 = 0.0
+    cell: ui.terminal.CellMetrics = ui.terminal.CellMetrics.default_mono()
+    bold: u8 = ui.FACE_MONO
+    italic: u8 = ui.FACE_MONO
+}
+
+pub const LETTER_PT: f32 = 13.0
+priv const SCROLLBACK: u64 = 10_000
+/// A title comes from whatever runs in the terminal, and may be anything.
+priv const TITLE_CAP: u64 = 200
+
+pub fn App.shell_of(a: App, tab: u64) -> Option<u64> { a.shells.find_index { s => s.tab == tab } }
+
+/// Whether the keyboard and the menus are for a terminal.
+pub fn App.in_terminal(a: App) -> bool { match a.current() { .Some(i) => a.tabs[i].term, .None => false } }
+
+/// A new terminal, in the folder of the one the user is in.
+pub fn App.add_terminal(mut a: App) -> u64 {
+    let cwd = match a.current() { .Some(i) => a.tabs[i].cwd.clone(), .None => "" }
+    let id = a.add("", .Today)
+    let last = a.tabs.len() - 1
+    a.tabs[last].term = true
+    a.tabs[last].cwd = cwd
+    id
+}
+
+/// How large the letters of the terminals should be. The zoom is kept as that of a site with no name.
+pub fn App.letter_pt(a: App) -> f32 {
+    for z in a.zooms { if z.host.is_empty() { return LETTER_PT * z.percent.to_f32() / 100.0 } }
+    LETTER_PT
+}
+
+/// Gives each terminal on show a shell, and its screen the size of its place in the window.
+pub fn App.sync_shells(mut a: App) {
+    let areas = a.areas()
+    let panes = a.spaces[a.space].panes.clone()
+    let focus = if a.typing() { Option<u64>.None } else { a.current() }
+    for at in 0..panes.len() {
+        let .Some(i) = a.at(panes[at]) else { continue }
+        // One that could not start waits for the user to try again.
+        if !a.tabs[i].term || !a.tabs[i].error.is_empty() { continue }
+        let (w, h, l) = (areas[at].w, areas[at].h, a.letters)
+        if a.shell_of(panes[at]) is .None {
+            let grid = l.cell.grid_for(w, h)
+            let pane = ui.terminal.PaneState.with_scrollback(grid.rows, grid.cols, .Dark, SCROLLBACK, ui.terminal.HostPlatform.current())
+            pane.set_custom_theme(ui.terminal.Theme { bg: ui.terminal.Srgb { r: 0x17, g: 0x17, b: 0x1b }, ..ui.terminal.Theme.dark() }, .Dark)
+            pane.focused = false
+            // A blinking cursor would draw the window twice a second for nothing.
+            pane.cursor_blink_enabled = false
+            let run = a.next
+            a.next += 1
+            a.shells.push(Shell { tab: panes[at], run, pane: move pane, keys: ui.terminal.InputTracker.new(), input: std.bytes.Bytes.new() })
+            a.tabs[i].life = .Live
+        }
+        let .Some(k) = a.shell_of(panes[at]) else { continue }
+        if a.shells[k].w == w && a.shells[k].h == h && a.shells[k].pt == l.pt && a.shells[k].pane.metrics.scale_factor == l.cell.scale_factor { continue }
+        a.shells[k].w = w
+        a.shells[k].h = h
+        a.shells[k].pt = l.pt
+        a.shells[k].pane.set_metrics(l.cell, l.pt)
+        a.shells[k].pane.bold_face = l.bold
+        a.shells[k].pane.italic_face = l.italic
+        a.shell_input(k, .Resize { width_pt: w, height_pt: h })
+    }
+    for k in 0..a.shells.len() {
+        let on = match focus { .Some(i) => a.tabs[i].id == a.shells[k].tab, .None => false }
+        if a.shells[k].pane.focused != on { a.shell_input(k, .Focus(on)) }
+    }
+}
+
+/// Hands the user's input to terminal `k`.
+pub fn App.shell_input(mut a: App, k: u64, input: ui.terminal.PaneInput) {
+    let acts: Vec<ui.terminal.PaneAction> = []
+    a.shells[k].pane.handle_input(input, a.now_ns, mut acts)
+    a.shell_acts(k, move acts, true)
+}
+
+/// Shows what the shell wrote.
+pub fn App.shell_wrote(mut a: App, k: u64, bytes: [u8]) {
+    let acts: Vec<ui.terminal.PaneAction> = []
+    a.shells[k].pane.feed_deferred(bytes, a.now_ns, mut acts)
+    a.shell_acts(k, move acts, false)
+}
+
+/// `by_user` tells what the user did from what a program printed: text on the screen may come from
+/// anywhere, so it neither fills the clipboard nor reads it, and opens nothing.
+priv fn App.shell_acts(mut a: App, k: u64, move acts: Vec<ui.terminal.PaneAction>, by_user: bool) {
+    for act in move acts {
+        match move act {
+            .SendBytes(b) => a.shells[k].input.push_bytes(b.view_of())
+            .ResizePty { .. } => a.shells[k].resized = true
+            .TitleChanged(title) => {
+                let .Some(i) = a.at(a.shells[k].tab) else { continue }
+                a.tabs[i].title = title[0..title.floor_char_boundary(std.num.min(title.len(), TITLE_CAP))].trim()
+            }
+            .CopyText(text) => if by_user { a.clipboard = .Some(text) }
+            .RequestPaste => if by_user { a.errands.push(.Paste) }
+            .OpenLink(to) => {
+                let .Some(i) = a.at(a.shells[k].tab) else { continue }
+                if !by_user { continue }
+                if to is .Url(url) { if url.starts_with("https://") || url.starts_with("http://") { let _ = a.open_from(i, url, true) } }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Time passing on the terminals: a held screen is let go, old lines are packed. True when one on show changed.
+pub fn App.tick_shells(mut a: App) -> bool {
+    let changed = false
+    for k in 0..a.shells.len() {
+        let acts: Vec<ui.terminal.PaneAction> = []
+        a.shells[k].pane.tick(a.now_ns, mut acts)
+        a.shell_acts(k, move acts, false)
+        if a.shells[k].pane.dirty {
+            a.shells[k].pane.dirty = false
+            if a.shows(a.shells[k].tab) { changed = true }
+        }
+    }
+    changed
+}
+
+/// How long the window may sleep before a terminal needs it, in milliseconds, up to `most`.
+pub fn App.shell_wait(a: App, most: u64) -> u64 {
+    let wait = most
+    for s in a.shells {
+        if !s.input.is_empty() { wait = std.num.min(wait, 10) }
+        let .Some(at) = s.pane.next_tick_deadline_ns(a.now_ns) else { continue }
+        wait = std.num.min(wait, if at <= a.now_ns { 1 } else { (at - a.now_ns) / 1_000_000 + 1 })
+    }
+    wait
+}
+
+/// The shell of `tab` ended by itself, and its tab goes with it.
+pub fn App.shell_ended(mut a: App, tab: u64) { a.shut(tab) }
+
+pub fn App.shell_failed(mut a: App, tab: u64, why: str) {
+    let .Some(i) = a.at(tab) else { return }
+    a.sleep(i)
+    a.tabs[i].error = why.clone()
+}
+
+/// Something still runs in the terminal the user is closing.
+pub fn App.ask_to_end(mut a: App, tab: u64, name: str) {
+    let .Some(i) = a.at(tab) else { return }
+    a.select(tab)
+    a.tabs[i].dialog = .Some(Dialog { kind: "close", text: "${if name.is_empty() { "Um programa" } else { name }} ainda está rodando aqui. Fechar mesmo assim?" })
+}
+
+/// Takes a key or typed text, when a terminal has the keyboard. `words` is what an input method wrote.
+pub fn App.shell_key(mut a: App, ev: ui.engine.HostEvent, words: str) -> bool {
+    if a.typing() { return false }
+    let .Some(i) = a.current() else { return false }
+    if !a.tabs[i].term { return false }
+    let .Some(k) = a.shell_of(a.tabs[i].id) else { return false }
+    if ev.kind == ui.engine.EV_KEY && a.shortcut(ev.a, ev.mods) { return true }
+    if ev.kind == ui.engine.EV_TEXT && ev.mods & ALT != 0 && a.shortcut(ev.b, ev.mods) { return true }
+    a.shell_event(k, ev, 0.0, 0.0, words)
+    true
+}
+
+/// The pointer over the terminal of tab `i`, in pane `at` of the window.
+pub fn App.shell_pointer(mut a: App, i: u64, at: u64, h: Hand, kind: u32, mods: u32, wheel: i32 = 0) {
+    let .Some(k) = a.shell_of(a.tabs[i].id) else { return }
+    let r = a.areas()[at]
+    let (x, y) = (h.x - r.x, h.y - r.y)
+    let (p, q) = if kind == ui.engine.EV_SCROLL { (0i32, wheel) } else { ((x * 16.0).to_i32(), (y * 16.0).to_i32()) }
+    a.shell_event(k, ui.engine.HostEvent { kind, mods, a: p, b: q, t_ns: a.now_ns }, x, y, "")
+    a.link = a.shells.len() > k && a.shells[k].pane.hover is .Some(_)
+}
+
+priv fn App.shell_event(mut a: App, k: u64, ev: ui.engine.HostEvent, x: f32, y: f32, words: str) {
+    let about = ui.terminal.InputContext { overlay_open: !(a.shells[k].pane.overlay is .None), has_selection: a.shells[k].pane.selection is .Some(_) }
+    let (cell, size) = (a.shells[k].pane.metrics, a.shells[k].pane.term.size())
+    if ui.terminal.translate_host_event(ev, cell, size, x, y, about, words, mut a.shells[k].keys) is .Some(input) { a.shell_input(k, input) }
+}
+
+/// The menu of the right button over the terminal of tab `i`.
+pub fn App.shell_menu(mut a: App, i: u64) {
+    let .Some(k) = a.shell_of(a.tabs[i].id) else { return }
+    let items: Vec<Item> = []
+    if a.shells[k].pane.selection is .Some(_) { items.push(Item { label: "Copiar", does: .CopySelection }) }
+    items.push(Item { label: "Colar", does: .Paste })
+    items.push(Item { label: "Buscar no terminal", does: .Do { act: .Find } })
+    items.push(Item { label: "Novo terminal", does: .Do { act: .Terminal } })
+    items.push(Item { label: "Novo terminal ao lado", does: .Do { act: .TerminalBeside } })
+    a.show_menu(move items)
+}

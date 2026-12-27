@@ -185,7 +185,7 @@ pub fn App.on_permit(a: App, h: Hand) -> bool {
 pub fn App.site_menu(mut a: App) {
     let .Some(i) = a.current() else { return }
     let origin = origin_of(a.tabs[i].url)
-    if origin.is_empty() { a.say("Esta página não é um site"); return }
+    if origin.is_empty() { a.say(if a.tabs[i].term { "Isto é um terminal, não um site" } else { "Esta página não é um site" }); return }
     let secret = a.tabs[i].secret
     let items: Vec<Item> = []
     if a.tabs[i].error.is_empty() {

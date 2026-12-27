@@ -24,6 +24,7 @@ pub fn App.seek(mut a: App, by: i64) {
 
 pub fn App.open_find(mut a: App) {
     let .Some(i) = a.current() else { return }
+    if a.tabs[i].term { if a.shell_of(a.tabs[i].id) is .Some(k) { a.shell_input(k, .OpenFind) }; return }
     if !(a.tabs[i].life is .Live) || a.find is .Some(_) { return }
     a.find = .Some(Find { tab: a.tabs[i].id })
 }
@@ -35,7 +36,7 @@ pub fn App.close_find(mut a: App) {
 
 pub fn App.save_pdf(mut a: App) {
     let .Some(i) = a.current() else { return }
-    if !(a.tabs[i].life is .Live) { return }
+    if !(a.tabs[i].life is .Live) || a.tabs[i].term { return }
     a.say("Gerando o PDF…")
     a.tell(i, .Pdf, "Page.printToPDF", "{\"printBackground\":true,\"preferCSSPageSize\":true}")
 }
@@ -61,6 +62,7 @@ pub fn App.context(mut a: App, h: Hand, mods: u32) {
     let .Some(i) = a.at(a.spaces[s].panes[k]) else { return }
     a.menu_x = h.x
     a.menu_y = h.y
+    if a.tabs[i].term { a.shell_menu(i); return }
     let (x, y) = a.on_page(h, k)
     let place = point(a, h, k)
     a.eval(i, .Nothing, "(()=>{const K=Symbol.for('seiva.menu');if(!window[K]){window[K]={};addEventListener('contextmenu',e=>{window[K].own=e.defaultPrevented})}window[K].own=false})()")
@@ -137,7 +139,7 @@ pub fn App.tab_menu(mut a: App, id: u64, h: Hand) {
         if !(a.tabs[i].shelf is .Favorite) { items.push(Item { label: "Pôr nos favoritos", does: .Shelve { tab: id, shelf: .Favorite } }) }
         if !(a.tabs[i].shelf is .Today) { items.push(Item { label: "Soltar para as abas de hoje", does: .Shelve { tab: id, shelf: .Today } }) }
     }
-    items.push(Item { label: "Copiar endereço", does: .Copy { text: a.tabs[i].url.clone() } })
+    if !a.tabs[i].term { items.push(Item { label: "Copiar endereço", does: .Copy { text: a.tabs[i].url.clone() } }) }
     items.push(Item { label: "Fechar", does: .Close { tab: id } })
     a.show_menu(move items)
 }

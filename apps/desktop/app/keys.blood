@@ -15,6 +15,7 @@ pub fn shortcuts() -> Vec<Shortcut> {
         Shortcut { act: .CloseTab, name: "close-tab", label: "Fechar a aba", key: 'w', mods: c }
         Shortcut { act: .Reopen, name: "reopen", label: "Reabrir a última aba fechada", key: 't', mods: cs }
         Shortcut { act: .Secret, name: "private", label: "Nova aba privada", key: 'p', mods: cs }
+        Shortcut { act: .Terminal, name: "terminal", label: "Novo terminal", key: ui.engine.HOST_KEY_ENTER, mods: cs }
         Shortcut { act: .NextTab, name: "next-tab", label: "Próxima aba", key: 9, mods: c }
         Shortcut { act: .LastTab, name: "previous-tab", label: "Aba anterior", key: 9, mods: cs }
         Shortcut { act: .Pin, name: "pin", label: "Fixar ou soltar a aba", key: 'd', mods: c }
@@ -63,11 +64,33 @@ pub fn App.act_for(a: App, key: i32, mods: u32) -> Option<Act> {
     spare(key, mods)
 }
 
+/// What a key does with a terminal on show, or nothing when it is for the shell. Ctrl with a letter means
+/// something there, so the window's shortcuts of that kind take Shift as well.
+pub fn App.act_in_shell(a: App, key: i32, mods: u32) -> Option<Act> {
+    let k = if key >= 'A' && key <= 'Z' { key + 32 } else if key == '|' { 92 } else if key == '{' { '[' } else if key == '}' { ']' } else { key }
+    let control = (k >= 'a' && k <= 'z') || k == '[' || k == ']' || k == 92 || k == '/' || k == '_' || k == '@' || k == 32
+    if mods == CTRL { return if control { .None } else { a.act_for(key, mods) } }
+    if mods == CTRL | SHIFT {
+        // Copying and pasting, as in any terminal.
+        if k == 'c' || k == 'v' { return .None }
+        if control {
+            match a.act_for(k, CTRL) {
+                .None | .Some(.Back) | .Some(.Forward) | .Some(.Reload) | .Some(.Pdf) | .Some(.CopyUrl) => {}
+                .Some(act) => return .Some(act)
+            }
+        }
+        return a.act_for(k, mods)
+    }
+    // Alt and the F keys are of the programs in it, but for what the user chose.
+    let act = a.act_for(k, mods)
+    if act == .Some(.Fullscreen) || (a.keys.any { b => b.key == k && b.mods == mods }) { act } else { .None }
+}
+
 /// Why a key cannot be a shortcut, or nothing when it can.
 priv fn unfit(key: i32, mods: u32) -> str {
     let function = key >= ui.engine.HOST_KEY_F1 && key <= ui.engine.HOST_KEY_F12
     if !function && mods & (CTRL | ALT) == 0 { return "Use Ctrl, Alt ou uma tecla F" }
-    if key == 27 || key == 13 || key == 127 { return "Esta tecla já tem função na janela" }
+    if key == 27 || key == 127 || (key == ui.engine.HOST_KEY_ENTER && mods & CTRL == 0) { return "Esta tecla já tem função na janela" }
     if key >= '1' && key <= '9' && (mods == CTRL || mods == ALT) { return "Os números escolhem abas e espaços" }
     if mods == CTRL && (key == 'c' || key == 'v' || key == 'x' || key == 'a' || key == 'z' || key == 'q') { return "Este atalho é do sistema" }
     ""
@@ -127,6 +150,7 @@ pub fn Binding.show(b: Binding) -> str {
     if b.mods & SUPER != 0 { s = "${s}Super+" }
     let key = match b.key {
         9 => "Tab"
+        ui.engine.HOST_KEY_ENTER => "Enter"
         32 => "Espaço"
         63232 => "↑"
         63233 => "↓"

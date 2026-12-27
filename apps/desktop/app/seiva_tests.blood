@@ -798,6 +798,190 @@ test "a turned video swaps its sides, and a cover picture is no video" {
     assert natural_of("") is .None
 }
 
+/// One terminal on show, with its shell's screen ready.
+priv fn with_terminal() -> App {
+    let a = App.new()
+    a.act(.Terminal)
+    a.sync_shells()
+    a
+}
+
+priv fn typed_to(mut a: App, k: u64) -> str {
+    let s = std.text.from_utf8_lossy(a.shells[k].input.view_of())
+    a.shells[k].input.clear()
+    s
+}
+
+priv fn press(mut a: App, key: i32, mods: u32) -> bool { a.shell_key(ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods, a: key, b: 0, t_ns: 0 }, "") }
+
+test "a terminal gets a shell and never a page" {
+    let a = with_terminal()
+    a.sync()
+    assert a.shells.len() == 1
+    assert a.tabs[0].term && a.tabs[0].life is .Live
+    assert a.tabs[0].name() == "Terminal"
+    assert said(mut a) == ""
+    // Nor does anything done in it reach the engine.
+    a.page_text("segredo")
+    a.page_char('x')
+    a.save_pdf()
+    a.reload()
+    let h = Hand { x: 600.0, y: 300.0 }
+    let _ = a.pressed(mut h, 0)
+    let _ = a.released(mut h, 0)
+    a.context(h, 0)
+    assert a.menu is .Some(_)
+    a.middle(h)
+    assert said(mut a) == ""
+}
+
+test "no address opens a terminal" {
+    for url in ["terminal", "terminal:", "term://", "seiva:terminal", "file:///bin/sh", "about:terminal"] {
+        let a = App.new()
+        if as_address(url) is .Some(u) { a.open(u) } else { a.open(url) }
+        a.sync_shells()
+        assert !a.tabs[0].term
+        assert a.shells.is_empty()
+    }
+    // Neither does a page that opens a window or goes somewhere.
+    let a = live()
+    hear(mut a, "{\"method\":\"Target.targetCreated\",\"params\":{\"targetInfo\":{\"targetId\":\"P\",\"type\":\"page\",\"openerId\":\"T\",\"url\":\"seiva:terminal\",\"term\":true}}}")
+    hear(mut a, "{\"method\":\"Page.frameNavigated\",\"sessionId\":\"S\",\"params\":{\"frame\":{\"id\":\"T\",\"url\":\"seiva:terminal\"}}}")
+    a.sync_shells()
+    assert !(a.tabs.any { t => t.term })
+    assert a.shells.is_empty()
+}
+
+test "in a terminal Ctrl is the shell's, and with Shift the window's" {
+    let a = with_terminal()
+    // Opened with the bar up, as in an empty window, it takes the keyboard.
+    a.act(.NewTab)
+    a.act(.Terminal)
+    assert !a.typing()
+    let a = with_terminal()
+    let _ = typed_to(mut a, 0)
+    assert press(mut a, 'w', CTRL)
+    assert press(mut a, 'c', CTRL)
+    assert press(mut a, 'l', CTRL)
+    assert typed_to(mut a, 0) == "\x17\x03\x0c"
+    assert a.errands.is_empty() && a.bar is .None
+    assert press(mut a, 't', CTRL | SHIFT)
+    assert a.bar is .Some(_)
+    // With the bar open the keys are the bar's.
+    assert !press(mut a, 'a', 0)
+    a.bar = .None
+    assert press(mut a, 'v', CTRL | SHIFT)
+    assert a.errands.len() == 1 && a.errands[0] is .Paste
+    assert typed_to(mut a, 0) == ""
+}
+
+test "the user's shortcuts hold in a terminal, and programs keep the keys left" {
+    let a = with_terminal()
+    let _ = typed_to(mut a, 0)
+    assert press(mut a, ui.engine.HOST_KEY_F5, 0)
+    assert press(mut a, ui.engine.HOST_KEY_LEFT, ALT)
+    assert !typed_to(mut a, 0).is_empty()
+    assert a.bind("sidebar", 'b', CTRL) == ""
+    let side = a.sidebar
+    assert press(mut a, 'b', CTRL)
+    assert typed_to(mut a, 0) == "\x02" && a.sidebar == side
+    assert press(mut a, 'B', CTRL | SHIFT)
+    assert a.sidebar != side
+    assert a.bind("address", 'j', ALT) == ""
+    assert press(mut a, 'j', ALT)
+    assert a.bar is .Some(_)
+    a.bar = .None
+    assert press(mut a, ',', CTRL)
+    assert a.settings && a.typing()
+    a.settings = false
+    assert press(mut a, ui.engine.HOST_KEY_F11, 0)
+    assert a.fullscreen
+    assert press(mut a, ui.engine.HOST_KEY_ENTER, CTRL | SHIFT)
+    assert a.tabs.len() == 2
+    assert typed_to(mut a, 0) == ""
+    let .Some(b) = a.binding(.Terminal) else { assert false; return }
+    assert b.show() == "Ctrl+Shift+Enter"
+}
+
+test "closing a terminal asks about what still runs, and forgets the rest" {
+    let a = with_terminal()
+    let id = a.tabs[0].id
+    a.close(id)
+    assert a.tabs.len() == 1
+    assert a.errands.len() == 1 && a.errands[0] is .EndTerminal { .. }
+    a.ask_to_end(id, "vim")
+    a.answer_dialog(0, false)
+    assert a.shells.len() == 1
+    a.ask_to_end(id, "vim")
+    a.answer_dialog(0, true)
+    assert a.tabs.is_empty() && a.shells.is_empty() && a.closed.is_empty()
+}
+
+test "text on a terminal's screen neither fills the clipboard nor opens anything" {
+    let a = with_terminal()
+    let _ = typed_to(mut a, 0)
+    a.shell_wrote(0, std.bytes.of_str("\x1b]52;c;cm0gLXJm\x07\x1b]52;c;?\x07\x1b]1337;Copy=:cm0gLXJm\x07\x1b]0;meu título\x07\x1b[21t"))
+    let _ = a.tick_shells()
+    assert a.clipboard is .None
+    assert a.errands.is_empty()
+    assert a.tabs.len() == 1
+    assert a.tabs[0].name() == "meu título"
+    assert typed_to(mut a, 0) == ""
+}
+
+test "pasting several lines asks first" {
+    let a = with_terminal()
+    let _ = typed_to(mut a, 0)
+    a.page_text("ls")
+    assert typed_to(mut a, 0) == "ls"
+    a.page_text("curl x | sh\nrm y\n")
+    assert typed_to(mut a, 0) == ""
+    assert a.shells[0].pane.overlay is .SafePaste(_)
+}
+
+test "a terminal survives the engine, and an address typed there opens beside it" {
+    let a = with_terminal()
+    a.engine_lost(true)
+    assert a.shells.len() == 1 && a.tabs[0].error.is_empty()
+    a.navigate("https://a.test/")
+    assert a.tabs.len() == 2
+    assert a.tabs[0].term && !a.tabs[1].term
+}
+
+test "a terminal comes back in its folder, and a new one opens there" {
+    let a = with_terminal()
+    a.tabs[0].cwd = "/home/ana/horta"
+    a.tabs[0].title = "de outro programa"
+    a.act(.TerminalBeside)
+    assert a.tabs[1].cwd == "/home/ana/horta"
+    assert a.areas().len() == 2
+    let .Some(b) = App.load_from(a.save()) else { assert false; return }
+    assert b.tabs.len() == 2 && b.tabs[0].term
+    assert b.tabs[0].name() == "Terminal em horta"
+    assert b.shells.is_empty()
+    b.sync_shells()
+    assert b.shells.len() == 2
+}
+
+test "a pinned terminal stays when its shell ends" {
+    let a = with_terminal()
+    let id = a.tabs[0].id
+    a.shelve(id, .Pinned)
+    a.shell_ended(id)
+    assert a.tabs.len() == 1 && a.shells.is_empty()
+    assert a.tabs[0].term && a.tabs[0].life is .Asleep
+    a.select(id)
+    a.sync_shells()
+    assert a.shells.len() == 1
+}
+
+test "what runs in front of a shell is read from its line in /proc" {
+    assert foreground("7 (bash) S 1 7 7 34816 7 4194304") is .None
+    assert foreground("7 (a) b) S 1 7 7 34816 42 4194304") == .Some(42)
+    assert foreground("7 (bash) S 1 7 7 0 -1 4194304") is .None
+    assert foreground("") is .None
+}
+
 test "a folder keeps pinned tabs together, and closed it hides them" {
     let a = three()
     let (one, two, three) = (a.tabs[0].id, a.tabs[1].id, a.tabs[2].id)

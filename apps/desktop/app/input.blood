@@ -57,6 +57,11 @@ pub fn App.shortcut(mut a: App, key: i32, mods: u32) -> bool {
         return false
     }
     if m == SHIFT && key == ui.engine.HOST_KEY_ENTER && a.bar is .None && a.find is .Some(_) { a.seek(-1); return true }
+    if a.in_terminal() && !a.typing() {
+        if a.act_in_shell(key, m) is .Some(act) { a.act(act); return true }
+        // The numbers still pick tabs and spaces. The rest is the shell's.
+        if (m != ALT && m != CTRL) || key < '1' || key > '9' { return false }
+    }
     // Keys that type nothing work in the middle of a text too.
     if m == 0 && key >= ui.engine.HOST_KEY_F1 && key <= ui.engine.HOST_KEY_F12 {
         if a.act_for(key, m) is .Some(act) { a.act(act); return true }
@@ -133,6 +138,7 @@ pub fn App.pointer_moved(mut a: App, mut h: Hand, mods: u32, flush: bool) {
     h.moved_ns = a.now_ns
     let .Some(k) = a.under(h) else { a.link = false; return }
     let .Some(i) = a.at(a.spaces[a.space].panes[k]) else { return }
+    if a.tabs[i].term { a.shell_pointer(i, k, h, ui.engine.EV_MOVE, mods); return }
     let down = h.held is .Some(_)
     let held: u32 = if down { 1 } else { 0 }
     a.tell(i, .Nothing, "Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",${point(a, h, k)},\"button\":\"${if down { "left" } else { "none" }}\",\"buttons\":$held,\"modifiers\":${bits(mods)}}")
@@ -159,6 +165,7 @@ pub fn App.pressed(mut a: App, mut h: Hand, mods: u32) -> bool {
     h.click_x = h.x
     h.click_y = h.y
     h.held = .Some(id)
+    if a.tabs[i].term { a.shell_pointer(i, k, h, ui.engine.EV_DOWN, mods); return true }
     a.tell(i, .Nothing, "Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",${point(a, h, k)},\"button\":\"left\",\"buttons\":1,\"clickCount\":${h.clicks},\"modifiers\":${bits(mods)}}")
     true
 }
@@ -170,7 +177,18 @@ pub fn App.released(mut a: App, mut h: Hand, mods: u32) -> bool {
     h.held = .None
     let .Some(k) = pane else { return true }
     let .Some(i) = a.at(id) else { return true }
+    if a.tabs[i].term { a.shell_pointer(i, k, h, ui.engine.EV_UP, mods); return true }
     a.tell(i, .Nothing, "Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",${point(a, h, k)},\"button\":\"left\",\"buttons\":0,\"clickCount\":${h.clicks},\"modifiers\":${bits(mods)}}")
+    true
+}
+
+/// The wheel over a terminal, which counts in lines. False when there is none under the pointer.
+pub fn App.shell_wheeled(mut a: App, h: Hand, wheel: i32, mods: u32) -> bool {
+    if mods & CTRL != 0 { return false }
+    let .Some(k) = a.under(h) else { return false }
+    let .Some(i) = a.at(a.spaces[a.space].panes[k]) else { return false }
+    if !a.tabs[i].term { return false }
+    a.shell_pointer(i, k, h, ui.engine.EV_SCROLL, mods, wheel)
     true
 }
 
@@ -212,6 +230,7 @@ priv fn named(key: i32) -> Option<Named> {
 /// A key without a character, or a letter with Ctrl or Alt, for the page.
 pub fn App.page_key(mut a: App, key: i32, mods: u32, paste: Option<str>) {
     let .Some(i) = a.current() else { return }
+    if a.tabs[i].term { if a.shell_of(a.tabs[i].id) is .Some(k) { a.shell_input(k, .Copy) }; return }
     if mods & (CTRL | SHIFT | ALT) == CTRL {
         match key {
             'c' => { a.eval(i, .Copy, SELECTED); return }
@@ -257,6 +276,7 @@ pub fn App.page_char(mut a: App, c: u32) {
 /// Pasted text, or a whole word from an input method.
 pub fn App.page_text(mut a: App, text: str) {
     let .Some(i) = a.current() else { return }
+    if a.tabs[i].term { if a.shell_of(a.tabs[i].id) is .Some(k) { a.shell_input(k, .Paste(text.clone())) }; return }
     let q = quoted(text)
     a.tabs[i].touched = true
     a.tell(i, .Nothing, "Input.insertText", "{\"text\":$q}")

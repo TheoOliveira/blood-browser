@@ -28,9 +28,9 @@ pub fn App.ask(mut a: App, want: Want, tab: u64, session: str, method: str, para
     a.out.push_byte(0)
 }
 
-/// Asks the page of tab `i`, if there is one.
+/// Asks the page of tab `i`, if there is one. What the user does in a terminal never gets this far.
 pub fn App.tell(mut a: App, i: u64, want: Want, method: str, params: str) {
-    if !(a.tabs[i].life is .Live) { return }
+    if !(a.tabs[i].life is .Live) || a.tabs[i].term { return }
     let session = a.tabs[i].session.clone()
     let id = a.tabs[i].id
     a.ask(want, id, session, method, params)
@@ -59,6 +59,7 @@ pub fn App.sync(mut a: App) {
         a.ask(.Nothing, 0, "", "Target.disposeBrowserContext", "{\"browserContextId\":\"$c\"}")
     }
     for i in 0..a.tabs.len() {
+        if a.tabs[i].term { continue }
         let id = a.tabs[i].id
         let pane = panes.find_index { p => p == id }
         let .Some(at) = pane else {
@@ -100,7 +101,7 @@ pub fn App.sync(mut a: App) {
     }
 }
 
-/// Ends the page of tab `i` and keeps its address.
+/// Ends the page of tab `i` and keeps its address, or the shell of a terminal and its folder.
 pub fn App.sleep(mut a: App, i: u64) {
     let target = std.mem.replace(mut a.tabs[i].target, "")
     if !target.is_empty() { a.ask(.Nothing, 0, "", "Target.closeTarget", "{\"targetId\":\"$target\"}") }
@@ -111,13 +112,16 @@ priv fn App.reset(mut a: App, i: u64) {
     let t = std.mem.replace(mut a.tabs[i], Tab { id: 0, url: "" })
     if t.shot is .Some(s) { a.stale.push(s.image) }
     a.drop_videos(t.id)
-    let Tab { id, url, title, shelf, space, seen_ns, secret, folder, .. } = move t
-    a.tabs[i] = Tab { id, url, title, shelf, space, seen_ns, secret, folder }
+    let Tab { id, url, title, shelf, space, seen_ns, secret, folder, term, cwd, .. } = move t
+    if term { a.shells.retain { s => s.tab != id }; title = "" }
+    a.tabs[i] = Tab { id, url, title, shelf, space, seen_ns, secret, folder, term, cwd }
 }
 
 /// Sends the focused tab to `url`.
 pub fn App.navigate(mut a: App, url: str) {
     let .Some(i) = a.current() else { a.open(url); return }
+    // A terminal stays one: the page goes in a tab of its own.
+    if a.tabs[i].term { let _ = a.open_from(i, url, true); return }
     let old = if a.tabs[i].error.is_empty() { a.tabs[i].url.clone() } else { a.tabs[i].beneath.clone() }
     a.tabs[i].before = if a.tabs[i].life is .Live && old != "about:blank" { old } else { "" }
     a.tabs[i].url = url.clone()
@@ -137,6 +141,7 @@ priv fn App.load(mut a: App, i: u64) {
 }
 
 pub fn App.reload(mut a: App) {
+    if a.in_terminal() { if a.current() is .Some(i) { a.tabs[i].error = "" }; return }
     if a.lost { a.errands.push(.Restart); return }
     let .Some(i) = a.current() else { return }
     if a.tabs[i].error.is_empty() { a.tell(i, .Nothing, "Page.reload", "{}") } else {
@@ -174,6 +179,7 @@ pub fn App.answer_dialog(mut a: App, i: u64, accept: bool) {
     if a.tabs[i].dialog is .None { return }
     let reply = match a.tabs[i].dialog { .Some(d) => quoted(d.reply), .None => "\"\"" }
     a.tabs[i].dialog = .None
+    if a.tabs[i].term { if accept { let id = a.tabs[i].id; a.shut(id) }; return }
     a.tell(i, .Nothing, "Page.handleJavaScriptDialog", "{\"accept\":$accept,\"promptText\":$reply}")
 }
 
@@ -588,7 +594,7 @@ priv fn App.settled(mut a: App, i: u64) {
 pub fn App.revived(mut a: App) {
     a.lost = false
     a.out.clear()
-    for i in 0..a.tabs.len() { a.tabs[i].error = "" }
+    for i in 0..a.tabs.len() { if !a.tabs[i].term { a.tabs[i].error = "" } }
     a.hello()
     if !a.downloads.is_empty() { let d = a.downloads.clone(); a.downloads_to(d) }
 }
@@ -611,6 +617,8 @@ pub fn App.engine_lost(mut a: App, heard: bool) {
     a.find = .None
     for d in mut a.fetching { if d.state is .Running { d.state = .Stopped } }
     for i in 0..a.tabs.len() {
+        // The terminals do without the engine.
+        if a.tabs[i].term { continue }
         a.tabs[i].target = ""
         a.reset(i)
         a.tabs[i].error = if heard { "O motor do navegador parou. Tente de novo para abri-lo outra vez." } else { "O motor não iniciou. Veja se o Seiva já está aberto em outra janela." }

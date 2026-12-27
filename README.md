@@ -140,6 +140,8 @@ Se `seiva` não for encontrado, ponha `~/.local/bin` no seu `PATH`. Com o Seiva 
 | Janela | |
 | --- | --- |
 | <kbd>Ctrl</kbd> <kbd>S</kbd> | mostrar ou esconder a barra lateral |
+| <kbd>F11</kbd> | tela cheia |
+| <kbd>Ctrl</kbd> <kbd>,</kbd> | ajustes, onde quase todos estes atalhos podem ser trocados |
 | <kbd>Ctrl</kbd> <kbd>\\</kbd> | dividir a tela |
 | <kbd>Alt</kbd> <kbd>1</kbd> … <kbd>9</kbd> | trocar de espaço |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>N</kbd> | novo espaço |

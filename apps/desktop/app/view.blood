@@ -3,7 +3,8 @@ namespace seiva
 
 @derive(Copy, Eq)
 pub enum Act { NewTab, Address, Back, Forward, Reload, Stop, Sidebar, Split, AddSpace, Rename, Recolor, CloseBar, Accept, Refuse
-    Find, FindNext, FindBack, CloseFind, CloseMenu, Pdf, Elsewhere, Downloads, Secret, RemoveSpace, ClearHistory, ClearCookies, Trust, Blocking, Site, Certificate, CloseSheet, NewFolder, Narrow, Marks, ImportMarks, ChooseMarks, ClearMarks, Engine { at: u64 } }
+    Find, FindNext, FindBack, CloseFind, CloseMenu, Pdf, Elsewhere, Downloads, Secret, RemoveSpace, ClearHistory, ClearCookies, Trust, Blocking, Site, Certificate, CloseSheet, NewFolder, Narrow, Settings, CloseSettings, Fullscreen, KeysBack,
+    CloseTab, Pin, Favorite, ZoomIn, ZoomOut, ZoomBack, NextTab, LastTab, Reopen, CopyUrl, Marks, ImportMarks, ChooseMarks, ClearMarks, Engine { at: u64 } }
 
 pub enum Msg {
     Do { act: Act }
@@ -16,6 +17,10 @@ pub enum Msg {
     Named { name: str }
     Fold { folder: u64 }
     FolderNamed { name: str }
+    /// Does `act` when it comes twice in a row.
+    Sure { act: Act }
+    /// The next key pressed is to do `act`.
+    Catch { act: Act }
     Widen { kind: ui.DragKind, x: f32 }
     Replied { text: str }
     Sought { text: str }
@@ -243,12 +248,13 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: bg }) { mut v =>
         if a.full() is .Some(k) { filling(a, k, mut v, p) }
         else { v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            if a.sidebar { sidebar(a, mut v); edge(a, mut v) } else { v.spacer("edge", .Fixed { pt: MARGIN }, .Fixed { pt: 1.0 }) }
+            if a.sidebar { sidebar(a, mut v); edge(a, mut v) } else { v.spacer("edge", .Fixed { pt: a.margin() }, .Fixed { pt: 1.0 }) }
             pages(a, mut v, p)
         } }
         if a.drag is .Some(d) { if d.moving { drag_view(a, d, mut v, p) } }
         if a.menu is .Some(m) { menu_view(m, mut v) }
         if a.explaining() is .Some(i) { sheet_view(a.tabs[i], mut v, p) }
+        if a.settings { settings_view(a, mut v, p) }
         if a.bar is .Some(b) { bar_view(a, b, mut v, p) }
         if !a.toast.is_empty() { toast(a, mut v) }
     }
@@ -321,7 +327,7 @@ priv fn edge(a: App, mut v: ui.View<Msg>) {
 }
 
 pub fn App.on_edge(a: App, h: Hand) -> bool {
-    a.sidebar && a.bar is .None && a.menu is .None && a.explaining() is .None && !a.dragging() && h.x >= a.side() - EDGE && h.x < a.side()
+    a.sidebar && !a.settings && a.bar is .None && a.menu is .None && a.explaining() is .None && !a.dragging() && h.x >= a.side() - EDGE && h.x < a.side()
 }
 
 priv fn folder_view(a: App, mut v: ui.View<Msg>, f: Folder) {
@@ -456,7 +462,7 @@ priv fn pages(a: App, mut v: ui.View<Msg>, p: Palette) {
     let areas = a.areas()
     let panes = a.spaces[a.space].panes
     if panes.is_empty() { nothing(a, mut v, areas[0]); return }
-    v.row("pages", ui.Box { w: .Fill, h: .Fill, gap: MARGIN, pad: ui.Insets.xy(0.0, MARGIN) }) { mut v =>
+    v.row("pages", ui.Box { w: .Fill, h: .Fill, gap: MARGIN, pad: ui.Insets.xy(0.0, a.margin()) }) { mut v =>
         for k in 0..panes.len() {
             let .Some(i) = a.at(panes[k]) else { continue }
             page(a, a.tabs[i], areas[k], panes.len() > 1 && k == a.spaces[a.space].focus, mut v, p)
@@ -471,8 +477,8 @@ priv fn filling(a: App, k: u64, mut v: ui.View<Msg>, p: Palette) {
 }
 
 priv fn page(a: App, t: Tab, r: Area, ring: bool, mut v: ui.View<Msg>, p: Palette) {
-    let round: f32 = if t.full != 0 && a.full() is .Some(_) { 0.0 } else { 10.0 }
     let blank = t.shot is .None || !t.error.is_empty()
+    let round: f32 = if a.margin() > 0.0 && a.full() is .None { 10.0 } else { 0.0 }
     let st = v.style(ui.Style {
         radius: round
         clip_children: true
@@ -880,6 +886,8 @@ pub fn on(mut a: App, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             }
         }
         .Named { name } => { let s = a.space; a.spaces[s].name = name; a.unsaved = true }
+        .Catch { act } => { a.unsure = .None; a.catching = .Some(act) }
+        .Sure { act } => a.sure(act)
         .Fold { folder } => a.fold(folder)
         .FolderNamed { name } => a.name_folder(name)
         .Widen { kind, x } => match kind {
@@ -904,7 +912,7 @@ pub fn App.act(mut a: App, act: Act) {
         .Forward => a.go(true)
         .Reload => a.reload()
         .Stop => a.stop()
-        .Sidebar => { a.sidebar = !a.sidebar; a.unsaved = true }
+        .Sidebar => { a.end_names(); a.sidebar = !a.sidebar; a.unsaved = true }
         .Split => a.toggle_split()
         .AddSpace => a.add_space()
         .Rename => a.renaming = true
@@ -922,6 +930,23 @@ pub fn App.act(mut a: App, act: Act) {
         .Trust => a.trust()
         .Site => a.site_menu()
         .Certificate => a.explain()
+        .Settings => { a.bar = .None; a.sheet = .None; a.unsure = .None; a.settings = !a.settings }
+        .CloseSettings => { a.settings = false; a.catching = .None }
+        .KeysBack => { a.keys.clear(); a.unsaved = true }
+        .Fullscreen => {
+            a.set_fullscreen(!a.fullscreen)
+            if a.fullscreen { if a.binding(.Fullscreen) is .Some(b) { a.say("${b.show()} sai da tela cheia") } }
+        }
+        .CloseTab => if a.current() is .Some(i) { let id = a.tabs[i].id; a.close(id) }
+        .Pin => if a.current() is .Some(i) { let id = a.tabs[i].id; a.shelve(id, .Pinned) }
+        .Favorite => if a.current() is .Some(i) { let id = a.tabs[i].id; a.shelve(id, .Favorite) }
+        .ZoomIn => a.zoom(1)
+        .ZoomOut => a.zoom(-1)
+        .ZoomBack => a.zoom(0)
+        .NextTab => a.step(1)
+        .LastTab => a.step(-1)
+        .Reopen => a.reopen()
+        .CopyUrl => if a.current() is .Some(i) { a.clipboard = .Some(a.tabs[i].url.clone()); a.say("URL copiada") }
         .CloseSheet => a.sheet = .None
         .NewFolder => a.new_folder(0)
         .Narrow => { a.widen(SIDEBAR_W); a.sidebar = true }

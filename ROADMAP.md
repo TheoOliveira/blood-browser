@@ -32,7 +32,7 @@ quando foi visto funcionando.
 - [x] Bloqueio de anúncios e rastreadores conhecidos, com exceção por site
 - [ ] Listas de bloqueio atualizáveis (EasyList)
 - [ ] Senhas: ler do cofre do sistema (Secret Service, Keychain)
-- [ ] Tela de ajustes, atalhos configuráveis e tela cheia
+- [x] Tela de ajustes, atalhos configuráveis e tela cheia da janela
 
 ## 2. O motor
 
@@ -67,5 +67,5 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 ## A seguir
 
 1. Vídeo: testar o YouTube em um computador comum, e os próximos passos do [estudo](apps/desktop/docs/video.md)
-2. Tela cheia, tela de ajustes e atalhos configuráveis
-3. Importar o histórico do Chrome e do Firefox
+2. Importar o histórico do Chrome e do Firefox
+3. Listas de bloqueio atualizáveis (EasyList)

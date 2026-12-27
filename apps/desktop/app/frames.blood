@@ -179,6 +179,16 @@ pub fn App.full(a: App) -> Option<u64> {
     .Some(a.spaces[a.space].focus)
 }
 
+/// The user or a page wants the whole screen.
+pub fn App.wants_screen(a: App) -> bool { a.fullscreen || a.full() is .Some(_) }
+
+/// The desktop gave the window the screen, or took it back, without being asked.
+pub fn App.screen_given(mut a: App, on: bool) {
+    if on { if !a.wants_screen() { a.set_fullscreen(true) }; return }
+    if a.full() is .Some(_) { if a.current() is .Some(i) { a.leave_full(i) } }
+    a.set_fullscreen(false)
+}
+
 /// Whether a video of `world` lies behind what fills the screen: that is another frame, not around its own.
 pub fn App.behind(a: App, i: u64, world: u64) -> bool {
     let top = a.inner_of(i, a.tabs[i].full)

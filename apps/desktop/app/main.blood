@@ -178,9 +178,37 @@ priv fn import_marks(mut a: App) needs { std.sys.Fs, std.sys.Env } {
             found.append_move(move some)
         }
     }
+    a.imported(found, listed(from))
+}
+
+/// `Chrome, Brave e Firefox`.
+priv fn listed(from: Vec<str>) -> str {
     let names = ""
     for i in 0..from.len() { names = if i == 0 { from[i].clone() } else if i + 1 == from.len() { "$names e ${from[i]}" } else { "$names, ${from[i]}" } }
-    a.imported(found, names)
+    names
+}
+
+/// The history of every browser found here. One that is open may hold back its last pages.
+priv fn import_past(mut a: App) needs { std.sys.Fs, std.sys.Env } {
+    let home = env("HOME")
+    let places: Vec<(str, str, bool)> = []
+    for (name, dir) in CHROMES {
+        for e in std.sys.Fs.list("$home/$dir") catch { _ => [] } {
+            if e.name == "Default" || e.name.starts_with("Profile ") { places.push((name.clone(), "$home/$dir/${e.name}/History", false)) }
+        }
+    }
+    for dir in FIREFOXES {
+        for e in std.sys.Fs.list("$home/$dir") catch { _ => [] } { places.push(("Firefox", "$home/$dir/${e.name}/places.sqlite", true)) }
+    }
+    let found: Vec<Seen> = []
+    let from: Vec<str> = []
+    for (name, path, firefox) in places {
+        let bytes = std.sys.Fs.read(path) catch { _ => continue }
+        let some = history_from(bytes.view_of(), firefox)
+        if !some.is_empty() && !from.contains(name) { from.push(name.clone()) }
+        found.append_move(move some)
+    }
+    a.past_imported(move found, listed(from))
 }
 
 priv const FOLDER: str = "command -v xdg-open >/dev/null 2>&1 || exit 1; setsid xdg-open \"$$1\" >/dev/null 2>&1 </dev/null &"
@@ -249,6 +277,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc, pty.PtySys } {
     a.now_ns = std.sys.Clock.now()
     for u in urls { a.open(u) }
     a.load_icons(std.sys.Fs.read_text("$data/icons.json") catch { _ => "" })
+    a.load_past(std.sys.Fs.read_text("$data/past.json") catch { _ => "" })
     a.load_marks(std.sys.Fs.read_text("$data/marks.json") catch { _ => "" })
     if a.tabs.is_empty() { a.open_bar(.NewTab) }
 
@@ -375,6 +404,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc, pty.PtySys } {
                     if !launch(NOTIFY, title, if text.is_empty() { site.clone() } else { "$text\n$site" }) { a.say("$site: $title") }
                 }
                 .ImportMarks => import_marks(mut a)
+                .ImportPast => import_past(mut a)
                 .ChooseMarks => if !launch(choose_script(false), "$data/links", "0\t0") { a.say("Instale o zenity ou o kdialog para escolher arquivos") }
                 .ReadMarks { path } => {
                     let text = std.sys.Fs.read_text(path) catch { _ => "" }
@@ -398,6 +428,10 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc, pty.PtySys } {
         if a.icons_unsaved && engine.heard {
             a.icons_unsaved = false
             std.sys.Fs.write_atomic("$data/icons.json", std.bytes.of_str(a.save_icons())) catch { _ => () }
+        }
+        if a.past_unsaved {
+            a.past_unsaved = false
+            std.sys.Fs.write_atomic("$data/past.json", std.bytes.of_str(a.save_past())) catch { e => std.sys.Stdio.eprintln("seiva: $e") }
         }
         if a.marks_unsaved {
             a.marks_unsaved = false

@@ -113,3 +113,13 @@ pub fn App.load_marks(mut a: App, text: str) {
     let _ = a.add_marks([(m.url.clone(), m.title.clone()) for m in all])
     a.marks_unsaved = false
 }
+
+/// Pages seen in other browsers, in a third file.
+pub fn App.save_past(a: App) -> str { std.json.encode([SavedMark { url: m.url.clone(), title: m.title.clone() } for m in a.past]) }
+
+pub fn App.load_past(mut a: App, text: str) {
+    let all: Vec<SavedMark> = std.json.decode<Vec<SavedMark>>(text) catch { _ => return }
+    let n = all.len().to_i64()
+    let _ = a.add_past([Seen { url: all[k].url.clone(), title: all[k].title.clone(), at: n - k.to_i64() } for k in 0..all.len()])
+    a.past_unsaved = false
+}

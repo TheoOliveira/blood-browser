@@ -1,0 +1,36 @@
+/// The history of other browsers. It is searched in the command bar after the user's own, and kept apart
+/// from the session because it is large and does not change.
+namespace seiva
+
+priv const PAST_CAP: u64 = 10_000
+
+pub struct Seen { url: str, title: str, at: i64 }
+
+/// Chrome's `History` file, or Firefox's `places.sqlite`. `at` only orders pages of the same browser.
+pub fn history_from(b: [u8], firefox: bool) -> Vec<Seen> {
+    let rows = if firefox { read_table(b, "moz_places", ["url", "title", "last_visit_date", "hidden"]) } else { read_table(b, "urls", ["url", "title", "last_visit_time", "hidden"]) }
+    // Both count microseconds, Chrome from 1601 and Firefox from 1970.
+    let zero: i64 = if firefox { 0 } else { 11_644_473_600_000_000 }
+    [Seen { url: r[0].text(), title: r[1].text(), at: r[2].int() - zero } for r in rows if r[2].int() > 0 && r[3].int() == 0]
+}
+
+/// Adds pages found in other browsers, the ones seen last first. Says how many were new.
+pub fn App.add_past(mut a: App, move found: Vec<Seen>) -> u64 {
+    found.sort_by { x, y => y.at.cmp(x.at) }
+    let known = std.Set.new<str>()
+    for m in a.past { known.insert(m.url.clone()) }
+    for v in a.history { known.insert(v.url.clone()) }
+    let n: u64 = 0
+    for s in found {
+        if a.past.len() >= PAST_CAP { break }
+        if add_mark(mut a.past, mut known, s.url, s.title) { n += 1 }
+    }
+    if n > 0 { a.past_unsaved = true }
+    n
+}
+
+pub fn App.past_imported(mut a: App, move found: Vec<Seen>, from: str) {
+    if found.is_empty() { a.say("Nenhum histórico encontrado"); return }
+    let n = a.add_past(move found)
+    a.say(if n == 0 { "O histórico ($from) já estava aqui" } else if n == 1 { "1 página importada ($from)" } else { "$n páginas importadas ($from)" })
+}

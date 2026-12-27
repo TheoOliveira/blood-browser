@@ -31,6 +31,7 @@ pub fn settings_view(a: App, mut v: ui.View<Msg>, p: Palette) {
                 setting(mut v, "full", "Tela cheia", if a.fullscreen { "Ligada" } else { "Desligada" }, a.fullscreen, p, .Do { act: .Fullscreen })
                 heading(mut v, "data", "Seus dados")
                 setting(mut v, "marks", "Favoritos de outros navegadores", "Importar", false, p, .Do { act: .ImportMarks })
+                setting(mut v, "past", "Histórico de outros navegadores", "Importar", false, p, .Do { act: .ImportPast })
                 setting(mut v, "history", "Histórico e abas fechadas", if a.unsure == .Some(.ClearHistory) { "Limpar mesmo?" } else { "Limpar" }, a.unsure == .Some(.ClearHistory), p, .Sure { act: .ClearHistory })
                 setting(mut v, "cookies", "Cookies (você sai dos sites)", if a.unsure == .Some(.ClearCookies) { "Limpar mesmo?" } else { "Limpar" }, a.unsure == .Some(.ClearCookies), p, .Sure { act: .ClearCookies })
                 heading(mut v, "keys", "Atalhos")

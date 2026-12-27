@@ -93,6 +93,7 @@ Só você abre um terminal. Nenhuma página ou link consegue abrir, ler ou escre
 - **Largura da barra** ao seu gosto: arraste a borda dela.
 - **Certificado do site** no cadeado do endereço.
 - **Favoritos do outro navegador.** `Ctrl+T`, `>importar`, e os do Chrome, do Firefox ou de um arquivo HTML entram na busca. `*` lista só eles.
+- **Histórico do outro navegador.** `>importar o histórico` traz as 10.000 páginas mais recentes do Chrome, dos parentes dele e do Firefox para a busca.
 - **Botão direito** em páginas, links e abas. Salvar a página em PDF. Abrir em outro navegador quando precisar.
 
 <a id="peso"></a>

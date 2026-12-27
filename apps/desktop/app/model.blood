@@ -198,6 +198,7 @@ pub enum Errand {
     Locate
     Notify { title: str, body: str, site: str }
     ImportMarks
+    ImportPast
     ChooseMarks
     ReadMarks { path: str }
     /// The user closes a terminal, where something may still run.
@@ -284,6 +285,9 @@ pub struct App {
     waiting: Vec<Waiter> = []
     marks: Vec<Mark> = []
     marks_unsaved: bool = false
+    /// Pages seen in other browsers, the newest first.
+    past: Vec<Mark> = []
+    past_unsaved: bool = false
     videos: Vec<Video> = []
     shells: Vec<Shell> = []
     letters: Letters = Letters {}
@@ -644,6 +648,13 @@ pub fn App.suggest(mut a: App) {
             rows.push(.Visited { url: v.url.clone(), title: v.title.clone() })
         }
     }
+    if typed {
+        for m in a.past {
+            if rows.len() >= ROWS { break }
+            if !m.key.contains(query) || (rows.any { r => match r { .Switch { url, .. } | .Marked { url, .. } | .Visited { url, .. } => url == m.url, _ => false } }) { continue }
+            rows.push(.Visited { url: m.url.clone(), title: m.title.clone() })
+        }
+    }
     bar.rows = move rows
     bar.picked = 0
     a.bar = .Some(move bar)
@@ -735,6 +746,7 @@ pub fn commands() -> Vec<Command> {
         Command { act: .Certificate, label: "Ver a conexão e o certificado deste site" }
         Command { act: .Marks, label: "Ver os favoritos importados" }
         Command { act: .ImportMarks, label: "Importar favoritos do Chrome, Firefox e outros" }
+        Command { act: .ImportPast, label: "Importar o histórico do Chrome, Firefox e outros" }
         Command { act: .ChooseMarks, label: "Importar favoritos de um arquivo HTML" }
         Command { act: .ClearMarks, label: "Apagar os favoritos importados" }
         Command { act: .Trust, label: "Liberar ou bloquear anúncios neste site" }

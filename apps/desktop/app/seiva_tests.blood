@@ -295,7 +295,7 @@ test "zoom is kept for a site and changes the page's viewport and pointer" {
 test "commands are found without accents, and run" {
     let a = three()
     a.open_bar(.NewTab)
-    type_in(mut a, ">historico")
+    type_in(mut a, ">limpar o historico")
     a.suggest()
     let .Some(b) = a.bar else { assert false; return }
     assert b.rows.len() == 1
@@ -1175,6 +1175,48 @@ test "a name being written ends when its field goes away" {
     a.act(.Rename)
     assert a.shortcut('s', CTRL)
     assert !a.typing()
+}
+
+/// An SQLite file as Chrome would write it, with pages of 512 bytes: 14 rows in several leaves, one of them
+/// (the sixth) too long for its page, and one (the tenth) hidden.
+priv const HISTORY: str = "U1FMaXRlIGZvcm1hdCAzAAIAAQEAQCAgAAAAAgAAAAUAAAAAAAAAAAAAAAEAAAAEAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAC6dmA0AAAABAS8AAS8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgU4BBxcVFQGCf3RhYmxldXJsc3VybHMCQ1JFQVRFIFRBQkxFIHVybHMoaWQgSU5URUdFUiBQUklNQVJZIEtFWSx1cmwgTE9OR1ZBUkNIQVIsdGl0bGUgTE9OR1ZBUkNIQVIsdmlzaXRfY291bnQgSU5URUdFUiBERUZBVUxUICgxKzIpIE5PVCBOVUxMLGxhc3RfdmlzaXRfdGltZSBJTlRFR0VSIE5PVCBOVUxMLGhpZGRlbiBJTlRFR0VSIERFRkFVTFQgMCBOT1QgTlVMTCkFAAAAAQH7AAAAAAUB+wFoAUIAVgAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAkBwcALRUBBghodHRwczovL3M2LnRlc3Qvw6kgNgMAKV6WSIZAB4VhBggAiyUVAQYIaHR0cHM6Ly9zNS50ZXN0L3l5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXkAAAADJAUHAC0VAQYIaHR0cHM6Ly9zNC50ZXN0L8OpIDQDAClelkiGQAUkBAcALRUBBghodHRwczovL3MzLnRlc3Qvw6kgMwMAKV6WSIZABCQDBwAtFQEGCGh0dHBzOi8vczIudGVzdC/DqSAyAwApXpZIhkADJAIHAC0VAQYIaHR0cHM6Ly9zMS50ZXN0L8OpIDEDAClelkiGQAIkAQcALRUBBghodHRwczovL3MwLnRlc3Qvw6kgMAMAKV4AAAAEBwAAAAB5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXnDqSA1AwApXpZIhkAGDQAAAAcAMAAB2gG0AY4BaAFCAFYAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJAcHAC0VAQYIaHR0cHM6Ly9zNi50ZXN0L8OpIDYDAClelkiGQAeFYQYIAIslFQEGCGh0dHBzOi8vczUudGVzdC95eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5AAAAAyQFBwAtFQEGCGh0dHBzOi8vczQudGVzdC/DqSA0AwApXpZIhkAFJAQHAC0VAQYIaHR0cHM6Ly9zMy50ZXN0L8OpIDMDAClelkiGQAQkAwcALRUBBghodHRwczovL3MyLnRlc3Qvw6kgMgMAKV6WSIZAAyQCBwAtFQEGCGh0dHBzOi8vczEudGVzdC/DqSAxAwApXpZIhkACJAEHAC0VAQYIaHR0cHM6Ly9zMC50ZXN0L8OpIDADAClelkiGQAENAAAABwDuAAHaAbQBjgFmAT4BFgDuAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJg4HAC8XAQYIaHR0cHM6Ly9zMTMudGVzdC/DqSAxMwMAKV6WSIZADiYNBwAvFwEGCGh0dHBzOi8vczEyLnRlc3Qvw6kgMTIDAClelkiGQA0mDAcALxcBBghodHRwczovL3MxMS50ZXN0L8OpIDExAwApXpZIhkAMJgsHAC8XAQYIaHR0cHM6Ly9zMTAudGVzdC/DqSAxMAMAKV6WSIZACyQKBwAtFQEGCWh0dHBzOi8vczkudGVzdC/DqSA5AwApXpZIhkAKJAkHAC0VAQYIaHR0cHM6Ly9zOC50ZXN0L8OpIDgDAClelkiGQAkkCAcALRUBBghodHRwczovL3M3LnRlc3Qvw6kgNwMAKV6WSIZACA=="
+
+test "the history of another browser is read, searched and cleared" {
+    let file = std.enc.base64_decode_vec(std.bytes.of_str(HISTORY), .Standard) catch { _ => [] }
+    let seen = history_from(file.view_of(), false)
+    assert seen.len() == 13
+    assert seen[0].url == "https://s0.test/" && seen[0].title == "é 0" && seen[0].at == 1
+    assert seen[5].url.len() == 716 && seen[5].url.ends_with("yyy")
+    assert !(seen.any { s => s.url == "https://s9.test/" })
+    let a = App.new()
+    a.visit("https://s1.test/", "Minha")
+    a.past_imported(move seen, "Chrome")
+    // The last seen first, and nothing twice.
+    assert a.past.len() == 12 && a.past[0].url == "https://s13.test/"
+    a.open_bar(.NewTab)
+    type_in(mut a, "e 13")
+    a.suggest()
+    let .Some(b) = a.bar else { assert false; return }
+    assert b.rows.any { r => match r { .Visited { url, .. } => url == "https://s13.test/", _ => false } }
+    let c = App.new()
+    c.load_past(a.save_past())
+    assert [m.url.clone() for m in c.past] == [m.url.clone() for m in a.past]
+    assert !c.past_unsaved
+    a.act(.ClearHistory)
+    assert a.past.is_empty() && a.past_unsaved
+}
+
+test "a broken history file is read as far as it goes" {
+    let file = std.enc.base64_decode_vec(std.bytes.of_str(HISTORY), .Standard) catch { _ => [] }
+    assert history_from(file.view_of(), true).is_empty()
+    assert history_from(file.view_of()[0..700], false).len() < 13
+    // Whatever single byte is wrong, reading ends.
+    for i in 0..file.len() {
+        if i % 7 != 0 { continue }
+        let bad = file.clone()
+        bad[i] = 255
+        assert history_from(bad.view_of(), false).len() < 1000
+    }
 }
 
 test "keys that traded places come back so, and a clash brings the first ones" {

@@ -31,7 +31,7 @@ quando foi visto funcionando.
 - [ ] Terminal: imagens, emojis e escrita chinesa, que a letra da janela ainda não tem; perguntar antes de sair do
       Seiva com algo rodando
 - [x] Importar favoritos do Chrome (e parentes), do Firefox e de um arquivo HTML
-- [ ] Importar o histórico do Chrome e do Firefox, que fica em SQLite
+- [x] Importar o histórico do Chrome (e parentes) e do Firefox
 - [x] Bloqueio de anúncios e rastreadores conhecidos, com exceção por site
 - [ ] Listas de bloqueio atualizáveis (EasyList)
 - [ ] Senhas: ler do cofre do sistema (Secret Service, Keychain)
@@ -70,5 +70,5 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 ## A seguir
 
 1. Vídeo: experimentar o MSE, o próximo passo do [estudo](apps/desktop/docs/video.md)
-2. Importar o histórico do Chrome e do Firefox
-3. Listas de bloqueio atualizáveis (EasyList)
+2. Listas de bloqueio atualizáveis (EasyList)
+3. Senhas do cofre do sistema

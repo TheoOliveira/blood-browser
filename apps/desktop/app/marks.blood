@@ -9,7 +9,7 @@ priv const MARKS_CAP: u64 = 20_000
 priv const DEEP: u64 = 64
 
 /// Adds a bookmark, unless it is there or no page. True when it went in.
-priv fn add_mark(mut into: Vec<Mark>, mut seen: std.Set<str>, url: str, title: str) -> bool {
+pub fn add_mark(mut into: Vec<Mark>, mut seen: std.Set<str>, url: str, title: str) -> bool {
     if !(url.starts_with("http://") || url.starts_with("https://")) || into.len() >= MARKS_CAP || seen.contains(url) { return false }
     seen.insert(url.clone())
     let name = title.trim()

@@ -45,6 +45,7 @@ SEIVA_DATA=$(mktemp -d) out/seiva exemplo.com
 | `marks.blood` | favoritos importados |
 | `past.blood` | o histórico importado |
 | `sqlite.blood` | leitura de tabelas SQLite, só o bastante para o histórico |
+| `vault.blood`, `keeper.blood` | senhas no cofre do sistema: o que se pede, e a conversa com o `secret-tool` |
 | `page.blood` | o que se pede à página: busca, zoom, PDF, menus |
 | `shield.blood` | o bloqueio de anúncios e rastreadores |
 | `lists.blood` | a leitura das listas EasyList e EasyPrivacy, e o que elas recusam |

@@ -387,6 +387,8 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
             a.errands.push(.Save { name: "${file_name(a.tabs[i].name())}.pdf", bytes })
         }
         .Asked => a.asked(i, value(r))
+        .Filled => a.filled(value(r))
+        .Typed => a.typed_in(i, value(r))
         .Shown => if value(r) == "ok" { a.unveil(i) }
         .Title => { let t = value(r); if !t.is_empty() { a.tabs[i].title = t } }
         .Context => {}

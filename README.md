@@ -85,6 +85,9 @@ Só você abre um terminal. Nenhuma página ou link consegue abrir, ler ou escre
 - **Sessão de volta** ao abrir, e um botão que religa o motor se ele cair, sem perder as abas.
 - **Downloads** na barra lateral, com progresso e cancelar.
 - **Envio de arquivos** em formulários, com a janela de escolha do seu sistema.
+- **Senhas no cofre do sistema** (GNOME Keyring, KWallet), pelo `secret-tool` do pacote `libsecret-tools`. Digite a
+  senha no site e escolha "Guardar a senha digitada" no menu do endereço; depois, `Ctrl+Shift+L` a preenche. Só em
+  sites com HTTPS (ou no seu próprio computador), nunca dentro de molduras de outros sites.
 - **Bloqueio de anúncios e rastreadores** com as listas EasyList e EasyPrivacy, que você pode desligar em um
   site. O Seiva baixa as listas de `easylist.to` (ou do GitHub) com o `curl` ou o `wget` e as renova a cada quatro dias
   enquanto o bloqueio está ligado. Elas impedem pedidos; ainda não escondem os espaços vazios que sobram na página.

@@ -1,0 +1,110 @@
+/// Passwords of sites, kept by the system's own vault (GNOME Keyring, KWallet or another that speaks Secret
+/// Service). Nothing is filled or kept unless the user asks, and only in the page itself, never in a frame.
+namespace seiva
+
+/// What to ask of the vault. `keeper.blood` does it.
+pub enum Vault {
+    /// The names kept for a site.
+    Names { tab: u64, origin: str }
+    Take { tab: u64, origin: str, user: str }
+    Keep { origin: str, user: str, password: str }
+}
+
+/// The fields of a page: `k` is the one for the password, and `n` the one for the name before it.
+priv const FIELDS: str = "const seen=e=>e.getClientRects().length&&!e.disabled&&!e.readOnly&&getComputedStyle(e).visibility!=='hidden';const all=[...document.querySelectorAll('input')].filter(seen);const secret=all.filter(e=>e.type==='password');const near=secret.find(e=>e===document.activeElement)||secret.find(e=>e.autocomplete==='current-password')||secret[0];const named=e=>/^(text|email|tel)$/.test(e.type);const before=near?all.slice(0,all.indexOf(near)).filter(e=>named(e)&&e.form===near.form):all.filter(e=>named(e)&&(/username|email/.test(e.autocomplete)||e.type==='email'||/user|login|email/i.test(e.name+' '+e.id)));const k=near,n=before.find(e=>/username/.test(e.autocomplete))||(near?before[before.length-1]:before[0]);"
+
+/// Where passwords may go: to a protected site, or to one in this computer.
+priv fn vault_origin(a: App, i: u64) -> str {
+    let t: view Tab = a.tabs[i]
+    if t.term || !t.error.is_empty() || is_exposed(t.url) { "" } else { origin_of(t.url) }
+}
+
+priv fn App.safe_place(mut a: App) -> Option<u64> {
+    let .Some(i) = a.current() else { return .None }
+    if vault_origin(a, i).is_empty() { a.say("Senhas só em sites com conexão segura"); return .None }
+    .Some(i)
+}
+
+/// The user wants the password of this site in its fields.
+pub fn App.fill(mut a: App) {
+    let .Some(i) = a.safe_place() else { return }
+    let origin = vault_origin(a, i)
+    a.errands.push(.Vault { job: .Names { tab: a.tabs[i].id, origin } })
+}
+
+/// The vault said which names it has for `origin`.
+pub fn App.vault_names(mut a: App, tab: u64, origin: str, names: Vec<str>) {
+    let .Some(i) = a.at(tab) else { return }
+    if a.current() != .Some(i) || vault_origin(a, i) != origin { return }
+    if names.is_empty() { a.say("Nenhuma senha guardada para ${host_of(origin)}"); return }
+    if names.len() == 1 { a.take(tab, origin, names[0]); return }
+    let area = a.areas()[a.spaces[a.space].focus]
+    a.menu_x = area.x + 12.0
+    a.menu_y = area.y + 12.0
+    // A menu as tall as the window is of no use.
+    a.show_menu([Item { label: if n.is_empty() { "(sem nome)" } else { short_name(n) }, does: .Take { tab, origin: origin.clone(), user: n.clone() } } for n in names[0..std.num.min(names.len(), 12)]])
+}
+
+pub fn App.take(mut a: App, tab: u64, origin: str, user: str) { a.errands.push(.Vault { job: .Take { tab, origin: origin.clone(), user: user.clone() } }) }
+
+/// The password came. The script looks once more at where it is: the page may be another by the time it runs.
+pub fn App.vault_took(mut a: App, tab: u64, origin: str, user: str, password: str) {
+    let .Some(i) = a.at(tab) else { return }
+    if vault_origin(a, i) != origin { return }
+    if password.is_empty() { a.say("O cofre não entregou a senha"); return }
+    a.tabs[i].touched = true
+    let (o, u, p) = (quoted(origin), quoted(user), quoted(password))
+    a.eval(i, .Filled, "((o,u,p)=>{if(location.origin!==o)return'moved';$FIELDS const put=(e,v)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);for(const t of['input','change'])e.dispatchEvent(new Event(t,{bubbles:true}))};if(n&&u)put(n,u);if(k){put(k,p);k.focus();return'ok'}return n&&u?'name':'none'})($o,$u,$p)")
+}
+
+pub fn App.filled(mut a: App, how: str) {
+    if how == "none" { a.say("Não achei campos de senha nesta página") }
+    else if how == "name" { a.say("Nome preenchido. Avance e peça a senha de novo") }
+}
+
+/// The user wants what is typed in this page kept.
+pub fn App.keep(mut a: App) {
+    let .Some(i) = a.safe_place() else { return }
+    if a.tabs[i].secret { a.say("Abas privadas não guardam senhas"); return }
+    a.eval(i, .Typed, "(()=>{$FIELDS return JSON.stringify({o:location.origin,u:n?n.value:'',p:k?k.value:''})})()")
+}
+
+/// What the page has in its fields.
+pub fn App.typed_in(mut a: App, i: u64, text: str) {
+    let v = std.json.Value.parse(text) catch { _ => return }
+    let (origin, user, password) = (field(v, "o"), field(v, "u").trim(), field(v, "p"))
+    if origin != vault_origin(a, i) || a.tabs[i].secret { return }
+    if password.is_empty() { a.say("Digite a senha na página antes de guardar"); return }
+    if !one_line(user) || !one_line(password) || user.len() > 500 || password.len() > 5000 { a.say("Não dá para guardar esta senha"); return }
+    a.errands.push(.Vault { job: .Keep { origin, user, password } })
+}
+
+pub fn App.vault_kept(mut a: App, origin: str, ok: bool) {
+    a.say(if ok { "Senha de ${host_of(origin)} guardada no cofre do sistema" } else { "O cofre do sistema não guardou a senha" })
+}
+
+priv fn one_line(s: str) -> bool {
+    for i in 0..s.len() { if s.byte(i) < 32 || s.byte(i) == 127 { return false } }
+    true
+}
+
+/// How `secret-tool` is asked. What it is to keep goes through its input, where no other program sees it.
+pub fn Vault.args(j: Vault) -> Vec<str> {
+    match j {
+        .Names { origin, .. } => ["search", "--all", "--unlock", "application", "seiva", "origin", origin.clone()]
+        .Take { origin, user, .. } => ["lookup", "application", "seiva", "origin", origin.clone(), "username", user.clone()]
+        .Keep { origin, user, .. } => ["store", "--label=Seiva: ${host_of(origin)}${if user.is_empty() { "" } else { " ($user)" }}", "application", "seiva", "origin", origin.clone(), "username", user.clone()]
+    }
+}
+
+/// The names in what `secret-tool search` says of the entries.
+pub fn names_in(text: str) -> Vec<str> {
+    let key = "attribute.username = "
+    let names: Vec<str> = []
+    for l in text.split("\n") {
+        if !l.starts_with(key) { continue }
+        let n = l[key.len()..l.len()].clone()
+        if !names.contains(n) { names.push(n) }
+    }
+    names
+}

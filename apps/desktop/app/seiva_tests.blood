@@ -1316,3 +1316,52 @@ test "block lists are fetched when old, and a failure keeps the ones there are" 
     a.renew_lists(200 * day)
     assert a.errands.len() == 3
 }
+
+fn at_a() -> App {
+    let a = live()
+    arrived(mut a)
+    let _ = said(mut a)
+    a
+}
+
+test "a password goes only to the page of its own site, and only when asked" {
+    let a = at_a()
+    a.act(.Fill)
+    assert a.errands.len() == 1
+    let tab = a.tabs[0].id
+    a.vault_names(tab, "https://a.test", ["ana", "bia"])
+    let .Some(m) = a.menu else { assert false; return }
+    assert m.items.len() == 2
+    a.pick_item(1)
+    assert a.errands.len() == 2
+    a.vault_took(tab, "https://b.test", "bia", "x9")
+    assert !said(mut a).contains("x9")
+    a.vault_took(tab, "https://a.test", "bia", "x9\")//")
+    let s = said(mut a)
+    assert s.contains("x9")
+    assert s.contains("location.origin!==o")
+    a.tabs[0].url = "http://a.test/"
+    a.act(.Fill)
+    assert a.errands.len() == 2
+    a.vault_took(tab, "http://a.test", "bia", "x9")
+    assert !said(mut a).contains("x9")
+}
+
+test "what is typed is kept for the site it was typed in, and never from a private tab" {
+    let a = at_a()
+    a.act(.Keep)
+    a.typed_in(0, "{\"o\":\"https://b.test\",\"u\":\"ana\",\"p\":\"x9\"}")
+    a.typed_in(0, "{\"o\":\"https://a.test\",\"u\":\"ana\",\"p\":\"\"}")
+    a.typed_in(0, "{\"o\":\"https://a.test\",\"u\":\"a\\nb\",\"p\":\"x9\"}")
+    assert a.errands.is_empty()
+    a.typed_in(0, "{\"o\":\"https://a.test\",\"u\":\"ana\",\"p\":\"x9\"}")
+    assert a.errands.len() == 1
+    let job = Vault.Keep { origin: "https://a.test", user: "ana", password: "x9" }
+    for x in job.args() { assert !x.contains("x9") }
+    a.tabs[0].secret = true
+    a.typed_in(0, "{\"o\":\"https://a.test\",\"u\":\"ana\",\"p\":\"x9\"}")
+    assert a.errands.len() == 1
+    let found = names_in("attribute.application = seiva\nattribute.username = ana@x.com\nattribute.username = ana@x.com\nattribute.username = \n")
+    assert found.len() == 2
+    assert found[0] == "ana@x.com"
+}

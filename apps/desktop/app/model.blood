@@ -131,7 +131,7 @@ pub enum Row {
 }
 
 @derive(Copy, Eq)
-pub enum Want { Nothing, Create, Attach, Navigate, History, Ready, Copy, Cut, Hover, Menu, Beside, Icon, Find, Pdf, Context, Shown, Title, Asked }
+pub enum Want { Nothing, Create, Attach, Navigate, History, Ready, Copy, Cut, Hover, Menu, Beside, Icon, Find, Pdf, Context, Shown, Title, Asked, Filled, Typed }
 
 @derive(Copy)
 pub struct Ask { id: u64, want: Want, tab: u64 }
@@ -159,6 +159,8 @@ pub enum Pick {
     Shelve { tab: u64, shelf: Shelf }
     Close { tab: u64 }
     Rule { name: str }
+    /// The password of `user`, from the vault to the page.
+    Take { tab: u64, origin: str, user: str }
     /// Into a folder; 0 takes the tab out of the one it is in.
     File { tab: u64, folder: u64 }
     NewFolder { tab: u64 }
@@ -202,6 +204,7 @@ pub enum Errand {
     ImportMarks
     ImportPast
     FetchLists
+    Vault { job: Vault }
     ChooseMarks
     ReadMarks { path: str }
     /// The user closes a terminal, where something may still run.
@@ -761,6 +764,8 @@ pub fn commands() -> Vec<Command> {
         Command { act: .ImportPast, label: "Importar o histórico do Chrome, Firefox e outros" }
         Command { act: .ChooseMarks, label: "Importar favoritos de um arquivo HTML" }
         Command { act: .ClearMarks, label: "Apagar os favoritos importados" }
+        Command { act: .Fill, label: "Preencher a senha deste site" }
+        Command { act: .Keep, label: "Guardar a senha digitada nesta página" }
         Command { act: .Trust, label: "Liberar ou bloquear anúncios neste site" }
         Command { act: .Blocking, label: "Ligar ou desligar o bloqueio de anúncios" }
         Command { act: .FetchLists, label: "Atualizar as listas de bloqueio" }

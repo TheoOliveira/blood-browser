@@ -331,6 +331,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc, pty.PtySys } {
     let links = listen(data)
     let links_watch = if links >= 0 { sh.watch_fd(links, LINKS) } else { Option<ui.FdWake>.None }
     let players: Vec<Player> = []
+    let keepers: Vec<Keeper> = []
     let shells: Vec<Running> = []
     let wrote = std.bytes.Bytes.new()
     let saved_ns: u64 = 0
@@ -385,7 +386,8 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc, pty.PtySys } {
         if shape != cursor { let _ = sh.set_cursor(shape); cursor = shape }
         if engine.heard && a.unsaved && a.now_ns > saved_ns + SAVE_GAP_NS { save(mut a, path); saved_ns = a.now_ns }
 
-        let wait: u64 = if dirty { 0 } else if live || hand.pending { 8 } else if !engine.heard && !a.lost { 100 } else if a.unsaved || !a.toast.is_empty() || a.veiled() { 250 } else { 30_000 }
+        // The vault's last words may come before its program ends, and the end wakes nobody.
+        let wait: u64 = if dirty || !a.errands.is_empty() { 0 } else if live || hand.pending { 8 } else if !keepers.is_empty() { 50 } else if !engine.heard && !a.lost { 100 } else if a.unsaved || !a.toast.is_empty() || a.veiled() { 250 } else { 30_000 }
         wait = a.shell_wait(wait)
         // One that was closed is on its way out.
         if shells.len() > a.shells.len() { wait = std.num.min(wait, 50) }
@@ -396,7 +398,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc, pty.PtySys } {
         a.now_ns = std.sys.Clock.now()
         for k in 0..n {
             let ev = events.get(k)
-            if ev.kind == WAKE || ev.kind == PICTURES || ev.kind == SHELLS { continue }
+            if ev.kind == WAKE || ev.kind == PICTURES || ev.kind == SHELLS || ev.kind == VAULTS { continue }
             if ev.kind == LINKS {
                 read_links(mut a, links, data, mut scratch)
                 if links_watch is .Some(w) { let _ = w.rearm() }
@@ -442,6 +444,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc, pty.PtySys } {
                 }
                 .ImportMarks => import_marks(mut a)
                 .ImportPast => import_past(mut a)
+                .Vault { job } => a.ask_vault(mut keepers, move job, sh, data)
                 .FetchLists => if links < 0 || !launch(LISTS, "$data/lists", "$data/links") { a.lists_came(Lists {}, 0) }
                 .ChooseMarks => if !launch(choose_script(false), "$data/links", "0\t0") { a.say("Instale o zenity ou o kdialog para escolher arquivos") }
                 .ReadMarks { path } => {
@@ -462,6 +465,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc, pty.PtySys } {
             }
         }
         if a.read_players(mut players) { dirty = true }
+        if a.hear_vault(mut keepers, mut scratch) { dirty = true }
         if a.read_shells(mut shells, mut wrote) { dirty = true }
         if a.icons_unsaved && engine.heard {
             a.icons_unsaved = false
@@ -487,6 +491,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc, pty.PtySys } {
     // An engine that never answered is most likely a second window: the session is the first one's.
     if engine.heard { save(mut a, path) }
     for p in move players { stop_player(move p) }
+    for k in move keepers { stop_keeper(move k) }
     end_shells(move shells)
     if watch is .Some(w) { w.close() }
     if links_watch is .Some(w) { w.close() }

@@ -8,7 +8,7 @@ priv fn three() -> App {
     a
 }
 
-priv fn hear(mut a: App, text: str) { a.message(std.bytes.of_str(text)) }
+priv fn hear(mut a: App, text: str) { let _ = a.message(std.bytes.of_str(text)) }
 
 /// What was said to the engine since the last time, one message a line.
 priv fn said(mut a: App) -> str {
@@ -196,10 +196,10 @@ test "messages arrive in pieces" {
     let b = std.bytes.Bytes.new()
     b.push_bytes(std.bytes.of_str("{\"method\":\"Page.loadEventFired\",\"params\":{},\"sess"))
     a.tabs[0].loading = true
-    a.receive(mut b)
+    let _ = a.receive(mut b)
     assert a.tabs[0].loading
     b.push_bytes(std.bytes.of_str("ionId\":\"S\"}\0"))
-    a.receive(mut b)
+    let _ = a.receive(mut b)
     assert !a.tabs[0].loading
     assert b.len() == 0
 }
@@ -1244,4 +1244,75 @@ test "function keys work while typing, and the bar comes in front of the setting
     a.suggest()
     assert a.shortcut(ui.engine.HOST_KEY_ENTER, 0)
     assert a.tabs[a.tabs.len() - 1].url == "https://d.test"
+}
+
+fn rules(text: str) -> Lists { lists_from(std.bytes.of_str(text).view_of().to_vec()) }
+
+test "a block list refuses what its rules say, and spares its exceptions" {
+    let l = rules("[Adblock Plus 2.0]\n! ||remark.test^\n||Ads.test^\r\n||cdn.test/banner/*.gif$$image\n/ad-frame.\n-promo-$$script,third-party\n@@||ads.test/ok.js$$script,domain=good.test\n||x.test^$$domain=a.test|~b.a.test\n|https://start.test/|\n@@||free.test^$$document\nsite.test##.ad\n||odd.test^$$removeparam=x\n||pop.test^$$popup\n/regex[0-9]/\n$$websocket,domain=ws.test")
+    assert l.rules == 9
+    let on = "https://www.a.test/x"
+    for u in ["https://ads.test/", "http://sub.ADS.test:80/a?b", "https://b.test/x/ad-frame.html", "https://x.test/", "https://start.test/"] { assert l.refuses(u, on, SCRIPT) }
+    for u in ["https://notads.test/", "https://ads.test.br/", "https://remark.test/", "https://odd.test/", "https://pop.test/", "https://b.test/regex1", "https://start.test/a", "https://b.test/?u=https://start.test/"] { assert !l.refuses(u, on, SCRIPT) }
+    assert l.refuses("https://cdn.test/banner/1/a.gif", on, IMAGE)
+    assert !l.refuses("https://cdn.test/banner/1/a.gif", on, XHR)
+    assert l.refuses("https://b.test/a-promo-b.js", on, SCRIPT)
+    assert !l.refuses("https://img.a.test/a-promo-b.js", on, SCRIPT)
+    assert !l.refuses("https://ads.test/ok.js", "https://good.test/", SCRIPT)
+    assert l.refuses("https://ads.test/ok.js", on, SCRIPT)
+    assert !l.refuses("https://x.test/", "https://b.a.test/", SCRIPT)
+    assert !l.refuses("https://ads.test/", "https://free.test/page", SCRIPT)
+    assert l.refuses("https://any.test/", "https://ws.test/", SOCKET)
+    assert !l.refuses("https://any.test/", "https://ws.test/", SCRIPT)
+    assert site_of("a.b.com.br") == "b.com.br"
+    assert site_of("a.b.com") == "b.com"
+    assert site_of("10.0.0.1") == "10.0.0.1"
+}
+
+fn wait(url: str, kind: str, frame: str, session: str) -> str { "{\"method\":\"Fetch.requestPaused\",\"params\":{\"requestId\":\"job\",\"request\":{\"url\":\"$url\"},\"frameId\":\"$frame\",\"resourceType\":\"$kind\"},\"sessionId\":\"$session\"}" }
+
+test "every request that waits gets an answer, and the page itself is never refused" {
+    let a = live()
+    let _ = said(mut a)
+    a.use_lists(rules("||ads.test^\n||a.test^"))
+    assert said(mut a).contains("Fetch.enable")
+    hear(mut a, wait("https://ads.test/x.js", "Script", "T", "S"))
+    assert said(mut a).contains("Fetch.failRequest")
+    hear(mut a, wait("https://ads.test/", "Document", "INNER", "S"))
+    assert said(mut a).contains("Fetch.failRequest")
+    for (url, kind, session) in [("https://b.test/x.js", "Script", "S"), ("https://ads.test/", "Document", "S"), ("https://ads.test/x.js", "Script", "GONE")] {
+        hear(mut a, wait(url, kind, "T", session))
+        let s = said(mut a)
+        assert s.contains("Fetch.continueRequest")
+        assert s.contains("\"sessionId\":\"$session\"")
+    }
+    a.toggle_blocking()
+    assert said(mut a).contains("Fetch.disable")
+}
+
+test "block lists are fetched when old, and a failure keeps the ones there are" {
+    let a = App.new()
+    let day: u64 = 86_400
+    a.renew_lists(100 * day)
+    assert a.errands.len() == 1
+    a.renew_lists(100 * day)
+    assert a.errands.len() == 1
+    a.lists_came(Lists {}, 100 * day)
+    a.renew_lists(100 * day + 60)
+    assert a.errands.len() == 1
+    a.renew_lists(100 * day + 3600)
+    assert a.errands.len() == 2
+    a.lists_came(rules("||ads.test^"), 101 * day)
+    a.renew_lists(104 * day)
+    assert a.errands.len() == 2
+    a.renew_lists(105 * day)
+    assert a.errands.len() == 3
+    a.lists_came(Lists {}, 105 * day)
+    assert a.lists.rules == 1
+    assert a.toast.is_empty()
+    let .Some(b) = App.load_from(a.save()) else { assert false; return }
+    assert b.lists_at == 101 * day
+    a.blocking = false
+    a.renew_lists(200 * day)
+    assert a.errands.len() == 3
 }

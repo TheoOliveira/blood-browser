@@ -33,7 +33,8 @@ quando foi visto funcionando.
 - [x] Importar favoritos do Chrome (e parentes), do Firefox e de um arquivo HTML
 - [x] Importar o histórico do Chrome (e parentes) e do Firefox
 - [x] Bloqueio de anúncios e rastreadores conhecidos, com exceção por site
-- [ ] Listas de bloqueio atualizáveis (EasyList)
+- [x] Listas de bloqueio atualizáveis (EasyList e EasyPrivacy)
+- [ ] Esconder os espaços que os anúncios deixam (as regras `##` das listas)
 - [ ] Senhas: ler do cofre do sistema (Secret Service, Keychain)
 - [x] Tela de ajustes, atalhos configuráveis e tela cheia da janela
 
@@ -70,5 +71,4 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 ## A seguir
 
 1. Vídeo: experimentar o MSE, o próximo passo do [estudo](apps/desktop/docs/video.md)
-2. Listas de bloqueio atualizáveis (EasyList)
-3. Senhas do cofre do sistema
+2. Senhas do cofre do sistema

@@ -349,7 +349,7 @@ pub fn App.may_fetch(a: App, i: u64, url: str) -> bool {
     if url.len() > 16_000 || header(url[0..url.floor_char_boundary(std.num.min(url.len(), 500))].clone()).is_empty() { return false }
     if url.starts_with("file://") { return a.tabs[i].url.starts_with("file://") }
     if !url.starts_with("http://") && !url.starts_with("https://") { return false }
-    !(a.shielded(i) && is_blocked(url))
+    !a.refuses(i, url, MEDIA)
 }
 
 /// Forgets a video, and its process with it.

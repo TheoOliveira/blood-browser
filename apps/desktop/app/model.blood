@@ -57,6 +57,8 @@ pub struct Tab {
     paper: Vec<u8> = []
     /// The page was told to block advertising.
     shield: bool = false
+    /// It asks before each request, for the long lists.
+    asking: bool = false
     /// The new document is not fit to be seen yet: until then the old picture stays, but no longer than this.
     veil_ns: u64 = 0
     /// The last address the main page asked for, redirects included, and its request.
@@ -199,6 +201,7 @@ pub enum Errand {
     Notify { title: str, body: str, site: str }
     ImportMarks
     ImportPast
+    FetchLists
     ChooseMarks
     ReadMarks { path: str }
     /// The user closes a terminal, where something may still run.
@@ -274,6 +277,15 @@ pub struct App {
     blocking: bool = true
     /// Sites whose advertising is let through.
     trusted: Vec<str> = []
+    lists: Lists = Lists {}
+    /// When they came, and when they were last looked for, in seconds since 1970.
+    lists_at: u64 = 0
+    lists_tried: u64 = 0
+    /// When a request last waited for an answer.
+    judged_ns: u64 = 0
+    renewing: bool = false
+    /// The user waits to hear about them.
+    lists_asked: bool = false
     /// Newest last. Finished ones stay until dismissed.
     fetching: Vec<Download> = []
     drag: Option<Drag> = .None
@@ -751,6 +763,7 @@ pub fn commands() -> Vec<Command> {
         Command { act: .ClearMarks, label: "Apagar os favoritos importados" }
         Command { act: .Trust, label: "Liberar ou bloquear anúncios neste site" }
         Command { act: .Blocking, label: "Ligar ou desligar o bloqueio de anúncios" }
+        Command { act: .FetchLists, label: "Atualizar as listas de bloqueio" }
         Command { act: .ClearHistory, label: "Limpar o histórico" }
         Command { act: .ClearCookies, label: "Limpar cookies e sair dos sites" }
     ]

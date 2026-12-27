@@ -11,6 +11,8 @@ priv const LINKS: u32 = 0x4002
 /// Presses of the other buttons, which `buttons.patch` adds to Blood's `ui`.
 priv const EV_RIGHT: u32 = 0x5001
 priv const EV_MIDDLE: u32 = 0x5002
+/// The system took the window in or out of full screen; also from the patch.
+priv const EV_FULL: u32 = 0x5003
 priv const SAVE_GAP_NS: u64 = 2_000_000_000
 /// A wheel notch arrives as 24 points; browsers scroll about 100.
 priv const NOTCH: f32 = 4.0
@@ -272,6 +274,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
     let saved_ns: u64 = 0
     let title = ""
     let cursor = ui.PointerCursor.Default
+    let full = false
     let was_typing: Option<ui.Id> = .None
     let dirty = true
     let open = true
@@ -301,6 +304,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
             if typing is .Some(id) { scene.input_with(mut a, ui.Input.Focus { id }, draw, on); dirty = true }
             was_typing = typing
         }
+        if a.fullscreen != full { full = a.fullscreen; let _ = ui.WindowHost.toggle_fullscreen(sh.host_handle()) }
         let name = match a.current() { .Some(i) => "${a.tabs[i].name()} — Seiva", .None => "Seiva" }
         if name != title { let _ = sh.set_title(name); title = name }
         let shape = if a.widening || a.on_edge(hand) { ui.PointerCursor.ResizeEW } else if a.link { ui.PointerCursor.Pointer } else { ui.PointerCursor.Default }
@@ -322,11 +326,12 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
                 dirty = true
                 continue
             }
+            if ev.kind == EV_FULL { full = ev.a == 1; a.set_fullscreen(full); dirty = true; continue }
             if ev.kind == EV_RIGHT || ev.kind == EV_MIDDLE {
                 hand.x = ev.a.to_f32() / 16.0
                 hand.y = ev.b.to_f32() / 16.0
                 dirty = true
-                if a.bar is .Some(_) { continue }
+                if a.bar is .Some(_) || a.settings { continue }
                 let tab = if a.menu is .None { a.tab_of(scene.hovered()) } else { Option<u64>.None }
                 if ev.kind == EV_RIGHT { if tab is .Some(id) { a.tab_menu(id, hand) } else if a.folder_of(scene.hovered()) is .Some(f) { a.folder_menu(f, hand) } else { a.context(hand, ev.mods) } }
                 else if tab is .Some(id) { a.close(id) } else if a.folder_of(scene.hovered()) is .Some(_) {} else { a.middle(hand) }

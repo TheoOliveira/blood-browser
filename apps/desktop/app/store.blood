@@ -4,6 +4,8 @@ namespace seiva
 @derive(std.Json)
 struct SavedTab { url: str = "", title: str = "", shelf: u64 = 0, space: u64 = 0, folder: u64 = 0 }
 @derive(std.Json)
+struct SavedKey { act: str = "", key: i64 = 0, mods: u64 = 0 }
+@derive(std.Json)
 struct SavedFolder { name: str = "", space: u64 = 0, open: bool = true }
 @derive(std.Json)
 struct SavedSpace { name: str = "", color: u64 = 0, panes: Vec<u64> = [], focus: u64 = 0 }
@@ -32,6 +34,7 @@ struct Saved {
     rules: Vec<SavedRule> = []
     folders: Vec<SavedFolder> = []
     side: u64 = 0
+    keys: Vec<SavedKey> = []
 }
 
 /// The session as text. Panes name tabs by their place in the list. Private tabs are left out.
@@ -53,7 +56,8 @@ pub fn App.save(a: App) -> str {
     let zooms = [SavedZoom { host: z.host.clone(), percent: z.percent } for z in a.zooms]
     let rules = [SavedRule { origin: r.origin.clone(), name: r.name.clone(), allow: r.allow } for r in a.rules]
     let folders = [SavedFolder { name: f.name.clone(), space: f.space, open: f.open } for f in a.folders]
-    std.json.encode(Saved { folders, side: a.side_w.to_u64(), zooms, rules, blocking: a.blocking, trusted: a.trusted.clone(),  space: a.space, sidebar: a.sidebar, search: a.search.clone(), spaces, tabs, history })
+    let keys = [SavedKey { act: b.name.clone(), key: b.key.to_i64(), mods: b.mods.to_u64() } for b in a.keys]
+    std.json.encode(Saved { keys, folders, side: a.side_w.to_u64(), zooms, rules, blocking: a.blocking, trusted: a.trusted.clone(),  space: a.space, sidebar: if a.fullscreen { a.had_sidebar } else { a.sidebar }, search: a.search.clone(), spaces, tabs, history })
 }
 
 /// The app `text` describes. Its tabs are all asleep, and wake when shown.
@@ -88,6 +92,7 @@ pub fn App.load_from(text: str) -> Option<App> {
     for v in s.history { a.history.push(Visit { url: v.url.clone(), title: v.title.clone(), count: v.count }) }
     for z in s.zooms { if z.percent >= 30 && z.percent <= 300 { a.zooms.push(Zoom { host: z.host.clone(), percent: z.percent }) } }
     for r in s.rules { if is_permit(r.name) && origin_of(r.origin) == r.origin && !r.origin.is_empty() { a.rules.push(Rule { origin: r.origin.clone(), name: r.name.clone(), allow: r.allow }) } }
+    a.load_keys([Binding { name: k.act.clone(), key: k.key.to_i32(), mods: k.mods.to_u32() } for k in s.keys if k.key > 0 && k.key < 70_000 && k.mods < 16])
     a.unsaved = false
     .Some(move a)
 }

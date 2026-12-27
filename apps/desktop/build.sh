@@ -43,7 +43,7 @@ deps() {
 
 # Só o pacote `ui` do repositório do Blood pode compilar o C da janela, por isso ele entra como
 # membro deste workspace em vez de dependência externa.
-# `buttons.patch` lhe acrescenta os botões direito e do meio.
+# `buttons.patch` lhe acrescenta os botões direito e do meio, e entrega o F11 à janela.
 packages() {
     want="$blood_commit $(sha256sum buttons.patch | cut -c1-16)"
     test "$(cat pkg/.commit 2>/dev/null || :)" != "$want" || return 0

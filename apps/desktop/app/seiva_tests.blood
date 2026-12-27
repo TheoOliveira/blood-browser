@@ -951,3 +951,24 @@ test "sound alone tells the time by pictures of itself, and speed leaves its pit
     // As many pictures a second on the screen as before.
     assert b.videos[0].fps() < 15.0 && std.text.join(decode_args(b.videos[0], 2, 2, true), " ").contains("atempo=2")
 }
+
+test "what was fetched is given again without asking, until its video is gone" {
+    let a = with_video()
+    a.gate = "chave"
+    asks(mut a, 1, "http://v.test.https.seiva:443/a.mp4", "bytes=0-")
+    let paused = "{\"method\":\"Fetch.requestPaused\",\"params\":{\"requestId\":\"J\",\"networkId\":\"N\",\"request\":{\"url\":\"https://v.test/a.mp4\",\"headers\":{}}"
+    hear(mut a, "$paused},\"sessionId\":\"S\"}")
+    hear(mut a, "$paused,\"responseStatusCode\":206,\"responseHeaders\":[{\"name\":\"content-range\",\"value\":\"bytes 0-2/9\"}]},\"sessionId\":\"S\"}")
+    a.pull_body(1, std.json.Value.parse("{\"body\":\"abc\"}")?)
+    let _ = said(mut a)
+    asks(mut a, 2, "http://v.test.https.seiva:443/a.mp4", "bytes=1-")
+    let text = std.text.from_utf8_lossy(a.pulls[1].out.view_of())
+    assert text.contains("bytes 1-8/9") && text.ends_with("\r\n\r\nbc") && a.pulls[1].at == 3
+    assert !said(mut a).contains("'fetch'")
+    // The rest is not there yet.
+    a.pulls[1].out.clear()
+    a.pull_more()
+    assert said(mut a).contains("'fetch'")
+    page_says(mut a, "{\"op\":\"gone\",\"id\":1,\"run\":1}")
+    assert a.pieces.is_empty()
+}

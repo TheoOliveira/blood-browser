@@ -29,6 +29,9 @@ pub struct Pull {
     sent: u64 = 0
 }
 
+/// A stretch of the file at `url` that video `video` of `tab` has fetched. `total` as in `Pull`.
+pub struct Piece { tab: u64, video: u64, url: str, at: u64, total: Option<u64>, list: bool, bytes: Vec<u8> }
+
 @derive(Copy, Eq, Show)
 pub enum Wait {
     /// For FFmpeg to say what it wants.
@@ -45,6 +48,8 @@ priv const FIRST: u64 = 262_144
 priv const PIECE: u64 = 2_097_152
 /// What a server that knows no pieces may send at once.
 priv const WHOLE: u64 = 67_108_864
+/// What all kept pieces may take together.
+priv const KEPT_CAP: u64 = 96_000_000
 priv const ASKED_CAP: u64 = 32_768
 /// Ends the host of an address that is secure in truth. FFmpeg only ever speaks plainly, to us.
 priv const SECURE: str = ".https.seiva"
@@ -147,6 +152,7 @@ priv fn App.refuse(mut a: App, k: u64, why: str) {
 
 /// Has the page ask for the next piece.
 priv fn App.pull_on(mut a: App, k: u64) {
+    if a.pull_kept(k) { return }
     let .Some(i) = a.at(a.pulls[k].tab) else { a.pulls[k].state = .Over; return }
     a.pulls[k].state = .Engine
     a.pulls[k].turn += 1
@@ -258,6 +264,17 @@ pub fn App.pull_body(mut a: App, n: u64, r: std.json.Value) {
     let bytes = if coded { std.enc.base64_decode_vec(std.bytes.of_str(field(r, "body")), .Standard) catch { _ => [] } } else { std.slice.to_vec(std.bytes.of_str(field(r, "body"))) }
     let whole = a.pulls[k].status != 206
     if whole { a.pulls[k].total = .Some(bytes.len()) }
+    // A list that has its end will not change.
+    let list = a.pulls[k].list
+    if !list || std.text.from_utf8_lossy(bytes).contains("#EXT-X-ENDLIST") { a.keep_piece(k, if whole { 0 } else { a.pulls[k].at }, bytes) }
+    let skip = if whole { std.num.min(a.pulls[k].at, bytes.len()) } else { 0 }
+    let short = bytes.len() < a.pulls[k].piece
+    a.pulls[k].piece = std.num.min(a.pulls[k].piece * 2, PIECE)
+    a.pull_give(k, bytes.view_of()[skip..bytes.len()], whole || short && a.pulls[k].total is .None)
+}
+
+/// Passes on what comes next. `last`: nothing follows.
+priv fn App.pull_give(mut a: App, k: u64, bytes: [u8], last: bool) {
     if a.pulls[k].list {
         let text = list_by_us(std.text.from_utf8_lossy(bytes))
         a.pulls[k].out.push_str("HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: ${text.len()}\r\nConnection: close\r\n\r\n$text")
@@ -265,7 +282,6 @@ pub fn App.pull_body(mut a: App, n: u64, r: std.json.Value) {
         return
     }
     let at = a.pulls[k].at
-    let skip = if whole { std.num.min(at, bytes.len()) } else { 0 }
     if !a.pulls[k].answered {
         a.pulls[k].answered = true
         let size = match a.pulls[k].total {
@@ -274,11 +290,37 @@ pub fn App.pull_body(mut a: App, n: u64, r: std.json.Value) {
         }
         a.pulls[k].out.push_str("HTTP/1.1 206 Partial Content\r\nAccept-Ranges: bytes\r\n${size}Connection: close\r\n\r\n")
     }
-    a.pulls[k].out.push_bytes(bytes.view_of()[skip..bytes.len()])
-    a.pulls[k].at = at + bytes.len() - skip
-    let end = whole || bytes.is_empty() || (match a.pulls[k].total { .Some(t) => a.pulls[k].at >= t, .None => bytes.len() < a.pulls[k].piece })
-    a.pulls[k].piece = std.num.min(a.pulls[k].piece * 2, PIECE)
+    a.pulls[k].out.push_bytes(bytes)
+    a.pulls[k].at = at + bytes.len()
+    let end = last || bytes.is_empty() || (match a.pulls[k].total { .Some(t) => a.pulls[k].at >= t, .None => false })
     a.pulls[k].state = if end { .Over } else { .Room }
+}
+
+/// Gives what was kept from there on, if anything was.
+priv fn App.pull_kept(mut a: App, k: u64) -> bool {
+    let (tab, video, at) = (a.pulls[k].tab, a.pulls[k].video, a.pulls[k].at)
+    let url = a.pulls[k].url.clone()
+    let .Some(n) = a.pieces.find_index { p => p.tab == tab && p.video == video && p.at <= at && at < p.at + p.bytes.len() && p.url == url } else { return false }
+    let piece = a.pieces.remove(n) catch { _ => return false }
+    a.pulls[k].total = piece.total
+    a.pulls[k].list = piece.list
+    let from = if piece.list { 0 } else { at - piece.at }
+    a.pull_give(k, piece.bytes.view_of()[from..piece.bytes.len()], false)
+    a.pieces.push(move piece)
+    true
+}
+
+priv fn App.keep_piece(mut a: App, k: u64, at: u64, bytes: Vec<u8>) {
+    if bytes.is_empty() { return }
+    let sum = bytes.len()
+    for p in a.pieces { sum += p.bytes.len() }
+    while sum > KEPT_CAP && !a.pieces.is_empty() { let old = a.pieces.remove(0) catch { _ => break }; sum -= old.bytes.len() }
+    a.pieces.push(Piece { tab: a.pulls[k].tab, video: a.pulls[k].video, url: a.pulls[k].url.clone(), at, total: a.pulls[k].total, list: a.pulls[k].list, bytes: bytes.clone() })
+}
+
+/// Forgets the pieces of videos that are gone.
+pub fn App.drop_pieces(mut a: App) {
+    for p in move std.mem.replace(mut a.pieces, []) { if a.video_at(p.tab, p.video) is .Some(_) { a.pieces.push(move p) } }
 }
 
 /// The page could not fetch it: no such host, or its own rules forbid.
@@ -363,7 +405,8 @@ pub fn App.exchange(mut a: App, mut x: Exchange, sh: ui.Window) -> bool needs { 
         std.sys.close_raw(fd)
     }
     a.pull_more()
-    waiting
+    // What was kept is there at once, and nothing else wakes the window to send it.
+    waiting || (a.pulls.find_index { p => !p.out.is_empty() }) is .Some(_)
 }
 
 pub fn close_exchange(move x: Exchange) needs { std.sys.Net, ui.WindowHost, std.os.Libc } {

@@ -251,6 +251,8 @@ pub struct App {
     videos: Vec<Video> = []
     /// What FFmpeg is fetching through us, on which port, and the password for it (see `pull.blood`).
     pulls: Vec<Pull> = []
+    /// What came lately, the newest last: a jump within a video asks for much of it again.
+    pieces: Vec<Piece> = []
     port: u16 = 0
     gate: str = ""
 }

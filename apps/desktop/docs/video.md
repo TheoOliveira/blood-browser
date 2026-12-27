@@ -19,7 +19,8 @@ O YouTube em si ainda não foi testado: ele recusa a máquina de teste, que fica
 O `ffmpeg` não tem rede. Ele pensa falar com um *proxy*, que é a janela, em uma porta deste computador que só abre com
 uma senha sorteada a cada execução. A janela faz a página pedir o vídeo ao motor, em pedaços de até 2 MB, e recolhe a
 resposta antes que a página a veja. Assim os cookies, o bloqueio de anúncios e os certificados são os do motor, em cada
-segmento e em cada redirecionamento. (`app/pull.blood`)
+segmento e em cada redirecionamento. Ela guarda até 96 MB dos pedaços mais recentes, enquanto o vídeo existir, para que um
+salto não os busque de novo. (`app/pull.blood`)
 
 No MSE, a página busca o vídeo e o entrega em partes. O script as corta em trechos com começo e fim conhecidos, a
 janela os guarda, e dois `ffmpeg` os decodificam, um para a imagem e outro para o som. (`app/mse.blood`)
@@ -59,7 +60,8 @@ Visto na tela, no Linux com X11 e placa de vídeo emulada, com vídeos de teste 
 | Medida, 1280×720 a 30 quadros por segundo, exibido em 800×450 | |
 | --- | ---: |
 | Quadros mostrados | cerca de 27 por segundo |
-| Som em relação à imagem | até 70 ms de diferença; em geral menos de 20 em arquivo direto e menos de 55 no MSE |
+| Som em relação à imagem | até 70 ms de diferença; em geral menos de 35 em arquivo direto e menos de 60 no MSE |
+| Salto, até a imagem nova | 0,11 a 0,16 s em arquivo direto, 0,09 a 0,35 s em HLS |
 | `ffmpeg` | cerca de 17% de um núcleo, 95 MB; no MSE são dois, 155 MB |
 | Tocador do som | cerca de 1% de um núcleo, 11 MB |
 | Motor | cerca de 3% de um núcleo |
@@ -78,7 +80,8 @@ A placa emulada ocupa quase três núcleos para desenhar a janela. Com uma placa
 - Vídeo de outro endereço, quando a regra `connect-src` do site (CSP) não permite que a página o busque
 - Ao abrir o primeiro vídeo, o som pode começar até 0,8 s depois da imagem, já no ponto certo
 - Escolha de qualidade no HLS: fica a primeira da lista
-- Mudar o volume ou saltar reinicia o `ffmpeg`, com 0,1 a 0,2 s de pausa
+- Mudar a velocidade ou o tamanho de um vídeo tocando, ou repeti-lo, reinicia o `ffmpeg`, com 0,1 a 0,3 s de pausa
+- Um salto para um trecho que ainda não veio espera a rede
 - Ao rolar, a faixa do vídeo pode piscar em verde por um quadro
 - Sombras meio transparentes sobre o vídeo saem um pouco mais claras que no Chrome
 - Decodificação pela placa de vídeo. Wayland, macOS e Windows não foram testados
@@ -104,11 +107,11 @@ Cada linha de "não podem" foi tentada de dentro do isolamento e recusada. O que
 
 ## O tamanho do que falta
 
-O vídeo ocupa cerca de 2500 linhas, 780 delas de JavaScript. As estimativas abaixo são palpites a partir dele.
+O vídeo ocupa cerca de 2600 linhas, 780 delas de JavaScript. As estimativas abaixo são palpites a partir dele.
 
 | Parte | Linhas | Risco | Muda o motor? |
 | --- | ---: | --- | --- |
-| 1. Um decodificador que fica vivo (libav ou processo próprio), para saltos e volume sem pausa | 800 a 1200 | médio | não |
+| 1. Preparar o próximo trecho com antecedência, para trocar de qualidade e repetir sem pausa | 200 a 400 | médio | não |
 | 2. Decodificação pela placa (VA-API, VideoToolbox) sem copiar cada quadro | 600 a 1000 | alto | não, mas muda o pacote `ui` |
 | 3. macOS, Windows e Wayland | 300 a 600 | médio | não |
 | 4. DRM (Widevine) | — | licença do Google | fora do alcance |
@@ -116,4 +119,5 @@ O vídeo ocupa cerca de 2500 linhas, 780 delas de JavaScript. As estimativas aba
 A dúvida que resta no MSE é se o JavaScript interpretado aguenta o player do YouTube. Se não aguentar, o caminho é o JIT
 que já está no `ROADMAP.md`, e não o vídeo.
 
-**Ordem:** 1, depois o resto.
+Um decodificador que fica vivo (libav) não é mais necessário para os saltos: guardar os pedaços já resolveu a maior parte
+da demora, e o volume passou a ser do tocador do som.

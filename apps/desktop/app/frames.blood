@@ -49,6 +49,7 @@ priv fn App.world_gone(mut a: App, i: u64, world: u64) {
     let tab = a.tabs[i].id
     for v in a.videos { if v.tab == tab && v.world == world && !v.image.is_none() { a.stale.push(v.image) } }
     a.videos.retain { v => v.tab != tab || v.world != world }
+    a.drop_pieces()
 }
 
 /// Which context spoke: 0 for the page itself.

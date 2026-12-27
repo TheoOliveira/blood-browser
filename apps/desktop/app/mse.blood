@@ -459,7 +459,7 @@ const run = s => {
   tell('play', s, { from: t, still: s.paused, ...how(s), unseen: s.bare, w: i.w, h: i.h, fps: Math.min(60, Math.max(1, Math.round(rate * 100) / 100)), until: Math.min(v.turn, 1e6), feeds });
 };
 const wait = s => {
-  s.time = now(s); s.running = false; s.run++;
+  s.time = now(s); s.running = s.busy = s.late = false; s.run++;
   tell('pause', s);
   if (!s.stalled) { s.stalled = true; if (!s.paused || s.seeking) fire(s, 'waiting') }
 };

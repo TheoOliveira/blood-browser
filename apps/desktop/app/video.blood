@@ -106,7 +106,7 @@ const load = el => {
   detach(s);
   for (const k of s.sized || []) el.style.removeProperty(k);
   if (s.waits) settle(s, oops('AbortError', 'The video was replaced'));
-  Object.assign(s, { url: '', w: 0, h: 0, length: NaN, ready: 0, time: 0, at: 0, rate: 1, bare: s.unseen, was: false, wide: 0, running: false, paused: true, ended: false, seeking: false, error: null, waits: [], sent: '', sized: [], stalled: false, drawn: false, loaded: false, begun: false, fed: null });
+  Object.assign(s, { url: '', w: 0, h: 0, length: NaN, ready: 0, time: 0, at: 0, rate: 1, bare: s.unseen, was: false, wide: 0, running: false, paused: true, ended: false, seeking: false, error: null, waits: [], sent: '', sized: [], busy: false, late: false, stalled: false, drawn: false, loaded: false, begun: false, fed: null });
   s.run++;
   const url = source(el), ms = given.has(el) ? inner(given.get(el)) : made.get(url);
   if (!ms && !playable(url) || ms && ms.s) { if (all.delete(s.id)) tell('gone', s); return null }
@@ -128,18 +128,24 @@ const start = s => {
   s.time = now(s);
   s.running = false;
   s.run++;
+  clearTimeout(s.later);
+  s.late = false; s.busy = true;
   s.rate = speed(s.el);
   const to = place(s);
   s.wide = to ? to.w : 0;
   // There is nothing to show of a sound that is not playing.
-  if (s.bare && s.paused) { tell('pause', s); s.drawn = true; if (s.seeking) { s.seeking = false; setTimeout(() => fire(s, 'timeupdate', 'seeked')) } return }
+  if (s.bare && s.paused) { tell('pause', s); s.busy = false; s.drawn = true; if (s.seeking) { s.seeking = false; setTimeout(() => fire(s, 'timeupdate', 'seeked')) } return }
   if (s.ms) { run(s); return }
   tell('play', s, { from: s.time, still: s.paused, ...how(s) });
 };
 const speed = el => Math.min(16, Math.max(0.0625, el.playbackRate || 1));
 const volume = s => s.el.muted ? 0 : s.el.volume;
 const how = s => ({ volume: volume(s), rate: s.rate });
-const soon = s => { clearTimeout(s.later); s.later = setTimeout(() => start(s), 80) };
+/// Starts now, or once what is on its way has come: dragging along a video shows some of it.
+const soon = s => {
+  clearTimeout(s.later);
+  if (s.busy) { s.late = true; s.later = setTimeout(() => start(s), 600) } else start(s);
+};
 
 const show = s => {
   if (s.shown || s.bare) return;
@@ -243,6 +249,8 @@ const hear = {
   },
   /// The first picture of a run is there.
   going(s) {
+    s.busy = false;
+    if (s.late) { show(s); start(s); return }
     s.at = performance.now();
     s.running = !s.paused;
     show(s);
@@ -252,6 +260,8 @@ const hear = {
   },
   time(s, t) { if (s.running) { s.time = t; s.at = performance.now(); fire(s, 'timeupdate') } },
   end(s, pictures) {
+    s.busy = false;
+    if (s.late) { start(s); return }
     if (s.ms && !over(s, pictures)) return;
     s.running = false;
     s.time = isFinite(s.length) ? s.length : s.time;
@@ -331,7 +341,7 @@ P.pause = function () {
   if (!s) return pause.call(this);
   if (s.paused) return;
   s.time = now(s);
-  s.running = false; s.paused = true; s.run++;
+  s.running = s.busy = s.late = false; s.paused = true; s.run++;
   clearTimeout(s.later);
   tell('pause', s);
   settle(s, oops('AbortError', 'pause() was called'));
@@ -477,12 +487,14 @@ pub fn App.may_fetch(a: App, i: u64, url: str) -> bool {
 priv fn App.drop_video(mut a: App, tab: u64, id: u64) {
     for v in a.videos { if v.tab == tab && v.id == id && !v.image.is_none() { a.stale.push(v.image) } }
     a.videos.retain { v => v.tab != tab || v.id != id }
+    a.drop_pieces()
 }
 
 /// The page of `tab` is gone, and its videos too.
 pub fn App.drop_videos(mut a: App, tab: u64) {
     for v in a.videos { if v.tab == tab && !v.image.is_none() { a.stale.push(v.image) } }
     a.videos.retain { v => v.tab != tab }
+    a.drop_pieces()
 }
 
 pub fn App.has_videos(a: App, tab: u64) -> bool { (a.videos.find_index { v => v.tab == tab }) is .Some(_) }

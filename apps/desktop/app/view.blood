@@ -2,7 +2,7 @@
 namespace seiva
 
 @derive(Copy, Eq)
-pub enum Act { NewTab, Address, Back, Forward, Reload, Stop, Sidebar, Split, AddSpace, Rename, Recolor, CloseBar, Accept, Refuse
+pub enum Act { NewTab, Terminal, TerminalBeside, Address, Back, Forward, Reload, Stop, Sidebar, Split, AddSpace, Rename, Recolor, CloseBar, Accept, Refuse
     Find, FindNext, FindBack, CloseFind, CloseMenu, Pdf, Elsewhere, Downloads, Secret, RemoveSpace, ClearHistory, ClearCookies, Trust, Blocking, Site, Marks, ImportMarks, ChooseMarks, ClearMarks, Engine { at: u64 } }
 
 pub enum Msg {
@@ -166,6 +166,7 @@ priv fn tool(mut v: ui.View<Msg>, key: str, g: Glyph, on: bool, move msg: Msg) {
 /// The square that stands for a site: its first letter on a colour of its own.
 priv fn badge(a: App, mut v: ui.View<Msg>, t: Tab, size: f32) {
     if t.loading { glyph(mut v, "spin", .Spin, size, ink(0.9)); return }
+    if t.term { glyph(mut v, "term", .Bolt, size, ink(if t.life is .Asleep { 0.55 } else { 0.9 })); return }
     if t.secret { glyph(mut v, "mask", .Mask, size, ink(0.9)); return }
     if a.icon_of(t.url) is .Some(image) {
         let st = v.style(ui.Style { radius: size * 0.2, opacity: if t.life is .Asleep { 0.55 } else { 1.0 } })
@@ -250,7 +251,7 @@ priv fn sidebar(a: App, mut v: ui.View<Msg>) {
             tool(mut v, "back", .Left, match cur { .Some(i) => a.tabs[i].back is .Some(_) || !a.tabs[i].beneath.is_empty(), .None => false }, .Do { act: .Back })
             tool(mut v, "forward", .Right, match cur { .Some(i) => a.tabs[i].forward is .Some(_), .None => false }, .Do { act: .Forward })
             if loading { tool(mut v, "stop", .Cross, true, .Do { act: .Stop }) }
-            else { tool(mut v, "reload", .Reload, cur is .Some(_), .Do { act: .Reload }) }
+            else { tool(mut v, "reload", .Reload, cur is .Some(_) && !a.in_terminal(), .Do { act: .Reload }) }
         }
         let pill = v.style(ui.Style { radius: 9.0, bg: .Some(ink(0.12)), hover_bg: .Some(ink(0.18)), pad: ui.Insets.xy(if a.current() is .Some(_) { 6.0 } else { 11.0 }, 0.0), clip_children: true })
         v.row("address", ui.Box { h: .Fixed { pt: 36.0 }, align: .Center, gap: 8.0, style: pill }) { mut v =>
@@ -265,8 +266,8 @@ priv fn sidebar(a: App, mut v: ui.View<Msg>) {
                     v.on_click(.Do { act: .Site })
                     glyph(mut v, "find", g, 13.0, color)
                 }
-            } else { glyph(mut v, "find", g, 13.0, color) }
-            let text = match cur { .Some(i) => if a.tabs[i].url == "about:blank" { "Nova aba" } else { host_of(a.tabs[i].url) }, .None => "Buscar ou digitar URL" }
+            } else { glyph(mut v, "find", if a.in_terminal() { Glyph.Bolt } else { g }, 13.0, color) }
+            let text = match cur { .Some(i) => if a.tabs[i].term { "Terminal" } else if a.tabs[i].url == "about:blank" { "Nova aba" } else { host_of(a.tabs[i].url) }, .None => "Buscar ou digitar URL" }
             let f = v.style(type_of(13.0, ui.FACE_REGULAR, ink(if cur is .Some(_) { 0.95 } else { 0.6 })))
             v.text("url", fit(mut v, text, 170.0, 13.0), f)
         }
@@ -282,6 +283,12 @@ priv fn sidebar(a: App, mut v: ui.View<Msg>) {
                 glyph(mut v, "plus", .Plus, 16.0, ink(0.6))
                 let f = v.style(type_of(13.0, ui.FACE_REGULAR, ink(0.6)))
                 v.text("t", "Nova aba", f)
+                v.space()
+                let hit = v.style(ui.Style { radius: 6.0, opacity: 0.6, hover_opacity: .Some(1.0), hover_bg: .Some(ink(0.16)) })
+                v.row("terminal", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: hit }) { mut v =>
+                    v.on_click(.Do { act: .Terminal })
+                    glyph(mut v, "g", .Bolt, 14.0, ink(0.9))
+                }
             }
             // The newest tab goes first, right under the button that made it.
             for k in 0..a.tabs.len() {
@@ -420,6 +427,7 @@ priv fn page(a: App, t: Tab, r: Area, ring: bool, mut v: ui.View<Msg>, p: Palett
     })
     v.stack_at("page", t.id, ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: st }) { mut v =>
         if !t.error.is_empty() { broken(t, mut v) }
+        else if t.term { if a.shell_of(t.id) is .Some(k) { ui.terminal.view_pane(a.shells[k].pane, mut v) } }
         else if t.shot is .Some(s) {
             videos(a, t, r, mut v)
             // One texel to a pixel: while the window changes size the old picture is cut, not stretched.
@@ -481,7 +489,7 @@ priv fn opening(a: App, t: Tab, mut v: ui.View<Msg>) {
 
 priv fn broken(t: Tab, mut v: ui.View<Msg>) {
     v.col("broken", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 18.0 }) { mut v =>
-        let title = "Não deu para abrir ${if t.failed.is_empty() { host_of(t.url) } else { t.failed.clone() }}"
+        let title = if t.term { "Não deu para abrir o terminal" } else { "Não deu para abrir ${if t.failed.is_empty() { host_of(t.url) } else { t.failed.clone() }}" }
         center(mut v, "why", title, if t.failed.is_empty() { t.error.clone() } else { "${host_of(t.url)} levou a este endereço. ${t.error}" })
         push(mut v, "again", "Tentar de novo", true, 0x3a3a42, .Do { act: .Reload })
     }
@@ -663,7 +671,7 @@ priv fn dialog(t: Tab, d: Dialog, mut v: ui.View<Msg>, p: Palette) {
         v.col("dialog", ui.Box { w: .Fixed { pt: 380.0 }, gap: 14.0, style: card }) { mut v =>
             let head = v.style(type_of(12.0, ui.FACE_SEMIBOLD, ink(0.55)))
             let body = v.style(type_of(14.0, ui.FACE_REGULAR, ink(0.95)))
-            v.text("host", "${host_of(t.url)} diz", head)
+            v.text("host", if t.term { "Terminal" } else { "${host_of(t.url)} diz" }, head)
             v.text_box("text", d.text, .Fill, .Hug, body)
             if d.kind == "prompt" {
                 let f = v.style(ui.Style { bg: .Some(ink(0.08)), radius: 8.0, pad: ui.Insets.xy(10.0, 8.0), color: .Some(ink(0.95)) })
@@ -793,6 +801,8 @@ pub fn on(mut a: App, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 pub fn App.act(mut a: App, act: Act) {
     match act {
         .NewTab => a.open_bar(.NewTab)
+        .Terminal => { let id = a.add_terminal(); a.select(id) }
+        .TerminalBeside => { let id = a.add_terminal(); a.split_with(id) }
         .Address => a.open_bar(.Address)
         .Back => a.go(false)
         .Forward => a.go(true)

@@ -2,7 +2,7 @@
 namespace seiva
 
 @derive(std.Json)
-struct SavedTab { url: str = "", title: str = "", shelf: u64 = 0, space: u64 = 0 }
+struct SavedTab { url: str = "", title: str = "", shelf: u64 = 0, space: u64 = 0, term: bool = false, cwd: str = "" }
 @derive(std.Json)
 struct SavedSpace { name: str = "", color: u64 = 0, panes: Vec<u64> = [], focus: u64 = 0 }
 @derive(std.Json)
@@ -40,7 +40,7 @@ pub fn App.save(a: App) -> str {
         spaces.push(SavedSpace { name: s.name.clone(), color: s.color, panes, focus: s.focus })
     }
     let tabs = [SavedTab {
-        url: t.url.clone(), title: t.title.clone(), space: t.space
+        url: t.url.clone(), title: if t.term { "" } else { t.title.clone() }, space: t.space, term: t.term, cwd: t.cwd.clone()
         shelf: match t.shelf { .Favorite => 0, .Pinned => 1, .Today => 2 }
     } for t in a.tabs if !t.secret]
     let history = [SavedVisit { url: v.url.clone(), title: v.title.clone(), count: v.count } for v in a.history]
@@ -60,7 +60,7 @@ pub fn App.load_from(text: str) -> Option<App> {
         let shelf: Shelf = match t.shelf { 0 => .Favorite, 1 => .Pinned, _ => .Today }
         let id = a.next
         a.next += 1
-        a.tabs.push(Tab { id, url: t.url.clone(), title: t.title.clone(), shelf, space: std.num.min(t.space, s.spaces.len() - 1) })
+        a.tabs.push(Tab { id, url: t.url.clone(), title: t.title.clone(), shelf, space: std.num.min(t.space, s.spaces.len() - 1), term: t.term, cwd: t.cwd.clone() })
         ids.push(id)
     }
     for x in s.spaces {

@@ -5,6 +5,8 @@ pub const CTRL: u32 = 1
 pub const SHIFT: u32 = 2
 pub const ALT: u32 = 4
 pub const SUPER: u32 = 8
+/// Not a key: says that a terminal lets this shortcut through.
+priv const HERE: u32 = 0x4000_0000
 
 /// The pointer, between events.
 pub struct Hand {
@@ -67,6 +69,23 @@ pub fn App.shortcut(mut a: App, key: i32, mods: u32) -> bool {
         }
         return false
     }
+    // Ctrl with a letter means something to a shell. There the window's own shortcuts take Shift as well.
+    if mods & HERE == 0 && a.in_terminal() && !a.typing() {
+        if m == CTRL {
+            let ours = key == 9 || (key >= '0' && key <= '9') || key == '=' || key == '+' || key == '-'
+            if !ours { return false }
+        } else if m == CTRL | SHIFT {
+            let k = if key >= 'A' && key <= 'Z' { key + 32 } else if key == '|' { 92 } else { key }
+            match k {
+                'c' | 'v' => return false
+                't' | 'w' | 'l' | 's' | 'd' | 'f' | 92 => return a.shortcut(k, CTRL | HERE)
+                _ => {}
+            }
+        } else if m == ALT {
+            // Alt+digit still changes spaces. The arrows go from word to word.
+            if key < '1' || key > '9' { return false }
+        } else { return false }
+    }
     if m == 0 && key == ui.engine.HOST_KEY_F5 { a.reload(); return true }
     if m == ALT {
         if key == ui.engine.HOST_KEY_LEFT { a.go(false); return true }
@@ -110,6 +129,7 @@ pub fn App.shortcut(mut a: App, key: i32, mods: u32) -> bool {
             'p' => a.act(.Secret)
             '=' | '+' => a.zoom(1)
             9 => a.step(-1)
+            ui.engine.HOST_KEY_ENTER => a.act(.Terminal)
             _ => return false
         }
         return true
@@ -158,6 +178,7 @@ pub fn App.pointer_moved(mut a: App, mut h: Hand, mods: u32, flush: bool) {
     h.moved_ns = a.now_ns
     let .Some(k) = a.under(h) else { a.link = false; return }
     let .Some(i) = a.at(a.spaces[a.space].panes[k]) else { return }
+    if a.tabs[i].term { a.shell_pointer(i, k, h, ui.engine.EV_MOVE, mods); return }
     let down = h.held is .Some(_)
     let held: u32 = if down { 1 } else { 0 }
     a.tell(i, .Nothing, "Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",${point(a, h, k)},\"button\":\"${if down { "left" } else { "none" }}\",\"buttons\":$held,\"modifiers\":${bits(mods)}}")
@@ -184,6 +205,7 @@ pub fn App.pressed(mut a: App, mut h: Hand, mods: u32) -> bool {
     h.click_x = h.x
     h.click_y = h.y
     h.held = .Some(id)
+    if a.tabs[i].term { a.shell_pointer(i, k, h, ui.engine.EV_DOWN, mods); return true }
     a.tell(i, .Nothing, "Input.dispatchMouseEvent", "{\"type\":\"mousePressed\",${point(a, h, k)},\"button\":\"left\",\"buttons\":1,\"clickCount\":${h.clicks},\"modifiers\":${bits(mods)}}")
     true
 }
@@ -195,7 +217,18 @@ pub fn App.released(mut a: App, mut h: Hand, mods: u32) -> bool {
     h.held = .None
     let .Some(k) = pane else { return true }
     let .Some(i) = a.at(id) else { return true }
+    if a.tabs[i].term { a.shell_pointer(i, k, h, ui.engine.EV_UP, mods); return true }
     a.tell(i, .Nothing, "Input.dispatchMouseEvent", "{\"type\":\"mouseReleased\",${point(a, h, k)},\"button\":\"left\",\"buttons\":0,\"clickCount\":${h.clicks},\"modifiers\":${bits(mods)}}")
+    true
+}
+
+/// The wheel over a terminal, which counts in lines. False when there is none under the pointer.
+pub fn App.shell_wheeled(mut a: App, h: Hand, wheel: i32, mods: u32) -> bool {
+    if mods & CTRL != 0 { return false }
+    let .Some(k) = a.under(h) else { return false }
+    let .Some(i) = a.at(a.spaces[a.space].panes[k]) else { return false }
+    if !a.tabs[i].term { return false }
+    a.shell_pointer(i, k, h, ui.engine.EV_SCROLL, mods, wheel)
     true
 }
 
@@ -237,6 +270,7 @@ priv fn named(key: i32) -> Option<Named> {
 /// A key without a character, or a letter with Ctrl or Alt, for the page.
 pub fn App.page_key(mut a: App, key: i32, mods: u32, paste: Option<str>) {
     let .Some(i) = a.current() else { return }
+    if a.tabs[i].term { if a.shell_of(a.tabs[i].id) is .Some(k) { a.shell_input(k, .Copy) }; return }
     if mods & (CTRL | SHIFT | ALT) == CTRL {
         match key {
             'c' => { a.eval(i, .Copy, SELECTED); return }
@@ -282,6 +316,7 @@ pub fn App.page_char(mut a: App, c: u32) {
 /// Pasted text, or a whole word from an input method.
 pub fn App.page_text(mut a: App, text: str) {
     let .Some(i) = a.current() else { return }
+    if a.tabs[i].term { if a.shell_of(a.tabs[i].id) is .Some(k) { a.shell_input(k, .Paste(text.clone())) }; return }
     let q = quoted(text)
     a.tabs[i].touched = true
     a.tell(i, .Nothing, "Input.insertText", "{\"text\":$q}")

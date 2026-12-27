@@ -30,6 +30,7 @@ pub fn App.shield(mut a: App, i: u64) {
 /// Lets the focused page's site show its advertising, or stops it again.
 pub fn App.trust(mut a: App) {
     let .Some(i) = a.current() else { return }
+    if a.tabs[i].term { return }
     let host = host_of(a.tabs[i].url)
     if a.trusted.contains(host) { a.trusted.retain { h => h != host }; a.say("Bloqueando anúncios em $host") }
     else { a.trusted.push(host.clone()); a.say("Anúncios liberados em $host") }

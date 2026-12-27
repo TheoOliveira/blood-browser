@@ -13,7 +13,7 @@ Instale antes os pacotes, o motor e o compilador, como no README da raiz.
 ./build.sh install    # compila e instala em ~/.local (ou em --prefix DIR)
 ```
 
-Na primeira vez, `build.sh` baixa em `pkg/` os pacotes `ui`, `image`, `abi` e `verify` do Blood, no mesmo commit do compilador, e aplica `buttons.patch`: ele faz a janela receber os botões direito e do meio do mouse, que o `ui` ignora. `pkg/` não vai para o git.
+Na primeira vez, `build.sh` baixa em `pkg/` os pacotes `ui`, `image`, `abi`, `pty`, `vt` e `verify` do Blood, no mesmo commit do compilador, e aplica dois remendos. `buttons.patch` faz a janela receber os botões direito e do meio do mouse, que o `ui` ignora. `terminal.patch` traduz o terminal e lhe tira a parte que fala com servidores. `pkg/` não vai para o git.
 
 ## Variáveis
 
@@ -32,7 +32,7 @@ SEIVA_DATA=$(mktemp -d) out/seiva exemplo.com
 
 | Arquivo em `app/` | |
 | --- | --- |
-| `main.blood` | abre a janela, inicia o motor e espera os dois. Com `player.blood`, é o único que toca o sistema |
+| `main.blood` | abre a janela, inicia o motor e espera os dois. Com `player.blood` e `shell.blood`, é o único que toca o sistema |
 | `model.blood` | o estado: abas, espaços, histórico, barra de comando. Sem E/S |
 | `view.blood` | desenha o estado |
 | `input.blood` | atalhos, e teclado e mouse levados à página |
@@ -44,6 +44,8 @@ SEIVA_DATA=$(mktemp -d) out/seiva exemplo.com
 | `video.blood` | os vídeos da página: o que ela pede e onde aparecem ([estudo](docs/video.md)) |
 | `player.blood` | os processos `ffprobe` e `ffmpeg` por trás dos vídeos |
 | `cage.blood`, `cage.c` | o isolamento desses processos |
+| `terminal.blood` | as abas de terminal: a tela de cada shell e o que se faz nela |
+| `shell.blood` | os shells por trás dos terminais |
 | `engine.blood` | o protocolo DevTools |
 | `store.blood` | a sessão em disco |
 | `seiva_tests.blood` | os testes |
@@ -55,6 +57,9 @@ SEIVA_DATA=$(mktemp -d) out/seiva exemplo.com
 - `model`, `view` e `engine` não fazem E/S: mensagens para o motor se juntam em `App.out`, pedidos ao sistema em `App.errands`, e `main` os executa. Por isso os testes rodam sem janela.
 - Um segundo `seiva` sobre os mesmos dados entrega seus links ao primeiro, pelo FIFO `links`, e sai.
 - O motor obedece às permissões, mas nunca pergunta. `permits.blood` põe em cada página um script que segura o pedido até a janela responder; o script não decide nada, quem decide é a regra dada ao motor (`Browser.setPermission`). Quadros de outros sites não podem pedir.
+- Um terminal é uma aba com `Tab.term`. Só `App.add_terminal`, chamada por um gesto na janela, e `session.json` ligam essa marca: não há endereço que leve a um terminal. O motor não sabe que essas abas existem, e `App.tell` não lhe repassa nada do que se faz nelas.
+- O que um programa imprime no terminal não toca a área de transferência nem abre nada. Um link só abre com Ctrl e clique, e só se for `http` ou `https`. Colar várias linhas pede confirmação.
+- Ao fechar um terminal, o shell recebe `SIGHUP`, para guardar o histórico, e tem 1,5 s para sair. Se outro programa está na frente dele, a janela pergunta antes. Isso e a pasta atual vêm de `/proc`, só no Linux.
 - A localização vem do GeoClue, pelo programa `where-am-i` (no Ubuntu, pacote `geoclue-2-demo`), e só depois do sim. As notificações saem por `notify-send`.
 - Com o navegador fechado, `session.json` pode ser editado à mão.
 

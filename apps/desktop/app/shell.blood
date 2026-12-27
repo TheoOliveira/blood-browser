@@ -1,0 +1,173 @@
+/// The shells behind the terminals: starts them, carries bytes between them and the screens in
+/// `terminal.blood`, and ends them. With `main.blood` and `player.blood`, all that touches the system.
+namespace seiva
+
+pub const SHELLS: u32 = 0x4005
+priv const F_SETFL: i32 = 4
+/// How long a shell that was told to hang up may take to leave.
+priv const LEAVE_NS: u64 = 1_500_000_000
+/// Read at a time from one shell, so that a noisy one cannot hold up the window.
+priv const GULP: u64 = 262_144
+
+pub struct Running {
+    tab: u64
+    run: u64
+    pty: pty.Pty
+    watch: Option<ui.FdWake>
+    /// When it was told to hang up; 0 while its tab is open.
+    leaving_ns: u64 = 0
+}
+
+/// Measures the letters again when their size or the screen's scale changed.
+pub fn App.measure_letters(mut a: App, mut sh: ui.Window) needs { ui.WindowHost, std.sys.Process } {
+    let (pt, scale) = (a.letter_pt(), a.window.scale)
+    if a.letters.pt == pt && a.letters.scale == scale { return }
+    // Only a tab that is a terminal needs them.
+    if !(a.tabs.any { t => t.term }) { return }
+    let first = a.letters.pt == 0.0
+    let base = ui.terminal.CellMetrics.default_mono()
+    let ten = "MMMMMMMMMM"
+    let wide = sh.measure_text(ten, pt, ui.FACE_MONO, "")
+    let cell = ui.terminal.CellMetrics { cell_w: if wide >= 10.0 { wide / 10.0 } else { base.cell_w * pt / LETTER_PT }, cell_h: base.cell_h * pt / LETTER_PT, scale_factor: scale, ..base }
+    if sh.font_metrics(pt, ui.FACE_MONO) is .Some(m) {
+        if m.valid() { cell.cell_h = std.f32.ceil(m.line_h() * 1.12); cell.ascent = m.ascent; cell.descent = m.descent }
+    }
+    let (bold, italic) = (a.letters.bold, a.letters.italic)
+    if first {
+        // Letters of another width would not stay in their columns.
+        for (slot, look) in [(ui.FACE_USER, "monospace:bold"), (ui.FACE_USER + 1, "monospace:italic")] {
+            let file = font_file(look)
+            if file.is_empty() || !sh.font(slot, file, 0) || std.f32.abs(sh.measure_text(ten, pt, slot, "") - wide) > 0.5 { continue }
+            if slot == ui.FACE_USER { bold = slot } else { italic = slot }
+        }
+    }
+    a.letters = Letters { pt, scale, cell, bold, italic }
+}
+
+/// The file of the system's font for `look`. The window finds fonts by exact name, and `monospace` is none.
+priv fn font_file(look: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("fc-match")
+    cmd.args = ["-f", "%{index} %{file}", look.clone()]
+    let out = std.sys.Process.run(cmd) catch { _ => return "" }
+    // Only the first font of a file can be named.
+    if out.stdout.starts_with("0 /") { out.stdout[2..out.stdout.len()].trim() } else { "" }
+}
+
+/// Starts the shells of new terminals, hands over what was typed, and sees the closed ones off.
+pub fn App.run_shells(mut a: App, mut all: Vec<Running>, sh: ui.Window) needs { Os, ui.WindowHost, std.os.Libc, pty.PtySys } {
+    for r in move std.mem.replace(mut all, []) {
+        let kept = a.shells.any { s => s.run == r.run }
+        if !kept && r.leaving_ns == 0 {
+            // A shell told to hang up saves its history. Killed, it would not.
+            r.pty.signal(.Hangup) catch { _ => () }
+            r.leaving_ns = a.now_ns
+        }
+        if !kept && (r.pty.try_wait() is .Some(_) || a.now_ns > r.leaving_ns + LEAVE_NS) { end_shell(move r, true) } else { all.push(move r) }
+    }
+    let failed: Vec<(u64, str)> = []
+    for k in 0..a.shells.len() {
+        let (tab, run) = (a.shells[k].tab, a.shells[k].run)
+        let size = win_size(a.shells[k].pane.term.size())
+        let at = match (all.find_index { r => r.run == run }) {
+            .Some(at) => at
+            .None => {
+                let cwd = match a.at(tab) { .Some(i) => a.tabs[i].cwd.clone(), .None => "" }
+                let program = env("SHELL")
+                if !program.starts_with("/") { program = "/bin/sh" }
+                let p = start_shell(program, cwd, size) catch { e => { failed.push((tab, "$program: $e")); continue } }
+                let fd = p.wait_handle().as_raw_fd() ?? -1
+                let _ = std.os.Libc.fcntl(fd, F_SETFL, std.os.O_RDWR | std.os.O_NONBLOCK) catch { _ => 0 }
+                a.shells[k].resized = false
+                all.push(Running { tab, run, pty: move p, watch: sh.watch_fd(fd, SHELLS) })
+                all.len() - 1
+            }
+        }
+        if a.shells[k].resized {
+            a.shells[k].resized = false
+            all[at].pty.resize(size) catch { _ => () }
+        }
+        while !a.shells[k].input.is_empty() {
+            // One that does not read now gets the rest later.
+            let n = all[at].pty.write_some(a.shells[k].input.view_of()) catch { _ => break }
+            if n == 0 { break }
+            a.shells[k].input.consume(n)
+        }
+    }
+    for (tab, why) in failed { a.shell_failed(tab, why) }
+}
+
+/// Reads what the shells wrote. True when one on show did.
+pub fn App.read_shells(mut a: App, mut all: Vec<Running>, mut into: std.bytes.Bytes) -> bool needs { Os, ui.WindowHost, std.os.Libc, pty.PtySys } {
+    let news = false
+    let ended: Vec<u64> = []
+    for r in mut all {
+        into.clear()
+        while into.len() < GULP {
+            let n = r.pty.read_some(mut into) catch { _ => break }
+            if n == 0 { break }
+        }
+        if r.watch is .Some(w) { if !r.pty.is_eof() { let _ = w.rearm() } }
+        let .Some(k) = a.shells.find_index { s => s.run == r.run } else { continue }
+        if !into.is_empty() {
+            a.shell_wrote(k, into.view_of())
+            // Where the shell is now: a new terminal opens there, and this one the next time.
+            let here = std.sys.Fs.read_link("/proc/${r.pty.process_id().raw()}/cwd") catch { _ => "" }
+            if a.at(r.tab) is .Some(i) {
+                if here.starts_with("/") && here != a.tabs[i].cwd { a.tabs[i].cwd = here; a.unsaved = true }
+            }
+            if a.shows(r.tab) { news = true }
+        }
+        if r.pty.is_eof() { ended.push(r.tab) }
+    }
+    for tab in ended { a.shell_ended(tab); news = true }
+    news
+}
+
+/// Closes the terminal `tab`, or asks first when something other than its shell has the screen.
+pub fn App.end_terminal(mut a: App, all: Vec<Running>, tab: u64) needs { std.sys.Fs } {
+    let .Some(k) = a.shell_of(tab) else { a.shut(tab); return }
+    let run = a.shells[k].run
+    for r in all { if r.run == run { if at_work(r.pty.process_id().raw()) is .Some(name) { a.ask_to_end(tab, name); return } } }
+    a.shut(tab)
+}
+
+/// The program in front of the shell `pid`, if there is one. Linux only: elsewhere nothing is said.
+priv fn at_work(pid: u32) -> Option<str> needs { std.sys.Fs } {
+    let stat = std.sys.Fs.read_text("/proc/$pid/stat") catch { _ => return .None }
+    let front = foreground(stat) ?? return .None
+    .Some((std.sys.Fs.read_text("/proc/$front/comm") catch { _ => "" }).trim())
+}
+
+/// The process group in front, from a shell's line in `/proc`, unless it is the shell's own.
+pub fn foreground(stat: str) -> Option<u64> {
+    // The name comes in parentheses, and may hold spaces and parentheses itself.
+    let end: u64 = 0
+    for i in 0..stat.len() { if stat.byte(i) == ')' { end = i + 1 } }
+    let f = stat[end..stat.len()].trim().split(" ")
+    if f.len() < 6 || f[2] == f[5] { return .None }
+    let front = std.num.parse_u64(f[5]) catch { _ => return .None }
+    if front == 0 { .None } else { .Some(front) }
+}
+
+/// Ends every shell, as the window closes.
+pub fn end_shells(move all: Vec<Running>) needs { Os, ui.WindowHost, std.os.Libc, pty.PtySys } {
+    // All are told before any is waited for.
+    for r in mut all { r.pty.signal(.Hangup) catch { _ => () } }
+    for r in move all { end_shell(move r, false) }
+}
+
+priv fn end_shell(move r: Running, now: bool) needs { ui.WindowHost, std.os.Libc, pty.PtySys } {
+    let Running { pty: p, watch, .. } = move r
+    if watch is .Some(w) { w.close() }
+    let _ = if now { (move p).kill_and_close() } else { (move p).close() }
+}
+
+priv fn win_size(g: vt.GridSize) -> pty.WinSize { pty.WinSize.new(std.num.min(g.rows, 1000).to_u16(), std.num.min(g.cols, 1000).to_u16()) }
+
+priv fn start_shell(program: str, cwd: str, size: pty.WinSize) -> pty.Pty needs { Os, pty.PtySys } fails { std.sys.IoError } {
+    let dir = if !cwd.is_empty() && (std.sys.Fs.exists(cwd) ?? false) { cwd.clone() } else { env("HOME") }
+    let vars = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Seiva")]
+    let some: Vec<(str, str)> = []
+    for (k, v) in vars { some.push((k.clone(), v.clone())) }
+    pty.Pty.spawn(program, [], pty.SpawnOptions { cwd: dir, env: .Overlay(some), size })?
+}

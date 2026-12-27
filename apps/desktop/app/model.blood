@@ -74,6 +74,10 @@ pub struct Tab {
     placed: bool = false
     /// What the user would not answer this page.
     hushed: Vec<str> = []
+    /// A terminal, not a page: it has no address, and the engine does not know it. See `terminal.blood`.
+    term: bool = false
+    /// The folder its shell is in.
+    cwd: str = ""
 }
 
 @derive(Copy, Eq, Show)
@@ -183,6 +187,8 @@ pub enum Errand {
     ImportMarks
     ChooseMarks
     ReadMarks { path: str }
+    /// The user closes a terminal, where something may still run.
+    EndTerminal { tab: u64 }
 }
 
 pub struct Closed { url: str, title: str }
@@ -246,6 +252,8 @@ pub struct App {
     marks: Vec<Mark> = []
     marks_unsaved: bool = false
     videos: Vec<Video> = []
+    shells: Vec<Shell> = []
+    letters: Letters = Letters {}
 }
 
 pub struct Frame { tab: u64, jpeg: Vec<u8> }
@@ -356,8 +364,13 @@ pub fn App.order(a: App) -> Vec<u64> {
     ids
 }
 
-/// Closes an ordinary tab. A pinned one or a favorite stays in the sidebar, asleep.
+/// Closes a tab, as the user asks. With a terminal, `main` first sees whether something runs in it.
 pub fn App.close(mut a: App, id: u64) {
+    if a.shell_of(id) is .Some(_) { a.errands.push(.EndTerminal { tab: id }) } else { a.shut(id) }
+}
+
+/// Closes an ordinary tab. A pinned one or a favorite stays in the sidebar, asleep.
+pub fn App.shut(mut a: App, id: u64) {
     let .Some(i) = a.at(id) else { return }
     let order = a.order()
     a.sleep(i)
@@ -368,7 +381,7 @@ pub fn App.close(mut a: App, id: u64) {
         s.focus = 0
     }
     if !kept {
-        if !a.tabs[i].secret { a.closed.push(Closed { url: a.tabs[i].url.clone(), title: a.tabs[i].title.clone() }) }
+        if !a.tabs[i].secret && !a.tabs[i].term { a.closed.push(Closed { url: a.tabs[i].url.clone(), title: a.tabs[i].title.clone() }) }
         if a.closed.len() > CLOSED_CAP { a.closed.remove(0) catch { std.NotFound {} => Closed { url: "", title: "" } } }
         a.tabs.retain { t => t.id != id }
     }
@@ -457,7 +470,7 @@ pub fn App.tick(mut a: App, now_ns: u64) -> bool {
     for i in 0..a.tabs.len() {
         if a.tabs[i].veil_ns > 0 && now_ns >= a.tabs[i].veil_ns { a.unveil(i) }
         if a.shows(a.tabs[i].id) { a.tabs[i].seen_ns = now_ns; continue }
-        if a.tabs[i].life is .Live && !a.tabs[i].touched && !a.tabs[i].loading && !a.video_playing(a.tabs[i].id) && now_ns > a.tabs[i].seen_ns + SLEEP_NS {
+        if a.tabs[i].life is .Live && !a.tabs[i].term && !a.tabs[i].touched && !a.tabs[i].loading && !a.video_playing(a.tabs[i].id) && now_ns > a.tabs[i].seen_ns + SLEEP_NS {
             a.sleep(i)
             changed = true
         }
@@ -535,9 +548,11 @@ pub fn App.suggest(mut a: App) {
     for t in a.tabs {
         if rows.len() + beside.len() >= ROWS { break }
         if a.shows(t.id) || (bar.purpose is .Address && !typed) { continue }
-        if typed && !plain(t.title).contains(query) && !lower(t.url).contains(query) { continue }
-        rows.push(.Switch { tab: t.id, title: t.title.clone(), url: t.url.clone() })
+        let title = if t.term { t.name() } else { t.title.clone() }
+        if typed && !plain(title).contains(query) && !lower(t.url).contains(query) { continue }
+        rows.push(.Switch { tab: t.id, title, url: t.url.clone() })
     }
+    if bar.purpose is .Split && (!typed || plain(TERMINAL).contains(query)) { rows.push(.Command { act: .TerminalBeside, label: TERMINAL }) }
     if typed && query.len() > 2 && !(bar.purpose is .Split) {
         let n: u64 = 0
         for c in commands() {
@@ -628,10 +643,14 @@ pub const ENGINES: [(str, str); 6] = [
     ("Ecosia", "https://www.ecosia.org/search?q=")
 ]
 
+pub const TERMINAL: str = "Novo terminal"
+
 /// What the command bar can do besides going places.
 pub fn commands() -> Vec<Command> {
     let all = [
         Command { act: .Secret, label: "Nova aba privada" }
+        Command { act: .Terminal, label: TERMINAL }
+        Command { act: .TerminalBeside, label: "Novo terminal ao lado" }
         Command { act: .Find, label: "Buscar na página" }
         Command { act: .Pdf, label: "Salvar página como PDF" }
         Command { act: .Elsewhere, label: "Abrir página em outro navegador" }
@@ -767,6 +786,13 @@ pub fn host_of(url: str) -> str {
     if h.starts_with("www.") { h[4..h.len()].clone() } else { h }
 }
 
+/// The last part of a path.
+priv fn folder_of(path: str) -> str {
+    let parts = path.split("/")
+    let last = parts[parts.len() - 1].clone()
+    if last.is_empty() { path.clone() } else { last }
+}
+
 pub fn Tab.name(t: Tab) -> str {
-    if !t.title.is_empty() { t.title.clone() } else if t.url == "about:blank" { "Nova aba" } else { host_of(t.url) }
+    if !t.title.is_empty() { t.title.clone() } else if t.term { if t.cwd.is_empty() { "Terminal" } else { "Terminal em ${folder_of(t.cwd)}" } } else if t.url == "about:blank" { "Nova aba" } else { host_of(t.url) }
 }

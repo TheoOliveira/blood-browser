@@ -26,6 +26,9 @@ quando foi visto funcionando.
 - [x] Escolher arquivos para enviar em formulários (com `zenity` ou `kdialog`)
 - [x] Arrastar abas: reordenar, fixar, favoritar e levar para outro espaço
 - [ ] Pastas de abas; largura da barra ajustável
+- [x] Abas de terminal, com o shell do computador
+- [ ] Terminal: imagens, emojis e escrita chinesa, que a letra da janela ainda não tem; perguntar antes de sair do
+      Seiva com algo rodando
 - [x] Importar favoritos do Chrome (e parentes), do Firefox e de um arquivo HTML
 - [ ] Importar o histórico do Chrome e do Firefox, que fica em SQLite
 - [x] Bloqueio de anúncios e rastreadores conhecidos, com exceção por site

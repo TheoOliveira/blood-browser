@@ -167,6 +167,8 @@ priv fn show_frames(mut a: App, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool 
 }
 
 pub fn main() -> u8 {
+    let args = provide { std.sys.Host } { std.os.args() }
+    if args.len() > 1 && args[0] == CAGE { return provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, Cage } { enter_cage(args[1..args.len()].to_vec()) } }
     provide { std.sys.Host, ui.WindowHost, std.os.Libc } { run() }
 }
 

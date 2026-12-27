@@ -3,7 +3,10 @@
 Package {
     name: "seiva"
     entry: "seiva.main"
-    ffi: Ffi {}
+    ffi: Ffi {
+        symbols: ["seiva_cage"]
+        common: Link { c_sources: ["cage.c"] }
+    }
     deps: [
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.tokens" }

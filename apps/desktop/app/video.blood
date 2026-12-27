@@ -523,6 +523,14 @@ pub fn App.punch(a: App, tab: u64, mut px: Vec<u8>, w: u32, h: u32) {
 
 priv fn add(mut to: Vec<str>, more: Vec<str>) { for x in more { to.push(x.clone()) } }
 
+/// The address as FFmpeg takes it: for a file, its path without `%20` and the like.
+priv fn address(v: Video) -> str {
+    if !v.url.starts_with("file://") { return v.url.clone() }
+    let path = ""
+    std.url.decode_segment(v.url[7..v.url.len()].clone(), mut path) catch { _ => return "file:" }
+    "file:$path"
+}
+
 priv fn add_source(mut to: Vec<str>, a: App, v: Video) {
     if v.url.starts_with("file://") { add(mut to, ["-protocol_whitelist", "file"]); return }
     add(mut to, ["-protocol_whitelist", "http,https,httpproxy,tcp,tls,crypto"])
@@ -539,7 +547,7 @@ priv fn add_source(mut to: Vec<str>, a: App, v: Video) {
 pub fn probe_args(a: App, v: Video) -> Vec<str> {
     let args: Vec<str> = ["ffprobe", "-v", "error"]
     add_source(mut args, a, v)
-    add(mut args, ["-show_entries", "stream=codec_type,width,height,avg_frame_rate:stream_disposition=attached_pic:stream_side_data=rotation:format=duration", "-of", "json", v.url.clone()])
+    add(mut args, ["-show_entries", "stream=codec_type,width,height,avg_frame_rate:stream_disposition=attached_pic:stream_side_data=rotation:format=duration", "-of", "json", address(v)])
     args
 }
 
@@ -548,11 +556,12 @@ pub fn decode_args(a: App, v: Video, w: u32, h: u32, speaker: bool) -> Vec<str> 
     add_source(mut args, a, v)
     if v.from > 0.0 { add(mut args, ["-ss", "${(v.from * 1000.0).to_u64()}ms"]) }
     if !v.still { add(mut args, ["-re"]) }
-    add(mut args, ["-i", v.url.clone(), "-map", "0:V:0", "-vf", "scale=$w:$h,fps=${v.natural.fps}"])
+    add(mut args, ["-i", address(v), "-map", "0:V:0", "-vf", "scale=$w:$h,fps=${v.natural.fps}"])
     if v.still { add(mut args, ["-frames:v", "1"]) }
     add(mut args, ["-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"])
     if speaker && !v.still && v.natural.sound && v.volume > 0.0 {
-        add(mut args, ["-map", "0:a:0", "-af", "volume=${v.volume}", "-f", "pulse", "-buffer_duration", "50", "-name", "Seiva", "Seiva"])
+        // A picture takes longer to reach the screen than a sample to be heard: the sound waits for it.
+        add(mut args, ["-map", "0:a:0", "-af", "volume=${v.volume},adelay=40:all=1", "-ac", "2", "-ar", "48000", "-thread_queue_size", "1", "-f", "s16le", "pipe:4"])
     }
     args
 }

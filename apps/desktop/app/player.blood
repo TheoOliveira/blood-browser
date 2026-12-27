@@ -1,12 +1,13 @@
-/// The processes behind the videos: `ffprobe` to know a file, `ffmpeg` to decode it. Pictures come
-/// through a FIFO; the sound goes from `ffmpeg` straight to PulseAudio or PipeWire.
+/// The processes behind the videos: `ffprobe` to know a file, `ffmpeg` to decode it, both shut in (see
+/// `cage.blood`). Pictures come through a FIFO. The sound goes through another to a second `ffmpeg`,
+/// which hands it to PulseAudio or PipeWire: it only ever sees bare samples, and so may be free.
 namespace seiva
 
 pub const PICTURES: u32 = 0x4003
 /// Linux only: how large a pipe is. A picture is megabytes, and a pipe is 64 kB unless told.
-priv const F_SETPIPE_SZ: i32 = 1031
-/// `sh`'s way of saying that there is no such program.
-priv const MISSING: u8 = 127
+pub const F_SETPIPE_SZ: i32 = 1031
+/// Plays the samples it is given. Without knowing them it would wait to guess what they are.
+priv const SPEAKER: str = "ffmpeg -v quiet -nostdin -probesize 32 -analyzeduration 0 -fflags nobuffer -thread_queue_size 1 -f s16le -ar 48000 -ac 2 -i pipe:0 -c copy -thread_queue_size 1 -f pulse -buffer_duration 100 -name Seiva Seiva"
 
 pub struct Player {
     tab: u64
@@ -47,7 +48,8 @@ pub fn App.run_players(mut a: App, mut all: Vec<Player>, sh: ui.Window, data: st
         let from = a.videos[k].from
         if ask { a.videos[k].known = .Asked }
         let args = if ask { probe_args(a, a.videos[k]) } else { decode_args(a, a.videos[k], w, h, has_sound()) }
-        let (child, fd) = start_reader("$data/video.${std.sys.Process.pid()}.$tab.$id.$run", move args) catch { _ => { a.video_failed(k); continue } }
+        let me = std.sys.Process.self_path() catch { _ => { a.video_failed(k); continue } }
+        let (child, fd) = start_reader("$data/video.${std.sys.Process.pid()}.$tab.$id.$run", me, move args) catch { _ => { a.video_failed(k); continue } }
         let into: Vec<u8> = Vec.filled(if ask { 65_536 } else { w.to_u64() * h.to_u64() * 4 }, 0)
         all.push(Player { tab, id, run, probe: ask, child, fd, watch: sh.watch_fd(fd, PICTURES), into, w, h, fps, from })
     }
@@ -83,7 +85,7 @@ pub fn App.read_players(mut a: App, mut all: Vec<Player>) -> bool needs { Os, ui
         if open { if p.watch is .Some(w) { let _ = w.rearm() }; continue }
         if !p.heard {
             let end = p.child.wait_within(200_000_000) catch { _ => Option<std.sys.Exit>.None }
-            if end is .Some(.Code { code }) { if code == MISSING { a.say("Instale o FFmpeg para ver vídeos") } }
+            if end is .Some(.Code { code }) { if code == MISSING { a.say("Instale o FFmpeg para ver vídeos") } else if code == NO_CAGE { a.say("Vídeo desligado: este sistema não consegue isolar o FFmpeg") } }
         }
         if p.probe { a.video_probed(k, std.text.from_utf8_lossy(p.into.view_of()[0..p.got])) } else { a.video_over(k, p.pictures) }
         news = true
@@ -125,7 +127,7 @@ pub fn stop_player(move p: Player) needs { Os, ui.WindowHost, std.os.Libc } {
 }
 
 /// Runs `args` with its output going to a FIFO, whose reading end the window can wait on.
-priv fn start_reader(fifo: str, move args: Vec<str>) -> (std.sys.IoChild, i32) needs { Os, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+priv fn start_reader(fifo: str, me: str, move args: Vec<str>) -> (std.sys.IoChild, i32) needs { Os, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
     let mk = std.sys.command("mkfifo")
     mk.args = ["-m", "600", fifo.clone()]
     let _ = std.sys.Process.run_status(mk)?
@@ -136,7 +138,8 @@ priv fn start_reader(fifo: str, move args: Vec<str>) -> (std.sys.IoChild, i32) n
     // Its input stays open as long as this program lives. Without the second process, FFmpeg would go
     // on sounding after a crash: it does not stop when nobody takes the pictures.
     let cmd = std.sys.command("/bin/sh")
-    cmd.args = ["-c", "exec 3<&0; (read _ <&3; kill $$$$) >/dev/null 2>&1 & exec 3<&- 0</dev/null 1>\"$$1\"; rm -f \"$$1\"; shift; exec \"$$@\"", "seiva", fifo.clone()]
+    let sound = if args.contains("pipe:4") { "mkfifo -m 600 \"$$1.s\"; $SPEAKER <\"$$1.s\" >/dev/null 2>&1 & exec 4>\"$$1.s\"; rm -f \"$$1.s\"; " } else { "" }
+    cmd.args = ["-c", "exec 3<&0; (read _ <&3; kill $$$$) >/dev/null 2>&1 & exec 3<&- 0</dev/null 1>\"$$1\"; rm -f \"$$1\"; ${sound}shift; exec \"$$@\"", "seiva", fifo.clone(), me.clone(), CAGE]
     for x in move args { cmd.args.push(x) }
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdout: .Null, stderr: .Null, ..std.sys.SpawnOptions.piped() })?
     (move child, fd)

@@ -64,4 +64,4 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 
 1. Permissões por site
 2. Reordenar abas arrastando e importar favoritos
-3. Vídeo: isolar o FFmpeg e experimentar o MSE, os dois primeiros passos do [estudo](apps/desktop/docs/video.md)
+3. Vídeo: experimentar o MSE, o próximo passo do [estudo](apps/desktop/docs/video.md)

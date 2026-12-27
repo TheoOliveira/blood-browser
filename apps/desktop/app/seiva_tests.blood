@@ -441,13 +441,21 @@ test "a video is known, played, followed and ended" {
     assert !a.video_playing(a.tabs[0].id)
 }
 
+test "a video on disk goes to FFmpeg by its path" {
+    let a = with_video()
+    a.videos[0].url = "file:///tmp/meu%20v%C3%ADdeo%20100%25.mp4"
+    let args = decode_args(a, a.videos[0], 640, 360, true)
+    assert args.contains("file:/tmp/meu vídeo 100%.mp4")
+    assert std.text.join(args, " ").contains("-protocol_whitelist file ")
+}
+
 test "a muted video has no sound, and a still is one picture" {
     let a = with_video()
     page_says(mut a, "{\"op\":\"play\",\"id\":1,\"run\":2,\"from\":0,\"still\":false,\"volume\":0}")
-    assert !std.text.join(decode_args(a, a.videos[0], 640, 360, true), " ").contains("pulse")
+    assert !std.text.join(decode_args(a, a.videos[0], 640, 360, true), " ").contains("pipe:4")
     page_says(mut a, "{\"op\":\"play\",\"id\":1,\"run\":3,\"from\":0,\"still\":true,\"volume\":1}")
     let args = std.text.join(decode_args(a, a.videos[0], 640, 360, true), " ")
-    assert args.contains("-frames:v 1") && !args.contains("pulse") && !args.contains("-re ")
+    assert args.contains("-frames:v 1") && !args.contains("pipe:4") && !args.contains("-re ")
     assert !a.video_playing(a.tabs[0].id)
 }
 

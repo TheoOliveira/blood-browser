@@ -21,6 +21,8 @@ struct Saved {
     tabs: Vec<SavedTab> = []
     history: Vec<SavedVisit> = []
     zooms: Vec<SavedZoom> = []
+    blocking: bool = true
+    trusted: Vec<str> = []
 }
 
 /// The session as text. Panes name tabs by their place in the list. Private tabs are left out.
@@ -38,14 +40,14 @@ pub fn App.save(a: App) -> str {
     } for t in a.tabs if !t.secret]
     let history = [SavedVisit { url: v.url.clone(), title: v.title.clone(), count: v.count } for v in a.history]
     let zooms = [SavedZoom { host: z.host.clone(), percent: z.percent } for z in a.zooms]
-    std.json.encode(Saved { zooms,  space: a.space, sidebar: a.sidebar, search: a.search.clone(), spaces, tabs, history })
+    std.json.encode(Saved { zooms, blocking: a.blocking, trusted: a.trusted.clone(),  space: a.space, sidebar: a.sidebar, search: a.search.clone(), spaces, tabs, history })
 }
 
 /// The app `text` describes. Its tabs are all asleep, and wake when shown.
 pub fn App.load_from(text: str) -> Option<App> {
     let s: Saved = std.json.decode<Saved>(text) catch { _ => return .None }
     if s.spaces.is_empty() { return .None }
-    let a = App { spaces: [], sidebar: s.sidebar }
+    let a = App { spaces: [], sidebar: s.sidebar, blocking: s.blocking, trusted: s.trusted.clone() }
     if s.search.starts_with("http") { a.search = s.search.clone() }
     let ids: Vec<u64> = []
     for t in s.tabs {

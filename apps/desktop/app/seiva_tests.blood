@@ -383,3 +383,24 @@ test "only plain HTTP to another machine is called exposed" {
     assert !is_exposed("http://127.0.0.1:8099/")
     assert is_exposed("http://localhost.exemplo.com/")
 }
+
+test "advertising is blocked before a page loads, except where the user lets it" {
+    let a = App.new()
+    a.open("https://a.test/")
+    a.sync()
+    reply(mut a, "{\"targetId\":\"T\"}")
+    let _ = said(mut a)
+    reply(mut a, "{\"sessionId\":\"S\"}")
+    let s = said(mut a)
+    let block = s.find("*://*.doubleclick.net/*") ?? 999_999
+    let go = s.find("Page.navigate") ?? 999_999
+    assert block < go
+    a.trust()
+    let t = said(mut a)
+    assert t.contains("\"urls\":[]")
+    assert t.contains("Page.reload")
+    let .Some(b) = App.load_from(a.save()) else { assert false; return }
+    assert !b.shielded(0)
+    a.trust()
+    assert said(mut a).contains("doubleclick")
+}

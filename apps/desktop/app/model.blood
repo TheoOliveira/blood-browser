@@ -53,6 +53,8 @@ pub struct Tab {
     adopted: bool = false
     /// Lives in a throwaway profile, and leaves nothing behind here either.
     secret: bool = false
+    /// The page was told to block advertising.
+    shield: bool = false
 }
 
 @derive(Copy, Eq, Show)
@@ -202,6 +204,9 @@ pub struct App {
     context: str = ""
     context_asked: bool = false
     downloads: str = ""
+    blocking: bool = true
+    /// Sites whose advertising is let through.
+    trusted: Vec<str> = []
     /// Newest last. Finished ones stay until dismissed.
     fetching: Vec<Download> = []
 }
@@ -567,6 +572,8 @@ pub fn commands() -> Vec<Command> {
         Command { act: .Rename, label: "Renomear este espaço" }
         Command { act: .Recolor, label: "Trocar a cor deste espaço" }
         Command { act: .RemoveSpace, label: "Apagar este espaço (as abas vão para o anterior)" }
+        Command { act: .Trust, label: "Liberar ou bloquear anúncios neste site" }
+        Command { act: .Blocking, label: "Ligar ou desligar o bloqueio de anúncios" }
         Command { act: .ClearHistory, label: "Limpar o histórico" }
         Command { act: .ClearCookies, label: "Limpar cookies e sair dos sites" }
     ]

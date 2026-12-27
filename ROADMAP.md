@@ -25,7 +25,8 @@ quando foi visto funcionando.
 - [x] Escolher arquivos para enviar em formulários (com `zenity` ou `kdialog`)
 - [ ] Reordenar abas arrastando; pastas de abas; largura da barra ajustável
 - [ ] Importar favoritos e histórico do Chrome e do Firefox
-- [ ] Bloqueio de anúncios e rastreadores
+- [x] Bloqueio de anúncios e rastreadores conhecidos, com exceção por site
+- [ ] Listas de bloqueio atualizáveis (EasyList)
 - [ ] Senhas: ler do cofre do sistema (Secret Service, Keychain)
 - [ ] Tela de ajustes, atalhos configuráveis e tela cheia
 
@@ -60,7 +61,6 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 
 ## A seguir
 
-1. Bloqueio de anúncios
-2. Permissões por site
-3. Reordenar abas arrastando e importar favoritos
-4. Estudo do áudio e vídeo: um protótipo que toque um MP4 local, para saber o tamanho real da obra
+1. Permissões por site
+2. Reordenar abas arrastando e importar favoritos
+3. Estudo do áudio e vídeo: um protótipo que toque um MP4 local, para saber o tamanho real da obra

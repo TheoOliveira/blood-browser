@@ -122,6 +122,7 @@ pub fn App.navigate(mut a: App, url: str) {
 
 priv fn App.load(mut a: App, i: u64) {
     if !(a.tabs[i].life is .Live) { return }
+    a.shield(i)
     a.tabs[i].loading = true
     let url = quoted(a.tabs[i].url)
     a.tell(i, .Navigate, "Page.navigate", "{\"url\":$url}")
@@ -285,6 +286,7 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
             a.tell(i, .Nothing, "Page.setInterceptFileChooserDialog", "{\"enabled\":true}")
             let marks = quoted(SELECTION)
             a.tell(i, .Nothing, "Page.addScriptToEvaluateOnNewDocument", "{\"source\":$marks}")
+            a.shield(i)
             a.sync()
             if a.tabs[i].adopted {
                 a.eval(i, .Ready, "document.readyState")
@@ -473,6 +475,7 @@ priv fn App.moved(mut a: App, i: u64, url: str) {
         a.tabs[i].title = ""
     }
     a.tabs[i].error = ""
+    a.shield(i)
     if a.find is .Some(f) { if f.tab == a.tabs[i].id { a.find = .None } }
     if !a.tabs[i].secret { a.visit(url, a.tabs[i].title.clone()) }
     a.tell(i, .History, "Page.getNavigationHistory", "{}")

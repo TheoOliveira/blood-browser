@@ -3,7 +3,7 @@ namespace seiva
 
 @derive(Copy, Eq)
 pub enum Act { NewTab, Address, Back, Forward, Reload, Stop, Sidebar, Split, AddSpace, Rename, Recolor, CloseBar, Accept, Refuse
-    Find, FindNext, FindBack, CloseFind, CloseMenu, Pdf, Elsewhere, Downloads, Secret, RemoveSpace, ClearHistory, ClearCookies, Engine { at: u64 } }
+    Find, FindNext, FindBack, CloseFind, CloseMenu, Pdf, Elsewhere, Downloads, Secret, RemoveSpace, ClearHistory, ClearCookies, Trust, Blocking, Engine { at: u64 } }
 
 pub enum Msg {
     Do { act: Act }
@@ -643,6 +643,8 @@ pub fn App.act(mut a: App, act: Act) {
         .Elsewhere => if a.current() is .Some(i) { let url = a.tabs[i].url.clone(); if url.starts_with("http") { a.errands.push(.Elsewhere { url }) } }
         .Downloads => a.errands.push(.Downloads)
         .Secret => a.open_bar(.Secret)
+        .Trust => a.trust()
+        .Blocking => a.toggle_blocking()
         .RemoveSpace => a.remove_space()
         .ClearHistory => { a.history.clear(); a.closed.clear(); a.unsaved = true; a.say("Histórico apagado") }
         .ClearCookies => { a.ask(.Nothing, 0, "", "Storage.clearCookies", "{}"); a.say("Cookies apagados") }

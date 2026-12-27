@@ -32,14 +32,16 @@ priv fn bits(mods: u32) -> u32 {
 
 /// Whether the window's own fields have the keyboard.
 pub fn App.typing(a: App) -> bool {
-    if a.bar is .Some(_) || a.renaming || a.naming != 0 || a.find is .Some(_) || a.explaining() is .Some(_) { return true }
+    if a.settings || a.bar is .Some(_) || a.renaming || a.naming != 0 || a.find is .Some(_) || a.explaining() is .Some(_) { return true }
     match a.current() { .Some(i) => a.tabs[i].dialog is .Some(_), .None => false }
 }
 
 /// Runs the shortcut for a key. True when there was one.
 pub fn App.shortcut(mut a: App, key: i32, mods: u32) -> bool {
     let m = mods & (CTRL | SHIFT | ALT | SUPER)
+    if a.catching is .Some(act) { a.caught(act, key, m); return true }
     if key == ui.engine.HOST_KEY_ESCAPE && m == 0 {
+        if a.settings { a.settings = false; return true }
         if a.drag is .Some(_) { a.drag = .None; return true }
         if a.menu is .Some(_) { a.menu = .None; return true }
         if a.explaining() is .Some(_) { a.sheet = .None; return true }
@@ -57,6 +59,7 @@ pub fn App.shortcut(mut a: App, key: i32, mods: u32) -> bool {
     if m == SHIFT && key == ui.engine.HOST_KEY_ENTER && a.bar is .None && a.find is .Some(_) { a.seek(-1); return true }
     if m == 0 && a.typing() {
         if key == ui.engine.HOST_KEY_ENTER {
+            if a.settings { return true }
             if a.bar is .Some(b) { let at = b.picked; a.choose(at); return true }
             if a.explaining() is .Some(_) { a.sheet = .None; return true }
             if a.renaming { a.renaming = false; return true }
@@ -71,51 +74,15 @@ pub fn App.shortcut(mut a: App, key: i32, mods: u32) -> bool {
         }
         return false
     }
-    if m == 0 && key == ui.engine.HOST_KEY_F5 { a.reload(); return true }
-    if m == ALT {
-        if key == ui.engine.HOST_KEY_LEFT { a.go(false); return true }
-        if key == ui.engine.HOST_KEY_RIGHT { a.go(true); return true }
-        if key >= '1' && key <= '9' { a.go_space((key - '1').to_u64()); return true }
-        return false
-    }
-    if m == CTRL {
-        match key {
-            't' => a.open_bar(.NewTab)
-            'l' => a.open_bar(.Address)
-            'w' => if a.current() is .Some(i) { let id = a.tabs[i].id; a.close(id) }
-            's' => a.act(.Sidebar)
-            'r' => a.reload()
-            '[' => a.go(false)
-            ']' => a.go(true)
-            'd' => if a.current() is .Some(i) { let id = a.tabs[i].id; a.shelve(id, .Pinned) }
-            92 => a.toggle_split()
-            'f' => a.open_find()
-            'p' => a.save_pdf()
-            '=' | '+' => a.zoom(1)
-            '-' => a.zoom(-1)
-            '0' => a.zoom(0)
-            9 => a.step(1)
-            _ => {
-                if key < '1' || key > '9' { return false }
-                let order = a.order()
-                let n = (key - '1').to_u64()
-                // As elsewhere, 9 is the last one however many there are.
-                if key == '9' && !order.is_empty() { a.select(order[order.len() - 1]) } else if n < order.len() { a.select(order[n]) }
-            }
-        }
-        return true
-    }
-    if m == CTRL | SHIFT {
-        match key {
-            't' => a.reopen()
-            'd' => if a.current() is .Some(i) { let id = a.tabs[i].id; a.shelve(id, .Favorite) }
-            'c' => if a.current() is .Some(i) { a.clipboard = .Some(a.tabs[i].url.clone()); a.say("URL copiada") }
-            'n' => a.add_space()
-            'p' => a.act(.Secret)
-            '=' | '+' => a.zoom(1)
-            9 => a.step(-1)
-            _ => return false
-        }
+    if a.settings && m == 0 && key == 9 { return true }
+    if a.act_for(key, m) is .Some(act) { a.act(act); return true }
+    let digit = key >= '1' && key <= '9'
+    if m == ALT && digit { a.go_space((key - '1').to_u64()); return true }
+    if m == CTRL && digit {
+        let order = a.order()
+        let n = (key - '1').to_u64()
+        // As elsewhere, 9 is the last one however many there are.
+        if key == '9' && !order.is_empty() { a.select(order[order.len() - 1]) } else if n < order.len() { a.select(order[n]) }
         return true
     }
     false
@@ -136,7 +103,7 @@ priv fn point(a: App, h: Hand, pane: u64) -> str {
 /// The pane whose page takes the pointer: the one a drag began in, else the one below.
 pub fn App.under(a: App, h: Hand) -> Option<u64> {
     if h.held is .Some(id) { return (a.spaces[a.space].panes.find_index { p => p == id }) }
-    if a.bar is .Some(_) || a.menu is .Some(_) || a.explaining() is .Some(_) || a.widening || a.dragging() || a.on_find(h) || a.on_permit(h) { return .None }
+    if a.bar is .Some(_) || a.menu is .Some(_) || a.settings || a.explaining() is .Some(_) || a.widening || a.dragging() || a.on_find(h) || a.on_permit(h) { return .None }
     let .Some(k) = a.pane_at(h.x, h.y) else { return .None }
     let .Some(i) = a.at(a.spaces[a.space].panes[k]) else { return .None }
     if a.tabs[i].dialog is .Some(_) || !a.tabs[i].error.is_empty() || !(a.tabs[i].life is .Live) { return .None }

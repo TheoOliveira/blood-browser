@@ -1,0 +1,126 @@
+/// The shortcuts: what each key does, and changing it. Keys that move inside the window's own fields,
+/// and those that pick a tab or a space by number, are fixed and live in `input.blood`.
+namespace seiva
+
+/// `name` is what the session calls the act.
+pub struct Binding { name: str, key: i32, mods: u32 }
+
+pub struct Shortcut { act: Act, name: str, label: str, key: i32, mods: u32 }
+
+pub fn shortcuts() -> Vec<Shortcut> {
+    let (c, cs) = (CTRL, CTRL | SHIFT)
+    [
+        Shortcut { act: .NewTab, name: "new-tab", label: "Nova aba", key: 't', mods: c }
+        Shortcut { act: .Address, name: "address", label: "Editar o endereço", key: 'l', mods: c }
+        Shortcut { act: .CloseTab, name: "close-tab", label: "Fechar a aba", key: 'w', mods: c }
+        Shortcut { act: .Reopen, name: "reopen", label: "Reabrir a última aba fechada", key: 't', mods: cs }
+        Shortcut { act: .Secret, name: "private", label: "Nova aba privada", key: 'p', mods: cs }
+        Shortcut { act: .NextTab, name: "next-tab", label: "Próxima aba", key: 9, mods: c }
+        Shortcut { act: .LastTab, name: "previous-tab", label: "Aba anterior", key: 9, mods: cs }
+        Shortcut { act: .Pin, name: "pin", label: "Fixar ou soltar a aba", key: 'd', mods: c }
+        Shortcut { act: .Favorite, name: "favorite", label: "Pôr nos favoritos ou tirar", key: 'd', mods: cs }
+        Shortcut { act: .AddSpace, name: "new-space", label: "Novo espaço", key: 'n', mods: cs }
+        Shortcut { act: .Back, name: "back", label: "Voltar", key: '[', mods: c }
+        Shortcut { act: .Forward, name: "forward", label: "Avançar", key: ']', mods: c }
+        Shortcut { act: .Reload, name: "reload", label: "Recarregar", key: 'r', mods: c }
+        Shortcut { act: .Find, name: "find", label: "Buscar na página", key: 'f', mods: c }
+        Shortcut { act: .Pdf, name: "pdf", label: "Salvar como PDF", key: 'p', mods: c }
+        Shortcut { act: .CopyUrl, name: "copy-url", label: "Copiar o endereço", key: 'c', mods: cs }
+        Shortcut { act: .ZoomIn, name: "zoom-in", label: "Aumentar", key: '=', mods: c }
+        Shortcut { act: .ZoomOut, name: "zoom-out", label: "Diminuir", key: '-', mods: c }
+        Shortcut { act: .ZoomBack, name: "zoom-reset", label: "Tamanho normal", key: '0', mods: c }
+        Shortcut { act: .Split, name: "split", label: "Dividir a tela", key: 92, mods: c }
+        Shortcut { act: .Sidebar, name: "sidebar", label: "Mostrar ou esconder a barra", key: 's', mods: c }
+        Shortcut { act: .Fullscreen, name: "fullscreen", label: "Tela cheia", key: ui.engine.HOST_KEY_F11, mods: 0 }
+        Shortcut { act: .Settings, name: "settings", label: "Ajustes", key: ',', mods: c }
+    ]
+}
+
+/// Second keys for some acts. They hold unless the user gave them to another.
+priv fn spare(key: i32, mods: u32) -> Option<Act> {
+    if mods == 0 && key == ui.engine.HOST_KEY_F5 { return .Some(.Reload) }
+    if mods == ALT && key == ui.engine.HOST_KEY_LEFT { return .Some(.Back) }
+    if mods == ALT && key == ui.engine.HOST_KEY_RIGHT { return .Some(.Forward) }
+    if (mods == CTRL && key == '+') || (mods == CTRL | SHIFT && (key == '=' || key == '+')) { return .Some(.ZoomIn) }
+    .None
+}
+
+/// The key of an act now: the user's, or the one it came with.
+pub fn App.binding(a: App, act: Act) -> Option<Binding> {
+    let all = shortcuts()
+    let .Some(k) = all.find_index { s => s.act == act } else { return .None }
+    for b in a.keys { if b.name == all[k].name { return .Some(b.clone()) } }
+    .Some(Binding { name: all[k].name.clone(), key: all[k].key, mods: all[k].mods })
+}
+
+/// What a key does.
+pub fn App.act_for(a: App, key: i32, mods: u32) -> Option<Act> {
+    for s in shortcuts() {
+        let own = a.keys.find_index { b => b.name == s.name }
+        let (k, m) = match own { .Some(i) => (a.keys[i].key, a.keys[i].mods), .None => (s.key, s.mods) }
+        if k == key && m == mods { return .Some(s.act) }
+    }
+    spare(key, mods)
+}
+
+/// Why a key cannot be a shortcut, or nothing when it can.
+priv fn unfit(key: i32, mods: u32) -> str {
+    let function = key >= ui.engine.HOST_KEY_F1 && key <= ui.engine.HOST_KEY_F12
+    if !function && mods & (CTRL | ALT) == 0 { return "Use Ctrl, Alt ou uma tecla F" }
+    if key == 27 || key == 13 || key == 127 { return "Esta tecla já tem função na janela" }
+    if key >= '1' && key <= '9' && (mods == CTRL || mods == ALT) { return "Os números escolhem abas e espaços" }
+    if mods == CTRL && (key == 'c' || key == 'v' || key == 'x' || key == 'a' || key == 'z' || key == 'q') { return "Este atalho é do sistema" }
+    ""
+}
+
+/// Gives the act called `name` a key. Says why not when it can't.
+pub fn App.bind(mut a: App, name: str, key: i32, mods: u32) -> str {
+    let all = shortcuts()
+    let .Some(at) = all.find_index { s => s.name == name } else { return "Atalho desconhecido" }
+    let no = unfit(key, mods)
+    if !no.is_empty() { return no }
+    for s in all {
+        if s.name == name { continue }
+        if a.binding(s.act) is .Some(b) { if b.key == key && b.mods == mods { return "Já usado por: ${s.label}" } }
+    }
+    a.keys.retain { b => b.name != name }
+    if all[at].key != key || all[at].mods != mods { a.keys.push(Binding { name: name.clone(), key, mods }) }
+    a.unsaved = true
+    ""
+}
+
+/// The key pressed while the settings wait for one. Escape gives up, and Backspace brings the first one back.
+pub fn App.caught(mut a: App, act: Act, key: i32, mods: u32) {
+    a.catching = .None
+    if key == 27 && mods == 0 { return }
+    let all = shortcuts()
+    let .Some(k) = all.find_index { s => s.act == act } else { return }
+    let to = if key >= 'A' && key <= 'Z' { key + 32 } else { key }
+    let (to, with) = if key == 127 && mods == 0 { (all[k].key, all[k].mods) } else { (to, mods) }
+    let no = a.bind(all[k].name, to, with)
+    if !no.is_empty() { a.say(no) }
+}
+
+/// `Ctrl+Shift+T`.
+pub fn Binding.show(b: Binding) -> str {
+    let s = ""
+    if b.mods & CTRL != 0 { s = "Ctrl+" }
+    if b.mods & ALT != 0 { s = "${s}Alt+" }
+    if b.mods & SHIFT != 0 { s = "${s}Shift+" }
+    if b.mods & SUPER != 0 { s = "${s}Super+" }
+    let key = match b.key {
+        9 => "Tab"
+        32 => "Espaço"
+        63232 => "↑"
+        63233 => "↓"
+        63234 => "←"
+        63235 => "→"
+        63272 => "Delete"
+        63273 => "Home"
+        63275 => "End"
+        63276 => "PageUp"
+        63277 => "PageDown"
+        _ => if b.key >= ui.engine.HOST_KEY_F1 && b.key <= ui.engine.HOST_KEY_F12 { "F${b.key - ui.engine.HOST_KEY_F1 + 1}" } else { std.text.upper(std.text.from_scalar(b.key.to_u32())) }
+    }
+    "$s$key"
+}

@@ -1,0 +1,70 @@
+/// The settings, in a card over the window.
+namespace seiva
+
+priv const SETTINGS_W: f32 = 540.0
+
+pub fn settings_view(a: App, mut v: ui.View<Msg>, p: Palette) {
+    let veil = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 0.45)), overlay: true })
+    v.col("settings", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: veil }) { mut v =>
+        v.on_click(.Do { act: .CloseSettings })
+        let card = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x26262b, 1.0)), radius: 14.0, pad: ui.Insets.all(20.0), border_w: 1.0, border: .Some(ink(0.1)), overlay: true })
+        let h = std.f32.min(a.window.h.to_f32() - 48.0, 640.0)
+        v.col("card", ui.Box { w: .Fixed { pt: SETTINGS_W }, h: .Fixed { pt: h }, gap: 14.0, style: card }) { mut v =>
+            v.row("head", ui.Box { align: .Center }) { mut v =>
+                let f = v.style(type_of(18.0, ui.FACE_SEMIBOLD, ink(0.96)))
+                v.text("title", "Ajustes", f)
+                v.space()
+                tool(mut v, "x", .Cross, true, .Do { act: .CloseSettings })
+            }
+            v.scroll("list", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
+                heading(mut v, "search", "Buscador")
+                // Two lines: the names are of any length.
+                for r in 0..2 {
+                    v.row_at("engines", r, ui.Box { gap: 8.0 }) { mut v =>
+                        for i in r * 3..std.num.min((r + 1) * 3, ENGINES.len()) { push(mut v, "engine$i", ENGINES[i].0, a.search == ENGINES[i].1, p.accent, .Do { act: .Engine { at: i } }) }
+                    }
+                }
+                heading(mut v, "window", "Janela e páginas")
+                setting(mut v, "ads", "Bloquear anúncios e rastreadores", if a.blocking { "Ligado" } else { "Desligado" }, a.blocking, p, .Do { act: .Blocking })
+                setting(mut v, "side", "Barra lateral", if a.sidebar { "À mostra" } else { "Escondida" }, a.sidebar, p, .Do { act: .Sidebar })
+                setting(mut v, "wide", "Largura da barra lateral", "Voltar à inicial", false, p, .Do { act: .Narrow })
+                setting(mut v, "full", "Tela cheia", if a.fullscreen { "Ligada" } else { "Desligada" }, a.fullscreen, p, .Do { act: .Fullscreen })
+                heading(mut v, "data", "Seus dados")
+                setting(mut v, "marks", "Favoritos de outros navegadores", "Importar", false, p, .Do { act: .ImportMarks })
+                setting(mut v, "history", "Histórico e abas fechadas", if a.unsure == .Some(.ClearHistory) { "Limpar mesmo?" } else { "Limpar" }, a.unsure == .Some(.ClearHistory), p, .Sure { act: .ClearHistory })
+                setting(mut v, "cookies", "Cookies (você sai dos sites)", if a.unsure == .Some(.ClearCookies) { "Limpar mesmo?" } else { "Limpar" }, a.unsure == .Some(.ClearCookies), p, .Sure { act: .ClearCookies })
+                heading(mut v, "keys", "Atalhos")
+                let note = v.style(type_of(12.0, ui.FACE_REGULAR, ink(0.55)))
+                v.text_box("note", "Clique em um atalho e aperte as teclas novas. Backspace volta ao original, Esc desiste.", .Fill, .Hug, note)
+                for s in shortcuts() {
+                    let waiting = a.catching == .Some(s.act)
+                    let text = if waiting { "Aperte as teclas…" } else if a.binding(s.act) is .Some(b) { b.show() } else { "" }
+                    setting(mut v, "key-${s.name}", s.label, text, waiting, p, .Catch { act: s.act })
+                }
+                if !a.keys.is_empty() { setting(mut v, "back", "Todos os atalhos", "Voltar aos originais", false, p, .Do { act: .KeysBack }) }
+            }
+        }
+    }
+}
+
+pub fn App.sure(mut a: App, act: Act) {
+    a.catching = .None
+    if a.unsure != .Some(act) { a.unsure = .Some(act); return }
+    a.unsure = .None
+    a.act(act)
+}
+
+priv fn heading(mut v: ui.View<Msg>, key: str, text: str) {
+    let f = v.style(type_of(12.0, ui.FACE_SEMIBOLD, ink(0.55)))
+    v.row(key, ui.Box { h: .Fixed { pt: 30.0 }, align: .End }) { mut v => v.text("t", text, f) }
+}
+
+/// A line with a button at its end.
+priv fn setting(mut v: ui.View<Msg>, key: str, label: str, value: str, on: bool, p: Palette, move msg: Msg) {
+    v.row(key, ui.Box { h: .Fixed { pt: 36.0 }, align: .Center }) { mut v =>
+        let f = v.style(type_of(13.0, ui.FACE_REGULAR, ink(0.95)))
+        v.text("t", label, f)
+        v.space()
+        push(mut v, "b", value, on, p.accent, move msg)
+    }
+}

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="apps/desktop/assets/seiva.svg" width="132" alt="Ícone do Seiva: uma gota vermelha e pegajosa de seiva, escorrendo sobre âmbar">
+  <img src="apps/desktop/assets/seiva.svg" width="132" alt="Ícone do Seiva: uma gota vermelha de seiva sobre a casca de um tronco">
 </p>
 
 <h1 align="center">Seiva</h1>

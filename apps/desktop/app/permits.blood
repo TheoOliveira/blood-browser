@@ -1,0 +1,208 @@
+/// What sites may do: know where the user is, and show notifications. The engine keeps to the rules it
+/// is given but never asks, so a script in the page passes each request here and waits for the answer.
+namespace seiva
+
+pub struct Rule { origin: str, name: str, allow: bool }
+
+/// A question to the user. Every request that waits for the same answer is in `ids`.
+pub struct Prompt { name: str, ids: Vec<u64> }
+
+@derive(Copy)
+pub struct Place { lat: f64, lon: f64, accuracy: f64, at_ns: u64 }
+
+@derive(Copy)
+pub struct Waiter { tab: u64, id: u64 }
+
+pub const PERMITS: [str; 2] = ["geolocation", "notifications"]
+pub fn is_permit(name: str) -> bool { name == PERMITS[0] || name == PERMITS[1] }
+
+pub const PERMIT_W: f32 = 350.0
+pub const PERMIT_H: f32 = 116.0
+/// How long a place found stays good enough.
+priv const PLACE_NS: u64 = 300_000_000_000
+
+/// Frames of the page's own site ask through it. Those of other sites are refused here: the engine would let
+/// one of an allowed site have the place, whatever page it is in.
+priv const GUARD: str = "(()=>{const K=Symbol.for('seiva.ask'),H=Symbol.for('seiva.here');if(window[H])return;let T=window,far=false;if(top!==window){T=top;try{far=T.location.origin!==location.origin}catch(e){far=true}}Object.defineProperty(window,H,{value:1});if(far){const G=window.Geolocation&&Geolocation.prototype;const no=f=>{if(typeof f==='function')setTimeout(()=>f({code:1,message:'User denied Geolocation',PERMISSION_DENIED:1,POSITION_UNAVAILABLE:2,TIMEOUT:3}))};if(G){G.getCurrentPosition=function getCurrentPosition(ok,f){no(f)};G.watchPosition=function watchPosition(ok,f){no(f);return 0}}return}if(!T[K]){if(T!==window)return;let n=0,wake=null;const q=[],open=new Map();const say=x=>{q.push(JSON.stringify({...x,o:location.origin}));if(wake){const w=wake;wake=null;w(q.shift())}};Object.defineProperty(T,K,{value:{say,ask:k=>new Promise(r=>{open.set(++n,r);say({id:n,k})}),take:()=>q.length?Promise.resolve(q.shift()):new Promise(r=>{wake=r}),done(id,v){const r=open.get(id);open.delete(id);if(r)r(v)}}})}const A=T[K];if(!isSecureContext)return;const G=window.Geolocation&&Geolocation.prototype;if(G){const get=G.getCurrentPosition,watch=G.watchPosition,clear=G.clearWatch,ids=new Map();let w=1000000;const none=f=>{if(typeof f==='function')f({code:2,message:'Position unavailable',PERMISSION_DENIED:1,POSITION_UNAVAILABLE:2,TIMEOUT:3})};G.getCurrentPosition=function getCurrentPosition(ok,no,o){if(typeof ok!=='function')return get.call(this,ok,no,o);A.ask('geolocation').then(v=>v==='none'?none(no):get.call(this,ok,no,o))};G.watchPosition=function watchPosition(ok,no,o){if(typeof ok!=='function')return watch.call(this,ok,no,o);const id=++w;ids.set(id,0);A.ask('geolocation').then(v=>{if(!ids.has(id))return;if(v==='none')none(no);else ids.set(id,watch.call(this,ok,no,o))});return id};G.clearWatch=function clearWatch(id){if(!ids.has(id))return clear.call(this,id);const r=ids.get(id);ids.delete(id);if(r)clear.call(this,r)}}const N=window.Notification;if(N){const ask=N.requestPermission;const show=(t,o)=>A.say({k:'show',title:String(t).slice(0,200),body:String(o&&o.body||'').slice(0,500)});N.requestPermission=function requestPermission(cb){if(N.permission!=='default')return Promise.resolve(ask.call(N,cb));return A.ask('notifications').then(()=>{const p=N.permission;if(typeof cb==='function')cb(p);return p})};const P=new Proxy(N,{construct(t,a,nt){const n=Reflect.construct(t,a,nt===P?t:nt);if(N.permission==='granted')show(a[0],a[1]);return n}});Object.defineProperty(window,'Notification',{value:P,writable:true,configurable:true});N.prototype.constructor=P;const S=window.ServiceWorkerRegistration&&ServiceWorkerRegistration.prototype;if(S&&S.showNotification){const f=S.showNotification;S.showNotification=function showNotification(t,o){const r=f.call(this,t,o);if(N.permission==='granted')show(t,o);return r}}}})()"
+
+/// Waits for the next request of the page.
+priv const TAKE: str = "(a=>a?a.take():'')(window[Symbol.for('seiva.ask')])"
+
+/// `https://example.com:8080`, or nothing for an address that is no site.
+pub fn origin_of(url: str) -> str {
+    if !url.starts_with("http://") && !url.starts_with("https://") { return "" }
+    let u = std.url.parse(url) catch { _ => return "" }
+    if u.host.is_empty() { "" } else { u.origin() }
+}
+
+/// What the user decided for the site at `origin`, if anything. Private tabs decide for themselves.
+pub fn App.rule(a: App, origin: str, name: str, secret: bool) -> Option<bool> {
+    let at = if secret { a.secret_rules.find_index { r => r.origin == origin && r.name == name } } else { a.rules.find_index { r => r.origin == origin && r.name == name } }
+    let .Some(k) = at else { return .None }
+    .Some(if secret { a.secret_rules[k].allow } else { a.rules[k].allow })
+}
+
+/// Puts the script in the pages of tab `i`, before anything loads in it.
+pub fn App.guard(mut a: App, i: u64) {
+    let script = quoted(GUARD)
+    a.tell(i, .Nothing, "Page.addScriptToEvaluateOnNewDocument", "{\"source\":$script}")
+    if a.tabs[i].adopted { a.eval(i, .Nothing, GUARD); a.eval(i, .Asked, TAKE) }
+}
+
+/// A new document is in tab `i`: nobody waits for the answers the old one asked for.
+pub fn App.attend(mut a: App, i: u64) {
+    let tab = a.tabs[i].id
+    // The place was for the page before. This one gets it when it asks and may know.
+    if a.tabs[i].placed { a.tabs[i].placed = false; a.tell(i, .Nothing, "Emulation.clearGeolocationOverride", "{}") }
+    a.asks.retain { q => q.tab != tab || !(q.want is .Asked) }
+    a.waiting.retain { w => w.tab != tab }
+    a.tabs[i].prompts.clear()
+    a.tabs[i].hushed.clear()
+    if !origin_of(a.tabs[i].url).is_empty() { a.eval(i, .Asked, TAKE) }
+}
+
+/// The page asked for something, or shows a notification. It can say anything here, so nothing is taken on its word.
+pub fn App.asked(mut a: App, i: u64, text: str) {
+    // The document went away.
+    if text.is_empty() { return }
+    a.eval(i, .Asked, TAKE)
+    let v = std.json.Value.parse(text) catch { _ => return }
+    let (id, name) = (number(v, "id"), field(v, "k"))
+    let origin = origin_of(a.tabs[i].url)
+    let secret = a.tabs[i].secret
+    if origin.is_empty() || field(v, "o") != origin { a.settle(i, [id], "no"); return }
+    if name == "show" {
+        if a.rule(origin, "notifications", secret) != .Some(true) { return }
+        a.errands.push(.Notify { title: field(v, "title"), body: field(v, "body"), site: host_of(a.tabs[i].url) })
+        return
+    }
+    if !is_permit(name) { a.settle(i, [id], "no"); return }
+    if a.rule(origin, name, secret) is .Some(allow) { a.decided(i, name, [id], allow); return }
+    // Asked once, a page is not to insist.
+    if a.tabs[i].hushed.contains(name) { a.settle(i, [id], "no"); return }
+    match (a.tabs[i].prompts.find_index { p => p.name == name }) {
+        .Some(k) => a.tabs[i].prompts[k].ids.push(id)
+        .None => a.tabs[i].prompts.push(Prompt { name, ids: [id] })
+    }
+}
+
+priv fn App.settle(mut a: App, i: u64, ids: Vec<u64>, said: str) {
+    for id in ids { a.eval(i, .Nothing, "(a=>{if(a)a.done($id,'$said')})(window[Symbol.for('seiva.ask')])") }
+}
+
+priv fn App.decided(mut a: App, i: u64, name: str, ids: Vec<u64>, allow: bool) {
+    if !allow || name != "geolocation" { a.settle(i, ids, if allow { "ok" } else { "no" }); return }
+    if a.place is .Some(p) { if a.now_ns < p.at_ns + PLACE_NS { a.give_place(i, p); a.settle(i, ids, "ok"); return } }
+    if a.waiting.is_empty() { a.errands.push(.Locate) }
+    let tab = a.tabs[i].id
+    for id in ids { a.waiting.push(Waiter { tab, id }) }
+}
+
+priv fn App.give_place(mut a: App, i: u64, p: Place) {
+    a.tabs[i].placed = true
+    a.tell(i, .Nothing, "Emulation.setGeolocationOverride", "{\"latitude\":${p.lat},\"longitude\":${p.lon},\"accuracy\":${p.accuracy}}")
+}
+
+/// The system said where this is, or that it doesn't know.
+pub fn App.located(mut a: App, place: Option<Place>) {
+    a.place = place
+    let all = std.mem.replace(mut a.waiting, [])
+    if place is .None && !all.is_empty() { a.say("O sistema não soube dizer onde você está") }
+    for w in all {
+        let .Some(i) = a.at(w.tab) else { continue }
+        // The user may have changed their mind meanwhile; the engine then refuses by itself.
+        if place is .Some(p) { a.give_place(i, p) }
+        a.settle(i, [w.id], if place is .Some(_) { "ok" } else { "none" })
+    }
+}
+
+/// Reads `latitude`, `longitude` and `accuracy` as the system's tool writes them.
+pub fn place_from(lat: str, lon: str, accuracy: str, now_ns: u64) -> Option<Place> {
+    // It ends them in a degree sign.
+    let y = std.num.parse_f64(lat.replace("°", "").trim()) catch { _ => return .None }
+    let x = std.num.parse_f64(lon.replace("°", "").trim()) catch { _ => return .None }
+    let r = std.num.parse_f64(accuracy.trim()) catch { _ => 1000.0 }
+    if !(y >= -90.0 && y <= 90.0 && x >= -180.0 && x <= 180.0) { return .None }
+    .Some(Place { lat: y, lon: x, accuracy: if r > 0.0 && r < 1.0e8 { r } else { 1000.0 }, at_ns: now_ns })
+}
+
+/// Decides for the site of tab `i`, or forgets the decision. Every page of that site hears of it.
+pub fn App.set_rule(mut a: App, i: u64, name: str, allow: Option<bool>) {
+    let origin = origin_of(a.tabs[i].url)
+    if origin.is_empty() { return }
+    let secret = a.tabs[i].secret
+    if secret { a.secret_rules.retain { r => r.origin != origin || r.name != name } }
+    else { a.rules.retain { r => r.origin != origin || r.name != name }; a.unsaved = true }
+    if allow is .Some(yes) {
+        let rule = Rule { origin: origin.clone(), name: name.clone(), allow: yes }
+        if secret { a.secret_rules.push(move rule) } else { a.rules.push(move rule) }
+    }
+    a.tell_rule(origin, name, allow, secret)
+    let .Some(yes) = allow else { return }
+    for k in 0..a.tabs.len() {
+        if a.tabs[k].secret != secret || origin_of(a.tabs[k].url) != origin { continue }
+        let .Some(at) = a.tabs[k].prompts.find_index { p => p.name == name } else { continue }
+        let p = a.tabs[k].prompts.remove(at) catch { std.NotFound {} => continue }
+        a.decided(k, name, p.ids, yes)
+    }
+}
+
+priv fn App.tell_rule(mut a: App, origin: str, name: str, allow: Option<bool>, secret: bool) {
+    let setting = match allow { .Some(yes) => if yes { "granted" } else { "denied" }, .None => "prompt" }
+    if secret && a.context.is_empty() { return }
+    let within = if secret { ",\"browserContextId\":\"${a.context}\"" } else { "" }
+    a.ask(.Nothing, 0, "", "Browser.setPermission", "{\"permission\":{\"name\":\"$name\"},\"setting\":\"$setting\",\"origin\":${quoted(origin)}$within}")
+}
+
+/// Tells an engine that just started what was decided before.
+pub fn App.tell_rules(mut a: App) {
+    for r in a.rules.clone() { a.tell_rule(r.origin, r.name, .Some(r.allow), false) }
+}
+
+/// The answer to the question on show over the page of `tab`. `.None` closes it without deciding.
+pub fn App.permit(mut a: App, tab: u64, allow: Option<bool>) {
+    let .Some(i) = a.at(tab) else { return }
+    if a.tabs[i].prompts.is_empty() { return }
+    let name = a.tabs[i].prompts[0].name.clone()
+    if allow is .Some(_) { a.set_rule(i, name, allow); return }
+    let p = a.tabs[i].prompts.remove(0) catch { std.NotFound {} => return }
+    a.tabs[i].hushed.push(name)
+    a.settle(i, p.ids, "no")
+}
+
+/// Whether the pointer is on the question over a page.
+pub fn App.on_permit(a: App, h: Hand) -> bool {
+    for k in 0..a.spaces[a.space].panes.len() {
+        let .Some(i) = a.at(a.spaces[a.space].panes[k]) else { continue }
+        if a.tabs[i].prompts.is_empty() { continue }
+        let r = a.areas()[k]
+        if (Area { x: r.x + 12.0, y: r.y + 12.0, w: std.f32.min(PERMIT_W, r.w - 24.0), h: PERMIT_H }).has(h.x, h.y) { return true }
+    }
+    false
+}
+
+/// The menu of the address: what the site on show may do.
+pub fn App.site_menu(mut a: App) {
+    let .Some(i) = a.current() else { return }
+    let origin = origin_of(a.tabs[i].url)
+    if origin.is_empty() { a.say("Esta página não é um site"); return }
+    let secret = a.tabs[i].secret
+    let items: Vec<Item> = []
+    for name in PERMITS {
+        let one = name == "geolocation"
+        let note = match a.rule(origin, name, secret) { .Some(yes) => if yes { if one { "Permitida" } else { "Permitidas" } } else { if one { "Bloqueada" } else { "Bloqueadas" } }, .None => "Perguntar" }
+        items.push(Item { label: if one { "Localização" } else { "Notificações" }, note, does: .Rule { name: name.clone() } })
+    }
+    items.push(Item { label: "Anúncios", note: if a.shielded(i) { "Bloqueados" } else { "Permitidos" }, does: .Do { act: .Trust } })
+    a.menu_x = 10.0
+    a.menu_y = 88.0
+    a.show_menu(move items)
+}
+
+/// From asking to allowing to blocking, and around. The menu stays, to show it.
+pub fn App.turn_rule(mut a: App, name: str) {
+    let .Some(i) = a.current() else { return }
+    let next: Option<bool> = match a.rule(origin_of(a.tabs[i].url), name, a.tabs[i].secret) { .Some(yes) => if yes { .Some(false) } else { .None }, .None => .Some(true) }
+    a.set_rule(i, name, next)
+    a.site_menu()
+}

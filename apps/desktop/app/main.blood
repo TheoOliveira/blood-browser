@@ -97,10 +97,19 @@ priv fn read_links(mut a: App, fd: i32, mut scratch: buf<u8>) needs { std.os.Lib
             let tab = std.num.parse_u64(parts[2]) catch { _ => continue }
             let node = std.num.parse_u64(parts[3]) catch { _ => continue }
             let paths = [parts[k].clone() for k in 4..parts.len() if parts[k].starts_with("/")]
+            // No tab has the number 0: these are bookmarks to bring in.
+            if tab == 0 { for p in paths { a.errands.push(.ReadMarks { path: p.clone() }) }; continue }
             a.chosen(tab, node, paths)
             continue
         }
-        if as_address(line) is .Some(url) { a.open(url) } }
+        // Where this is, from `LOCATE`. Nothing after the word when it could not tell.
+        if line.starts_with("\tplace\t") {
+            let parts = line.split("\t")
+            a.located(if parts.len() < 5 { .None } else { place_from(parts[2], parts[3], parts[4], a.now_ns) })
+            continue
+        }
+        if as_address(line) is .Some(url) { a.open(url) }
+    }
 }
 
 /// Starts a program and forgets it. `$1` in `script` is `arg`, and `$2` is `more`.
@@ -116,6 +125,60 @@ priv const ELSEWHERE: str = "for b in firefox google-chrome chromium chromium-br
 priv fn choose_script(many: bool) -> str {
     let (z, k) = if many { ("--multiple", "--multiple --separate-output") } else { ("", "") }
     "if command -v zenity >/dev/null 2>&1; then p=z; elif command -v kdialog >/dev/null 2>&1; then p=k; else exit 1; fi; ( t=$$(printf '\\t'); if [ $$p = z ]; then r=$$(zenity --file-selection $z --separator=\"$$t\"); else r=$$(kdialog $k --getopenfilename \"$$HOME\" | tr '\\n' '\\t'); fi; [ -z \"$$r\" ] || printf '\\tfiles\\t%s\\t%s\\n' \"$$2\" \"$$r\" >\"$$1\" ) >/dev/null 2>&1 </dev/null &"
+}
+
+/// Asks the system where this is, with GeoClue's own small program, and answers through the FIFO for links.
+priv const LOCATE: str = "w=$$(command -v where-am-i) || for d in /usr/libexec/geoclue-2.0/demos /usr/lib/geoclue-2.0/demos; do [ -x \"$$d/where-am-i\" ] && w=$$d/where-am-i; done; [ -n \"$$w\" ] || exit 1; ( LC_ALL=C timeout 15 \"$$w\" -t 12 | { while read -r k n _; do case $$k in Latitude:) a=$$n;; Longitude:) o=$$n;; Accuracy:) printf '\\tplace\\t%s\\t%s\\t%s\\n' \"$$a\" \"$$o\" \"$$n\" >\"$$1\"; exit;; esac; done; printf '\\tplace\\t\\n' >\"$$1\"; } ) >/dev/null 2>&1 </dev/null &"
+priv const NOTIFY: str = "command -v notify-send >/dev/null 2>&1 || exit 1; notify-send -a Seiva -i seiva -- \"$$1\" \"$$2\" >/dev/null 2>&1 </dev/null &"
+
+/// Where browsers of Chrome's family keep their profiles, under the home folder.
+priv const CHROMES: [(str, str); 12] = [
+    ("Chrome", ".config/google-chrome")
+    ("Chromium", ".config/chromium")
+    ("Brave", ".config/BraveSoftware/Brave-Browser")
+    ("Edge", ".config/microsoft-edge")
+    ("Vivaldi", ".config/vivaldi")
+    ("Chromium", "snap/chromium/common/chromium")
+    ("Brave", "snap/brave/current/.config/BraveSoftware/Brave-Browser")
+    ("Chrome", ".var/app/com.google.Chrome/config/google-chrome")
+    ("Chromium", ".var/app/org.chromium.Chromium/config/chromium")
+    ("Brave", ".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser")
+    ("Chrome", "Library/Application Support/Google/Chrome")
+    ("Brave", "Library/Application Support/BraveSoftware/Brave-Browser")
+]
+priv const FIREFOXES: [str; 5] = [".mozilla/firefox", ".config/mozilla/firefox", "snap/firefox/common/.mozilla/firefox", ".var/app/org.mozilla.firefox/.mozilla/firefox", "Library/Application Support/Firefox/Profiles"]
+
+/// The bookmarks of every browser found here, read from their files.
+priv fn import_marks(mut a: App) needs { std.sys.Fs, std.sys.Env } {
+    let home = env("HOME")
+    let found: Vec<(str, str)> = []
+    let from: Vec<str> = []
+    for (name, dir) in CHROMES {
+        for e in std.sys.Fs.list("$home/$dir") catch { _ => [] } {
+            if e.name != "Default" && !e.name.starts_with("Profile ") { continue }
+            let text = std.sys.Fs.read_text("$home/$dir/${e.name}/Bookmarks") catch { _ => continue }
+            let some = marks_from_json(text)
+            if !some.is_empty() && !from.contains(name) { from.push(name.clone()) }
+            found.append_move(move some)
+        }
+    }
+    for dir in FIREFOXES {
+        for e in std.sys.Fs.list("$home/$dir") catch { _ => [] } {
+            // It writes a backup a day. The date is in the name, so the last name is the newest.
+            let backups = "$home/$dir/${e.name}/bookmarkbackups"
+            let last = ""
+            for b in std.sys.Fs.list(backups) catch { _ => [] } { if b.name.ends_with(".jsonlz4") && b.name > last { last = b.name.clone() } }
+            if last.is_empty() { continue }
+            let bytes = std.sys.Fs.read("$backups/$last") catch { _ => continue }
+            let .Some(text) = unpack_firefox(bytes.view_of()) else { continue }
+            let some = marks_from_json(text)
+            if !some.is_empty() && !from.contains("Firefox") { from.push("Firefox") }
+            found.append_move(move some)
+        }
+    }
+    let names = ""
+    for i in 0..from.len() { names = if i == 0 { from[i].clone() } else if i + 1 == from.len() { "$names e ${from[i]}" } else { "$names, ${from[i]}" } }
+    a.imported(found, names)
 }
 
 priv const FOLDER: str = "command -v xdg-open >/dev/null 2>&1 || exit 1; setsid xdg-open \"$$1\" >/dev/null 2>&1 </dev/null &"
@@ -184,6 +247,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
     a.now_ns = std.sys.Clock.now()
     for u in urls { a.open(u) }
     a.load_icons(std.sys.Fs.read_text("$data/icons.json") catch { _ => "" })
+    a.load_marks(std.sys.Fs.read_text("$data/marks.json") catch { _ => "" })
     if a.tabs.is_empty() { a.open_bar(.NewTab) }
 
     let sh = ui.Window.open(a.window.w.to_f32(), a.window.h.to_f32(), "Seiva", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { min_w_pt: 560.0, min_h_pt: 380.0 })
@@ -243,7 +307,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
         if shape != cursor { let _ = sh.set_cursor(shape); cursor = shape }
         if engine.heard && a.unsaved && a.now_ns > saved_ns + SAVE_GAP_NS { save(mut a, path); saved_ns = a.now_ns }
 
-        let wait: u64 = if dirty { 0 } else if live || hand.pending { 8 } else if !engine.heard && !a.lost { 100 } else if a.unsaved || !a.toast.is_empty() { 250 } else { 30_000 }
+        let wait: u64 = if dirty { 0 } else if live || hand.pending { 8 } else if !engine.heard && !a.lost { 100 } else if a.unsaved || !a.toast.is_empty() || a.veiled() { 250 } else { 30_000 }
         let n = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 64)
             sh.poll(wait, mut into)
@@ -272,6 +336,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
             if ev.kind != ui.engine.EV_TICK && ev.kind != ui.engine.EV_MOVE { dirty = true }
             if !handle(mut a, mut hand, sh, ev) { continue }
             if !sh.route_event_with(ev, mut scene, mut a, draw, on) { open = false; break }
+            if a.dragging() { a.aim_in(scene); dirty = true }
         }
         for e in move std.mem.replace(mut a.errands, []) {
             dirty = true
@@ -287,6 +352,19 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
                 .Downloads => if !launch(FOLDER, downloads) { a.say("Não deu para abrir a pasta") }
                 .OpenFile { path } => if !launch(FOLDER, path) { a.say("Não deu para abrir o arquivo") }
                 .ChooseFiles { tab, node, many } => if !launch(choose_script(many), "$data/links", "$tab\t$node") { a.say("Instale o zenity ou o kdialog para escolher arquivos") }
+                .Locate => if !launch(LOCATE, "$data/links") { a.located(.None); a.say("Instale o geoclue-2-demo para o Seiva saber onde você está") }
+                .Notify { title, body, site } => {
+                    // The body may hold markup, and what a page writes is only text.
+                    let text = body.replace("&", "&amp;").replace("<", "&lt;")
+                    if !launch(NOTIFY, title, if text.is_empty() { site.clone() } else { "$text\n$site" }) { a.say("$site: $title") }
+                }
+                .ImportMarks => import_marks(mut a)
+                .ChooseMarks => if !launch(choose_script(false), "$data/links", "0\t0") { a.say("Instale o zenity ou o kdialog para escolher arquivos") }
+                .ReadMarks { path } => {
+                    let text = std.sys.Fs.read_text(path) catch { _ => "" }
+                    let found = marks_from_html(text)
+                    a.imported(found, "arquivo")
+                }
                 .Paste => if sh.clipboard_read() is .Some(text) { a.page_text(text) }
                 .Restart => {
                     if std.mem.replace(mut watch, Option<ui.FdWake>.None) is .Some(old) { let w = old; w.close() }
@@ -302,6 +380,10 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
         if a.icons_unsaved && engine.heard {
             a.icons_unsaved = false
             std.sys.Fs.write_atomic("$data/icons.json", std.bytes.of_str(a.save_icons())) catch { _ => () }
+        }
+        if a.marks_unsaved {
+            a.marks_unsaved = false
+            std.sys.Fs.write_atomic("$data/marks.json", std.bytes.of_str(a.save_marks())) catch { e => std.sys.Stdio.eprintln("seiva: $e") }
         }
         if !a.lost {
             if !engine.drain(mut heard, mut scratch) { a.lost = true }

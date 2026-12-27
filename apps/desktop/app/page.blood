@@ -110,7 +110,7 @@ pub fn App.page_menu(mut a: App, i: u64, d: std.json.Value) {
     a.show_menu(move items)
 }
 
-priv fn App.show_menu(mut a: App, move items: Vec<Item>) {
+pub fn App.show_menu(mut a: App, move items: Vec<Item>) {
     let h = items.len().to_f32() * MENU_ROW + 12.0
     let x = std.f32.max(std.f32.min(a.menu_x, a.window.w.to_f32() - MENU_W - 6.0), 6.0)
     let y = std.f32.max(std.f32.min(a.menu_y, a.window.h.to_f32() - h - 6.0), 6.0)
@@ -155,5 +155,6 @@ pub fn App.pick_item(mut a: App, at: u64) {
         .Paste => a.errands.push(.Paste)
         .Shelve { tab, shelf } => { let (t, s) = (tab, shelf); a.shelve(t, s) }
         .Close { tab } => { let t = tab; a.close(t) }
+        .Rule { name } => a.turn_rule(name)
     }
 }

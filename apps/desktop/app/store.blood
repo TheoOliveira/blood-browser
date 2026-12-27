@@ -10,6 +10,10 @@ struct SavedVisit { url: str = "", title: str = "", count: u64 = 1 }
 @derive(std.Json)
 struct SavedZoom { host: str = "", percent: u32 = 100 }
 @derive(std.Json)
+struct SavedRule { origin: str = "", name: str = "", allow: bool = false }
+@derive(std.Json)
+struct SavedMark { url: str = "", title: str = "" }
+@derive(std.Json)
 struct SavedIcon { host: str = "", png: str = "" }
 @derive(std.Json)
 struct Saved {
@@ -23,6 +27,7 @@ struct Saved {
     zooms: Vec<SavedZoom> = []
     blocking: bool = true
     trusted: Vec<str> = []
+    rules: Vec<SavedRule> = []
 }
 
 /// The session as text. Panes name tabs by their place in the list. Private tabs are left out.
@@ -40,7 +45,8 @@ pub fn App.save(a: App) -> str {
     } for t in a.tabs if !t.secret]
     let history = [SavedVisit { url: v.url.clone(), title: v.title.clone(), count: v.count } for v in a.history]
     let zooms = [SavedZoom { host: z.host.clone(), percent: z.percent } for z in a.zooms]
-    std.json.encode(Saved { zooms, blocking: a.blocking, trusted: a.trusted.clone(),  space: a.space, sidebar: a.sidebar, search: a.search.clone(), spaces, tabs, history })
+    let rules = [SavedRule { origin: r.origin.clone(), name: r.name.clone(), allow: r.allow } for r in a.rules]
+    std.json.encode(Saved { zooms, rules, blocking: a.blocking, trusted: a.trusted.clone(),  space: a.space, sidebar: a.sidebar, search: a.search.clone(), spaces, tabs, history })
 }
 
 /// The app `text` describes. Its tabs are all asleep, and wake when shown.
@@ -66,6 +72,7 @@ pub fn App.load_from(text: str) -> Option<App> {
     a.space = std.num.min(s.space, s.spaces.len() - 1)
     for v in s.history { a.history.push(Visit { url: v.url.clone(), title: v.title.clone(), count: v.count }) }
     for z in s.zooms { if z.percent >= 30 && z.percent <= 300 { a.zooms.push(Zoom { host: z.host.clone(), percent: z.percent }) } }
+    for r in s.rules { if is_permit(r.name) && origin_of(r.origin) == r.origin && !r.origin.is_empty() { a.rules.push(Rule { origin: r.origin.clone(), name: r.name.clone(), allow: r.allow }) } }
     .Some(move a)
 }
 
@@ -75,4 +82,13 @@ pub fn App.save_icons(a: App) -> str { std.json.encode([SavedIcon { host: c.host
 pub fn App.load_icons(mut a: App, text: str) {
     let all: Vec<SavedIcon> = std.json.decode<Vec<SavedIcon>>(text) catch { _ => return }
     for c in all { a.icons.push(Icon { host: c.host.clone(), png: c.png.clone() }) }
+}
+
+/// Imported bookmarks, also in a file of their own.
+pub fn App.save_marks(a: App) -> str { std.json.encode([SavedMark { url: m.url.clone(), title: m.title.clone() } for m in a.marks]) }
+
+pub fn App.load_marks(mut a: App, text: str) {
+    let all: Vec<SavedMark> = std.json.decode<Vec<SavedMark>>(text) catch { _ => return }
+    let _ = a.add_marks([(m.url.clone(), m.title.clone()) for m in all])
+    a.marks_unsaved = false
 }

@@ -23,10 +23,8 @@ pub fn App.shield(mut a: App, i: u64) {
     let list = ""
     if want {
         for h in HOSTS.split(" ") { list = "$list${if list.is_empty() { "" } else { "," }}\"*://*.$h/*\",\"*://$h/*\"" }
-        a.tell(i, .Nothing, "Network.enable", "{\"maxTotalBufferSize\":0,\"maxResourceBufferSize\":0}")
     }
     a.tell(i, .Nothing, "Network.setBlockedURLs", "{\"urls\":[$list]}")
-    if !want { a.tell(i, .Nothing, "Network.disable", "{}") }
 }
 
 /// Lets the focused page's site show its advertising, or stops it again.

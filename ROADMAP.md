@@ -19,12 +19,15 @@ quando foi visto funcionando.
 - [x] Links de outros programas abrem na janela que já existe
 - [x] O motor reinicia sem perder as abas
 - [x] Lista de downloads com progresso, cancelar e abrir
-- [ ] Permissões por site (localização, câmera, notificações) com pergunta na tela
+- [x] Permissões por site (localização e notificações) com pergunta na tela, e o menu do endereço para mudar de ideia
+- [ ] Câmera e microfone: o motor ainda não tem nenhum dos dois, então não há o que permitir
 - [x] Aviso de site sem HTTPS
 - [ ] Detalhes do certificado
 - [x] Escolher arquivos para enviar em formulários (com `zenity` ou `kdialog`)
-- [ ] Reordenar abas arrastando; pastas de abas; largura da barra ajustável
-- [ ] Importar favoritos e histórico do Chrome e do Firefox
+- [x] Arrastar abas: reordenar, fixar, favoritar e levar para outro espaço
+- [ ] Pastas de abas; largura da barra ajustável
+- [x] Importar favoritos do Chrome (e parentes), do Firefox e de um arquivo HTML
+- [ ] Importar o histórico do Chrome e do Firefox, que fica em SQLite
 - [x] Bloqueio de anúncios e rastreadores conhecidos, com exceção por site
 - [ ] Listas de bloqueio atualizáveis (EasyList)
 - [ ] Senhas: ler do cofre do sistema (Secret Service, Keychain)
@@ -62,6 +65,6 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 
 ## A seguir
 
-1. Permissões por site
-2. Reordenar abas arrastando e importar favoritos
-3. Vídeo: experimentar o MSE, o próximo passo do [estudo](apps/desktop/docs/video.md)
+1. Vídeo: experimentar o MSE, o próximo passo do [estudo](apps/desktop/docs/video.md)
+2. Detalhes do certificado
+3. Pastas de abas e largura da barra ajustável

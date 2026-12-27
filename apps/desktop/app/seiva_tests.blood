@@ -161,7 +161,7 @@ test "a tab gets its page: create, attach, look, go" {
     assert said(mut a).contains("Target.attachToTarget")
     reply(mut a, "{\"sessionId\":\"S\"}")
     let s = said(mut a)
-    assert s.contains("Page.startScreencast")
+    assert !s.contains("Page.startScreencast")
     assert s.contains("\"url\":\"https://a.test/\"")
     assert a.tabs[0].life is .Live
 }
@@ -180,6 +180,9 @@ test "a page that opened another becomes a tab, with the address it went to" {
 
 test "pictures are acknowledged, and only the newest is kept" {
     let a = live()
+    a.unveil(0)
+    a.sync()
+    let _ = said(mut a)
     for n in 1..4 {
         hear(mut a, "{\"method\":\"Page.screencastFrame\",\"params\":{\"data\":\"AAEC\",\"metadata\":{\"offsetTop\":0},\"sessionId\":$n},\"sessionId\":\"S\"}")
         assert said(mut a).contains("\"sessionId\":$n}")
@@ -403,6 +406,285 @@ test "advertising is blocked before a page loads, except where the user lets it"
     assert !b.shielded(0)
     a.trust()
     assert said(mut a).contains("doubleclick")
+}
+
+test "a new document stays behind the old picture until it is fit to be seen" {
+    let a = live()
+    assert a.tabs[0].veil_ns > 0
+    a.now_ns = 1000
+    hear(mut a, "{\"method\":\"Page.frameNavigated\",\"params\":{\"frame\":{\"id\":\"T\",\"url\":\"https://a.test/\"}},\"sessionId\":\"S\"}")
+    a.sync()
+    let before = said(mut a)
+    assert before.contains("seivaFailed")
+    assert !before.contains("startScreencast")
+    let ask = a.asks.find_index { q => q.want is .Shown } ?? 999
+    let id = a.asks[ask].id
+    hear(mut a, "{\"id\":$id,\"result\":{\"result\":{\"type\":\"string\",\"value\":\"ok\"}}}")
+    a.sync()
+    assert said(mut a).contains("startScreencast")
+    // A page that never says so is shown all the same.
+    hear(mut a, "{\"method\":\"Page.frameNavigated\",\"params\":{\"frame\":{\"id\":\"T\",\"url\":\"https://a.test/b\"}},\"sessionId\":\"S\"}")
+    a.sync()
+    assert said(mut a).contains("stopScreencast")
+    let _ = a.tick(1000 + VEIL_NS)
+    a.sync()
+    assert said(mut a).contains("startScreencast")
+}
+
+test "an error names the site that failed, not the one that led there" {
+    let a = live()
+    let sent = "{\"method\":\"Network.requestWillBeSent\",\"params\":{\"requestId\":\"R\",\"frameId\":\"T\",\"type\":\"Document\",\"request\":{\"url\":\"https://docs.a.test/x\"}},\"sessionId\":\"S\"}"
+    hear(mut a, sent)
+    let ask = a.asks.find_index { q => q.want is .Navigate } ?? 999
+    let id = a.asks[ask].id
+    hear(mut a, "{\"id\":$id,\"result\":{\"frameId\":\"T\",\"errorText\":\"net::ERR_NAME_NOT_RESOLVED\"}}")
+    assert a.tabs[0].failed == "docs.a.test"
+    assert a.tabs[0].url == "https://a.test/"
+}
+
+test "a link that fails says so, and going back shows the page behind it" {
+    let a = live()
+    a.asks.clear()
+    a.tabs[0].loading = false
+    hear(mut a, "{\"method\":\"Network.requestWillBeSent\",\"params\":{\"requestId\":\"R\",\"frameId\":\"T\",\"type\":\"Document\",\"request\":{\"url\":\"https://morto.test/\"}},\"sessionId\":\"S\"}")
+    hear(mut a, "{\"method\":\"Network.loadingFailed\",\"params\":{\"requestId\":\"R\",\"type\":\"Document\",\"errorText\":\"net::ERR_NAME_NOT_RESOLVED\"},\"sessionId\":\"S\"}")
+    assert a.tabs[0].url == "https://morto.test/"
+    assert !a.tabs[0].error.is_empty()
+    a.go(false)
+    assert a.tabs[0].url == "https://a.test/"
+    assert a.tabs[0].error.is_empty()
+    // The same when the user typed the address, and when trying again fails too.
+    a.navigate("https://nada.test/")
+    let first = a.asks.find_index { q => q.want is .Navigate } ?? 999
+    let id = a.asks[first].id
+    hear(mut a, "{\"id\":$id,\"result\":{\"frameId\":\"T\",\"errorText\":\"net::ERR_NAME_NOT_RESOLVED\"}}")
+    a.reload()
+    let ask = a.asks.find_index { q => q.want is .Navigate } ?? 999
+    let id = a.asks[ask].id
+    hear(mut a, "{\"id\":$id,\"result\":{\"frameId\":\"T\",\"errorText\":\"net::ERR_NAME_NOT_RESOLVED\"}}")
+    a.go(false)
+    assert a.tabs[0].url == "https://a.test/"
+}
+
+/// Where the parts of a small sidebar are: two pinned tabs, the line, the button, two tabs of today.
+priv fn plan(a: App) -> Layout {
+    let l = Layout { line: Area { x: 10.0, y: 200.0, w: 224.0, h: 13.0 }, fresh: Area { x: 10.0, y: 215.0, w: 224.0, h: 34.0 }, favorites: Area { x: 10.0, y: 90.0, w: 224.0, h: 44.0 } }
+    let y: f32 = 251.0
+    for id in a.order() {
+        let i = a.at(id) ?? 0
+        if a.tabs[i].shelf is .Today { l.slots.push(Slot { tab: id, shelf: .Today, r: Area { x: 10.0, y, w: 224.0, h: 34.0 } }); y += 36.0 }
+        if a.tabs[i].shelf is .Favorite { l.slots.push(Slot { tab: id, shelf: .Favorite, r: Area { x: 10.0, y: 90.0, w: 50.0, h: 44.0 } }) }
+    }
+    l.spaces = [Area { x: 90.0, y: 700.0, w: 20.0, h: 24.0 }, Area { x: 114.0, y: 700.0, w: 20.0, h: 24.0 }]
+    l
+}
+
+priv fn drag_to(mut a: App, id: u64, x: f32, y: f32) {
+    a.dragged(id, .Start, 100.0, 300.0)
+    a.dragged(id, .Move, x, y)
+    let l = plan(a)
+    a.aim(l)
+    a.dragged(id, .End, x, y)
+}
+
+test "a dragged tab lands where it is dropped" {
+    let a = three()
+    let (one, two, three) = (a.tabs[0].id, a.tabs[1].id, a.tabs[2].id)
+    assert a.order() == [three, two, one]
+    // Onto the lower half of the last row, and then onto the upper half of the first.
+    drag_to(mut a, three, 100.0, 251.0 + 72.0 + 30.0)
+    assert a.order() == [two, one, three]
+    drag_to(mut a, three, 100.0, 253.0)
+    assert a.order() == [three, two, one]
+    drag_to(mut a, one, 100.0, 251.0 + 36.0 + 3.0)
+    assert a.order() == [three, one, two]
+    // Above the line it is pinned, on the tiles it is a favorite, and back below it is neither.
+    drag_to(mut a, one, 100.0, 170.0)
+    assert a.tabs[a.at(one) ?? 9].shelf is .Pinned
+    drag_to(mut a, two, 100.0, 110.0)
+    assert a.tabs[a.at(two) ?? 9].shelf is .Favorite
+    drag_to(mut a, one, 15.0, 110.0)
+    assert a.order() == [one, two, three]
+    drag_to(mut a, two, 100.0, 253.0)
+    assert a.order() == [one, two, three]
+    assert a.tabs[a.at(two) ?? 9].shelf is .Today
+    // The order is the one kept.
+    let .Some(b) = App.load_from(a.save()) else { assert false; return }
+    assert [b.tabs[b.at(i) ?? 9].url.clone() for i in b.order()] == [a.tabs[a.at(i) ?? 9].url.clone() for i in a.order()]
+}
+
+test "a press that goes nowhere is a click, and one let go outside changes nothing" {
+    let a = three()
+    let one = a.tabs[0].id
+    a.dragged(one, .Start, 100.0, 300.0)
+    a.dragged(one, .Move, 102.0, 301.0)
+    assert !a.dragging()
+    a.dragged(one, .End, 102.0, 301.0)
+    assert a.shows(one)
+    let before = a.order()
+    drag_to(mut a, one, 600.0, 300.0)
+    assert a.order() == before
+    a.dragged(one, .Start, 100.0, 300.0)
+    a.dragged(one, .Move, 100.0, 400.0)
+    assert a.shortcut(ui.engine.HOST_KEY_ESCAPE, 0)
+    a.dragged(one, .End, 100.0, 400.0)
+    assert a.order() == before
+}
+
+test "a tab dropped on a space goes there, and a private one is never kept" {
+    let a = three()
+    a.add_space()
+    a.go_space(0)
+    let (one, three) = (a.tabs[0].id, a.tabs[2].id)
+    drag_to(mut a, one, 120.0, 710.0)
+    assert a.tabs[a.at(one) ?? 9].space == 1
+    assert a.space == 0
+    // The one on show takes the user along.
+    drag_to(mut a, three, 120.0, 710.0)
+    assert a.space == 1 && a.shows(three)
+    assert a.spaces[0].panes.is_empty()
+    a.open_secret("https://p.test/")
+    let p = a.tabs[a.tabs.len() - 1].id
+    drag_to(mut a, p, 100.0, 170.0)
+    assert a.tabs[a.at(p) ?? 9].shelf is .Today
+}
+
+/// The page of tab 0 passes on a request.
+priv fn request(mut a: App, name: str, id: u64, origin: str) {
+    let ask = a.asks.find_index { q => q.want is .Asked } ?? 999
+    let n = a.asks[ask].id
+    hear(mut a, "{\"id\":$n,\"result\":{\"result\":{\"type\":\"string\",\"value\":\"{\\\"id\\\":$id,\\\"k\\\":\\\"$name\\\",\\\"o\\\":\\\"$origin\\\",\\\"title\\\":\\\"T\\\"}\"}}}")
+}
+
+priv fn arrived(mut a: App) { hear(mut a, "{\"method\":\"Page.frameNavigated\",\"params\":{\"frame\":{\"id\":\"T\",\"url\":\"https://a.test/\"}},\"sessionId\":\"S\"}") }
+
+test "a site is asked about once, and the answer is kept" {
+    let a = live()
+    arrived(mut a)
+    request(mut a, "notifications", 1, "https://a.test")
+    request(mut a, "notifications", 2, "https://a.test")
+    assert a.tabs[0].prompts.len() == 1
+    let _ = said(mut a)
+    a.permit(a.tabs[0].id, .Some(true))
+    let s = said(mut a)
+    assert s.contains("\"name\":\"notifications\"},\"setting\":\"granted\",\"origin\":\"https://a.test\"")
+    assert s.contains("a.done(1,'ok')") && s.contains("a.done(2,'ok')")
+    assert a.tabs[0].prompts.is_empty()
+    request(mut a, "show", 0, "https://a.test")
+    assert a.errands.len() == 1
+    let .Some(b) = App.load_from(a.save()) else { assert false; return }
+    assert b.rule("https://a.test", "notifications", false) == .Some(true)
+    // Private tabs know nothing of it.
+    assert b.rule("https://a.test", "notifications", true) is .None
+    b.hello()
+    assert said(mut b).contains("Browser.setPermission")
+}
+
+test "no answer refuses this page only, and blocking lasts" {
+    let a = live()
+    arrived(mut a)
+    request(mut a, "geolocation", 1, "https://a.test")
+    a.permit(a.tabs[0].id, .None)
+    assert said(mut a).contains("a.done(1,'no')")
+    request(mut a, "geolocation", 2, "https://a.test")
+    assert a.tabs[0].prompts.is_empty()
+    assert a.rules.is_empty()
+    arrived(mut a)
+    request(mut a, "geolocation", 1, "https://a.test")
+    assert a.tabs[0].prompts.len() == 1
+    a.permit(a.tabs[0].id, .Some(false))
+    arrived(mut a)
+    let _ = said(mut a)
+    request(mut a, "geolocation", 1, "https://a.test")
+    assert a.tabs[0].prompts.is_empty()
+    assert said(mut a).contains("a.done(1,'no')")
+    // Nor can a page speak for another site, or notify without leave.
+    request(mut a, "notifications", 3, "https://banco.test")
+    assert a.tabs[0].prompts.is_empty()
+    request(mut a, "show", 0, "https://a.test")
+    assert a.errands.is_empty()
+}
+
+test "an allowed site gets the place once the system finds it" {
+    let a = live()
+    arrived(mut a)
+    request(mut a, "geolocation", 7, "https://a.test")
+    a.permit(a.tabs[0].id, .Some(true))
+    assert a.errands.len() == 1
+    assert !said(mut a).contains("a.done(7")
+    a.located(place_from("-23.55°", "-46.63°", "50.0", a.now_ns))
+    let s = said(mut a)
+    let give = s.find("\"latitude\":-23.55") ?? 999_999
+    let tell = s.find("a.done(7,'ok')") ?? 999_999
+    assert give < tell && tell < 999_999
+    // Known by now, so nobody looks again.
+    request(mut a, "geolocation", 8, "https://a.test")
+    assert a.errands.len() == 1
+    assert said(mut a).contains("a.done(8,'ok')")
+    // It does not stay for the next page, whose frames could be of the allowed site.
+    arrived(mut a)
+    assert said(mut a).contains("Emulation.clearGeolocationOverride")
+    a.place = .None
+    request(mut a, "geolocation", 9, "https://a.test")
+    a.located(.None)
+    assert said(mut a).contains("a.done(9,'none')")
+    assert place_from("91", "0", "1", 0) is .None
+    assert place_from("", "", "", 0) is .None
+}
+
+test "the menu of the address turns a permission around" {
+    let a = live()
+    a.site_menu()
+    for want in [Option.Some(true), Option.Some(false), Option<bool>.None] {
+        a.pick_item(0)
+        assert a.rule("https://a.test", "geolocation", false) == want
+        assert a.menu is .Some(_)
+    }
+}
+
+test "bookmarks of Chrome, Firefox and an exported page are read" {
+    let c = marks_from_json("{\"checksum\":\"x\",\"roots\":{\"bookmark_bar\":{\"children\":[{\"name\":\"A\",\"type\":\"url\",\"url\":\"https://a.test/\"},{\"name\":\"Pasta\",\"type\":\"folder\",\"children\":[{\"name\":\"Pão\",\"type\":\"url\",\"url\":\"https://pao.test/\"}]}],\"name\":\"Barra\",\"type\":\"folder\"},\"other\":{\"children\":[{\"name\":\"J\",\"type\":\"url\",\"url\":\"javascript:alert(1)\"}]}}}")
+    assert c.len() == 3
+    let packed = std.enc.base64_decode_vec(std.bytes.of_str("bW96THo0MAB1AAAA/zV7InRpdGxlIjoiIiwicm9vdCI6InBsYWNlc1Jvb3QiLCJjaGlsZHJlbiI6W3sidXJpIjoiaHR0cHM6Ly9mLnRlc3QvYQEADvABIiwidGl0bGUiOiJGIn1dfQ=="), .Standard) catch { _ => [] }
+    let .Some(text) = unpack_firefox(packed.view_of()) else { assert false; return }
+    let f = marks_from_json(text)
+    assert f.len() == 1
+    assert f[0].0 == "https://f.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    // Cut anywhere, it is refused and nothing breaks.
+    for n in 0..packed.len() { assert unpack_firefox(packed.view_of()[0..n]) is .None }
+    let h = marks_from_html("<DL><p>\n<DT><H3>Pasta</H3>\n<DT><A HREF=\"https://h.test/?a=1&amp;b=2\" ADD_DATE=\"1\">Um &amp; dois</A>\n<DT><A HREF=\"https://i.test/\">Três</A></DL>")
+    assert h == [("https://h.test/?a=1&b=2", "Um & dois"), ("https://i.test/", "Três")]
+    let a = App.new()
+    // What is no page stays out, and nothing comes in twice.
+    assert a.add_marks(c) == 2
+    assert a.add_marks(c) == 0
+    assert a.add_marks(h) == 2
+    let b = App.new()
+    b.load_marks(a.save_marks())
+    assert b.marks.len() == 4
+    assert !b.marks_unsaved
+}
+
+test "bookmarks are found in the bar, and * lists them alone" {
+    let a = App.new()
+    let _ = a.add_marks([("https://pao.test/", "Pão de queijo"), ("https://b.test/", "Outro")])
+    a.open_bar(.NewTab)
+    type_in(mut a, "pao de")
+    a.suggest()
+    let .Some(b) = a.bar else { assert false; return }
+    assert b.rows.len() == 2
+    assert b.rows[1] is .Marked { .. }
+    a.open_marks()
+    let .Some(c) = a.bar else { assert false; return }
+    assert c.rows.len() == 2
+    a.choose(1)
+    assert a.tabs[0].url == "https://b.test/"
+    // The open tab has no title yet, so only the bookmark answers to the name.
+    a.open_bar(.NewTab)
+    type_in(mut a, "outro")
+    a.suggest()
+    let .Some(d) = a.bar else { assert false; return }
+    assert d.rows.any { r => r is .Marked { .. } }
 }
 
 /// Speaks for the page's script: `m` is JSON.

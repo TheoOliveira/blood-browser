@@ -36,7 +36,10 @@ pub fn App.tell(mut a: App, i: u64, want: Want, method: str, params: str) {
     a.ask(want, id, session, method, params)
 }
 
-pub fn App.hello(mut a: App) { a.ask(.Nothing, 0, "", "Target.setDiscoverTargets", "{\"discover\":true}") }
+pub fn App.hello(mut a: App) {
+    a.ask(.Nothing, 0, "", "Target.setDiscoverTargets", "{\"discover\":true}")
+    a.tell_rules()
+}
 
 pub fn App.downloads_to(mut a: App, dir: str) {
     a.downloads = dir.clone()
@@ -52,6 +55,7 @@ pub fn App.sync(mut a: App) {
         // The last private tab closed: its cookies and storage go with it.
         let c = std.mem.replace(mut a.context, "")
         a.context_asked = false
+        a.secret_rules.clear()
         a.ask(.Nothing, 0, "", "Target.disposeBrowserContext", "{\"browserContextId\":\"$c\"}")
     }
     for i in 0..a.tabs.len() {
@@ -304,6 +308,7 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
             a.tell(i, .Nothing, "Page.setInterceptFileChooserDialog", "{\"enabled\":true}")
             let marks = quoted(SELECTION)
             a.tell(i, .Nothing, "Page.addScriptToEvaluateOnNewDocument", "{\"source\":$marks}")
+            a.guard(i)
             a.tell(i, .Nothing, "Network.enable", "{\"maxTotalBufferSize\":0,\"maxResourceBufferSize\":0}")
             a.shield(i)
             // A blank page is nothing to look at.
@@ -363,6 +368,7 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
             if bytes.is_empty() { a.say("Não deu para salvar o PDF"); return }
             a.errands.push(.Save { name: "${file_name(a.tabs[i].name())}.pdf", bytes })
         }
+        .Asked => a.asked(i, value(r))
         .Shown => if value(r) == "ok" { a.unveil(i) }
         .Title => { let t = value(r); if !t.is_empty() { a.tabs[i].title = t } }
         .Context => {}
@@ -502,6 +508,7 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
             if !field(f, "parentId").is_empty() { return }
             a.moved(i, field(f, "url"))
             if field(f, "url") != "about:blank" { a.veil(i) }
+            a.attend(i)
             a.tabs[i].touched = false
         }
         "Network.requestWillBeSent" => {
@@ -581,6 +588,8 @@ pub fn App.engine_lost(mut a: App, heard: bool) {
     a.asks.clear()
     a.context = ""
     a.context_asked = false
+    a.secret_rules.clear()
+    a.waiting.clear()
     a.menu = .None
     a.find = .None
     for d in mut a.fetching { if d.state is .Running { d.state = .Stopped } }

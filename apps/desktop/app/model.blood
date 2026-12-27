@@ -66,6 +66,10 @@ pub struct Tab {
     beneath: str = ""
     /// Where the page was when the user sent it elsewhere.
     before: str = ""
+    /// What the page asks to be allowed. The first is on show.
+    prompts: Vec<Prompt> = []
+    /// What the user would not answer this page.
+    hushed: Vec<str> = []
 }
 
 @derive(Copy, Eq, Show)
@@ -104,11 +108,12 @@ pub enum Row {
     Search { text: str }
     Switch { tab: u64, title: str, url: str }
     Visited { url: str, title: str }
+    Marked { url: str, title: str }
     Command { act: Act, label: str }
 }
 
 @derive(Copy, Eq)
-pub enum Want { Nothing, Create, Attach, Navigate, History, Ready, Copy, Cut, Hover, Menu, Beside, Icon, Find, Pdf, Context, Shown, Title }
+pub enum Want { Nothing, Create, Attach, Navigate, History, Ready, Copy, Cut, Hover, Menu, Beside, Icon, Find, Pdf, Context, Shown, Title, Asked }
 
 @derive(Copy)
 pub struct Ask { id: u64, want: Want, tab: u64 }
@@ -123,7 +128,7 @@ pub struct Find { tab: u64, text: str = "", found: str = "" }
 
 /// The menu of the right button.
 pub struct Menu { x: f32, y: f32, items: Vec<Item> = [] }
-pub struct Item { label: str, does: Pick }
+pub struct Item { label: str, note: str = "", does: Pick }
 pub enum Pick {
     Do { act: Act }
     Open { url: str }
@@ -135,6 +140,7 @@ pub enum Pick {
     Paste
     Shelve { tab: u64, shelf: Shelf }
     Close { tab: u64 }
+    Rule { name: str }
 }
 
 @derive(Copy, Eq)
@@ -167,6 +173,12 @@ pub enum Errand {
     ChooseFiles { tab: u64, node: u64, many: bool }
     Paste
     Restart
+    /// A site the user allows wants to know where this is.
+    Locate
+    Notify { title: str, body: str, site: str }
+    ImportMarks
+    ChooseMarks
+    ReadMarks { path: str }
 }
 
 pub struct Closed { url: str, title: str }
@@ -220,6 +232,15 @@ pub struct App {
     trusted: Vec<str> = []
     /// Newest last. Finished ones stay until dismissed.
     fetching: Vec<Download> = []
+    drag: Option<Drag> = .None
+    /// What the user decided about sites, and about sites in private tabs.
+    rules: Vec<Rule> = []
+    secret_rules: Vec<Rule> = []
+    place: Option<Place> = .None
+    /// Pages allowed to know the place, while the system looks for it.
+    waiting: Vec<Waiter> = []
+    marks: Vec<Mark> = []
+    marks_unsaved: bool = false
 }
 
 pub struct Frame { tab: u64, jpeg: Vec<u8> }
@@ -230,6 +251,8 @@ pub const MARGIN: f32 = 8.0
 priv const HISTORY_CAP: u64 = 1000
 priv const CLOSED_CAP: u64 = 25
 pub const ROWS: u64 = 7
+/// Rows of a list the user goes down, instead of a few to pick from.
+priv const LISTED: u64 = 200
 /// A hidden page nobody touched is dropped after half an hour.
 priv const SLEEP_NS: u64 = 1_800_000_000_000
 /// Longest wait for a page's styles before showing it as it is.
@@ -320,7 +343,11 @@ pub fn App.order(a: App) -> Vec<u64> {
     let ids: Vec<u64> = []
     for t in a.tabs { if t.shelf is .Favorite { ids.push(t.id) } }
     for t in a.tabs { if t.shelf is .Pinned && t.space == a.space { ids.push(t.id) } }
-    for t in a.tabs { if t.shelf is .Today && t.space == a.space { ids.push(t.id) } }
+    // The newest on top.
+    for k in 0..a.tabs.len() {
+        let t: view Tab = a.tabs[a.tabs.len() - 1 - k]
+        if t.shelf is .Today && t.space == a.space { ids.push(t.id) }
+    }
     ids
 }
 
@@ -477,6 +504,19 @@ pub fn App.suggest(mut a: App) {
         a.bar = .Some(move bar)
         return
     }
+    // And `*` for the bookmarks.
+    if query.starts_with("*") {
+        let want = query[1..query.len()].trim()
+        let rows: Vec<Row> = []
+        for m in a.marks {
+            if rows.len() >= LISTED { break }
+            if m.key.contains(want) { rows.push(.Marked { url: m.url.clone(), title: m.title.clone() }) }
+        }
+        bar.rows = move rows
+        bar.picked = 0
+        a.bar = .Some(move bar)
+        return
+    }
     let rows: Vec<Row> = []
     if !text.is_empty() && (bar.edited || bar.purpose is .Address) {
         match as_address(text) {
@@ -500,11 +540,21 @@ pub fn App.suggest(mut a: App) {
         }
     }
     for r in move beside { rows.push(move r) }
+    if typed {
+        let n: u64 = 0
+        for m in a.marks {
+            if n >= 3 || rows.len() >= ROWS { break }
+            // An open tab is there already, unless it goes by another name.
+            if !m.key.contains(query) || (rows.any { r => match r { .Switch { url, .. } => url == m.url, _ => false } }) { continue }
+            n += 1
+            rows.push(.Marked { url: m.url.clone(), title: m.title.clone() })
+        }
+    }
     if typed || !(bar.purpose is .Address) {
         for v in a.history {
             if rows.len() >= ROWS { break }
             if typed && !plain(v.title).contains(query) && !lower(v.url).contains(query) { continue }
-            if (a.tabs.find_index { t => t.url == v.url }) is .Some(_) { continue }
+            if (a.tabs.find_index { t => t.url == v.url }) is .Some(_) || (rows.any { r => match r { .Marked { url, .. } => url == v.url, _ => false } }) { continue }
             rows.push(.Visited { url: v.url.clone(), title: v.title.clone() })
         }
     }
@@ -533,6 +583,7 @@ pub fn App.choose(mut a: App, at: u64) {
         .Command { .. } => return
         .Go { url } => url.clone()
         .Visited { url, .. } => url.clone()
+        .Marked { url, .. } => url.clone()
         .Search { text } => {
             let s = a.search.clone()
             std.url.encode_component(mut s, text)
@@ -586,6 +637,11 @@ pub fn commands() -> Vec<Command> {
         Command { act: .Rename, label: "Renomear este espaço" }
         Command { act: .Recolor, label: "Trocar a cor deste espaço" }
         Command { act: .RemoveSpace, label: "Apagar este espaço (as abas vão para o anterior)" }
+        Command { act: .Site, label: "Permissões deste site" }
+        Command { act: .Marks, label: "Ver os favoritos importados" }
+        Command { act: .ImportMarks, label: "Importar favoritos do Chrome, Firefox e outros" }
+        Command { act: .ChooseMarks, label: "Importar favoritos de um arquivo HTML" }
+        Command { act: .ClearMarks, label: "Apagar os favoritos importados" }
         Command { act: .Trust, label: "Liberar ou bloquear anúncios neste site" }
         Command { act: .Blocking, label: "Ligar ou desligar o bloqueio de anúncios" }
         Command { act: .ClearHistory, label: "Limpar o histórico" }

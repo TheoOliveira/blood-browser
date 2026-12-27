@@ -1,0 +1,140 @@
+/// Bookmarks brought from other browsers. They are searched in the command bar, and `*` lists them alone.
+namespace seiva
+
+/// `key` is what a search looks through.
+pub struct Mark { url: str, title: str, key: str }
+
+priv const MARKS_CAP: u64 = 20_000
+/// Deeper than anyone files a bookmark.
+priv const DEEP: u64 = 64
+
+/// Adds a bookmark, unless it is there or no page. True when it went in.
+priv fn add_mark(mut into: Vec<Mark>, mut seen: std.Set<str>, url: str, title: str) -> bool {
+    if !(url.starts_with("http://") || url.starts_with("https://")) || into.len() >= MARKS_CAP || seen.contains(url) { return false }
+    seen.insert(url.clone())
+    let name = title.trim()
+    into.push(Mark { key: "${plain(name)} ${lower(url)}", url: url.clone(), title: name })
+    true
+}
+
+/// Adds what `found` has and `a` hasn't. Says how many.
+pub fn App.add_marks(mut a: App, found: Vec<(str, str)>) -> u64 {
+    let seen = std.Set.new<str>()
+    for m in a.marks { seen.insert(m.url.clone()) }
+    let n: u64 = 0
+    for f in found { if add_mark(mut a.marks, mut seen, f.0, f.1) { n += 1 } }
+    if n > 0 { a.marks_unsaved = true }
+    n
+}
+
+/// Bookmarks as `main` found them, `from` saying where. Shows them.
+pub fn App.imported(mut a: App, found: Vec<(str, str)>, from: str) {
+    if found.is_empty() { a.say("Nenhum favorito encontrado"); return }
+    let n = a.add_marks(found)
+    a.say(if n == 0 { "Os favoritos ($from) já estavam aqui" } else if n == 1 { "1 favorito importado ($from)" } else { "$n favoritos importados ($from)" })
+    a.open_marks()
+}
+
+/// The command bar with the bookmarks alone.
+pub fn App.open_marks(mut a: App) {
+    if a.marks.is_empty() { a.say("Ainda não há favoritos importados"); return }
+    a.open_bar(.NewTab)
+    let .Some(bar) = std.mem.replace(mut a.bar, Option<Bar>.None) else { return }
+    bar.field.set("*")
+    bar.edited = true
+    a.bar = .Some(move bar)
+    a.suggest()
+}
+
+/// Chrome's `Bookmarks` file, or the text of a Firefox backup: both are trees of folders.
+pub fn marks_from_json(text: str) -> Vec<(str, str)> {
+    let into: Vec<(str, str)> = []
+    let v = std.json.Value.parse(text) catch { _ => return into }
+    if v.get_view("roots") is .Some(roots) {
+        for name in ["bookmark_bar", "other", "synced"] { if roots.get_view(name) is .Some(r) { gather(r, mut into, 0) } }
+    } else { gather(v, mut into, 0) }
+    into
+}
+
+priv fn gather(v: std.json.Value, mut into: Vec<(str, str)>, depth: u64) {
+    if depth > DEEP { return }
+    // Firefox keeps its tags as folders with every page over again, without a name.
+    if field(v, "root") == "tagsFolder" { return }
+    let url = if v.get_view("uri") is .Some(_) { field(v, "uri") } else { field(v, "url") }
+    if !url.is_empty() { into.push((url, if v.get_view("title") is .Some(_) { field(v, "title") } else { field(v, "name") })) }
+    if v.get_view("children") is .Some(all) {
+        for i in 0..all.len() { if all.at_view(i) is .Some(c) { gather(c, mut into, depth + 1) } }
+    }
+}
+
+/// The page every browser exports its bookmarks as.
+pub fn marks_from_html(text: str) -> Vec<(str, str)> {
+    let into: Vec<(str, str)> = []
+    // Only for finding things: it has the same length, so places in one are places in the other.
+    let low = std.text.ascii_lower_str(text)
+    let at: u64 = 0
+    loop {
+        let a = low.find_from("<a ", at) catch { _ => break }
+        let end = low.find_from(">", a) catch { _ => break }
+        let close = low.find_from("</a", end) catch { _ => break }
+        at = close
+        let h = low.find_from("href=\"", a) catch { _ => continue }
+        if h > end { continue }
+        let stop = low.find_from("\"", h + 6) catch { _ => break }
+        // An address may hold the `>` that seemed to end the tag.
+        if stop > end { end = low.find_from(">", stop) catch { _ => break } }
+        if end >= close { continue }
+        into.push((unescape(text[h + 6..stop].clone()), unescape(text[end + 1..close].clone())))
+    }
+    into
+}
+
+priv fn unescape(s: str) -> str {
+    if !s.contains("&") { return s.clone() }
+    let r = s.clone()
+    for (from, to) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")] { r = r.replace(from, to) }
+    r
+}
+
+/// Undoes the compression of a Firefox backup: the mark `mozLz40`, the size, and one LZ4 block.
+pub fn unpack_firefox(b: [u8]) -> Option<str> {
+    if b.len < 13 || !std.bytes.starts_with(b, std.bytes.of_str("mozLz40\0")) { return .None }
+    let size = b[8].to_u64() | (b[9].to_u64() << 8) | (b[10].to_u64() << 16) | (b[11].to_u64() << 24)
+    if size > 200_000_000 { return .None }
+    let out: Vec<u8> = []
+    let at: u64 = 12
+    while at < b.len {
+        let token = b[at].to_u64()
+        at += 1
+        let n = token >> 4
+        if n == 15 { loop {
+            if at >= b.len { return .None }
+            let more = b[at].to_u64()
+            at += 1
+            n += more
+            if more != 255 { break }
+        } }
+        if at + n > b.len || out.len() + n > size { return .None }
+        for k in 0..n { out.push(b[at + k]) }
+        at += n
+        // The last sequence has no copy.
+        if at >= b.len { break }
+        if at + 2 > b.len { return .None }
+        let back = b[at].to_u64() | (b[at + 1].to_u64() << 8)
+        at += 2
+        let m = token & 15
+        if m == 15 { loop {
+            if at >= b.len { return .None }
+            let more = b[at].to_u64()
+            at += 1
+            m += more
+            if more != 255 { break }
+        } }
+        m += 4
+        if back == 0 || back > out.len() || out.len() + m > size { return .None }
+        // A copy may run into what it writes.
+        for _ in 0..m { let c = out[out.len() - back]; out.push(c) }
+    }
+    if out.len() != size { return .None }
+    .Some(std.text.from_utf8_lossy(out.view_of()))
+}

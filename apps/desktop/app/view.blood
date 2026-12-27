@@ -3,7 +3,7 @@ namespace seiva
 
 @derive(Copy, Eq)
 pub enum Act { NewTab, Address, Back, Forward, Reload, Stop, Sidebar, Split, AddSpace, Rename, Recolor, CloseBar, Accept, Refuse
-    Find, FindNext, FindBack, CloseFind, CloseMenu, Pdf, Elsewhere, Downloads, Secret, RemoveSpace, ClearHistory, ClearCookies, Trust, Blocking, Engine { at: u64 } }
+    Find, FindNext, FindBack, CloseFind, CloseMenu, Pdf, Elsewhere, Downloads, Secret, RemoveSpace, ClearHistory, ClearCookies, Trust, Blocking, Site, Marks, ImportMarks, ChooseMarks, ClearMarks, Engine { at: u64 } }
 
 pub enum Msg {
     Do { act: Act }
@@ -19,6 +19,9 @@ pub enum Msg {
     Pick { at: u64 }
     OpenDownload { at: u64 }
     DropDownload { at: u64 }
+    Drag { tab: u64, kind: ui.DragKind, x: f32, y: f32 }
+    /// The answer to what a page asked; `.None` for none.
+    Permit { tab: u64, allow: Option<bool> }
 }
 
 @derive(Copy)
@@ -46,7 +49,7 @@ priv fn type_of(size: f32, face: u8, color: ui.Color) -> ui.Style {
 }
 
 @derive(Copy, Eq)
-priv enum Glyph { Plus, Cross, Left, Right, Reload, Panel, Columns, Search, Spin, Up, Down, Mask, Bolt, Lock, Alert, Page }
+priv enum Glyph { Plus, Cross, Left, Right, Reload, Panel, Columns, Search, Spin, Up, Down, Mask, Bolt, Lock, Alert, Page, Star, Tune }
 
 priv fn glyph(mut v: ui.View<Msg>, key: str, g: Glyph, size: f32, color: ui.Color) {
     v.canvas(key, ui.Size { w: size, h: size }) { mut c, _t =>
@@ -121,6 +124,16 @@ priv fn glyph(mut v: ui.View<Msg>, key: str, g: Glyph, size: f32, color: ui.Colo
                 c.line(at(11.2, 6.5, s), at(8.0, 9.7, s), st)
                 c.line(at(3.0, 13.0, s), at(13.0, 13.0, s), st)
             }
+            .Tune => {
+                c.line(at(2.0, 5.0, s), at(8.0, 5.0, s), st)
+                c.arc(at(10.5, 5.0, s), 2.2 * s, 0.0, 6.2831, st)
+                c.line(at(14.0, 11.0, s), at(8.0, 11.0, s), st)
+                c.arc(at(5.5, 11.0, s), 2.2 * s, 0.0, 6.2831, st)
+            }
+            .Star => {
+                let tips: [(f32, f32); 10] = [(8.0, 2.0), (9.8, 6.0), (14.0, 6.4), (10.8, 9.3), (11.8, 13.6), (8.0, 11.3), (4.2, 13.6), (5.2, 9.3), (2.0, 6.4), (6.2, 6.0)]
+                for k in 0..tips.len() { let (p, q) = (tips[k], tips[(k + 1) % tips.len()]); c.line(at(p.0, p.1, s), at(q.0, q.1, s), st) }
+            }
             .Bolt => {
                 c.line(at(4.0, 4.5, s), at(7.5, 8.0, s), st)
                 c.line(at(7.5, 8.0, s), at(4.0, 11.5, s), st)
@@ -179,9 +192,11 @@ priv fn tab_row(a: App, mut v: ui.View<Msg>, t: Tab, current: bool, shown: bool)
         bg: .Some(ink(if current { 0.2 } else if shown { 0.11 } else { 0.0 }))
         hover_bg: .Some(ink(if current { 0.2 } else { 0.09 }))
         clip_children: true
+        opacity: if is_dragged(a, t.id) { 0.35 } else { 1.0 }
     })
     v.row_at("tab", t.id, ui.Box { h: .Fixed { pt: 34.0 }, gap: 9.0, align: .Center, style: st }) { mut v =>
         v.on_click(.Select { tab: t.id })
+        v.on_drag { ev => .Some(.Drag { tab: t.id, kind: ev.kind, x: ev.x, y: ev.y }) }
         badge(a, mut v, t, 16.0)
         let room = SIDEBAR_W - 20.0 - 16.0 - 14.0 - 9.0 - 9.0 - 22.0
         let f = v.style(ui.Style { clip_children: true, ..type_of(13.0, if current { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, ink(if t.life is .Asleep { 0.62 } else { 0.95 })) })
@@ -217,6 +232,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             if a.sidebar { sidebar(a, mut v) } else { v.spacer("edge", .Fixed { pt: MARGIN }, .Fixed { pt: 1.0 }) }
             pages(a, mut v, p)
         }
+        if a.drag is .Some(d) { if d.moving { drag_view(a, d, mut v, p) } }
         if a.menu is .Some(m) { menu_view(m, mut v) }
         if a.bar is .Some(b) { bar_view(a, b, mut v, p) }
         if !a.toast.is_empty() { toast(a, mut v) }
@@ -236,13 +252,20 @@ priv fn sidebar(a: App, mut v: ui.View<Msg>) {
             if loading { tool(mut v, "stop", .Cross, true, .Do { act: .Stop }) }
             else { tool(mut v, "reload", .Reload, cur is .Some(_), .Do { act: .Reload }) }
         }
-        let pill = v.style(ui.Style { radius: 9.0, bg: .Some(ink(0.12)), hover_bg: .Some(ink(0.18)), pad: ui.Insets.xy(11.0, 0.0), clip_children: true })
+        let pill = v.style(ui.Style { radius: 9.0, bg: .Some(ink(0.12)), hover_bg: .Some(ink(0.18)), pad: ui.Insets.xy(if a.current() is .Some(_) { 6.0 } else { 11.0 }, 0.0), clip_children: true })
         v.row("address", ui.Box { h: .Fixed { pt: 36.0 }, align: .Center, gap: 8.0, style: pill }) { mut v =>
             v.on_click(.Do { act: .Address })
             let plain_text = match cur { .Some(i) => is_exposed(a.tabs[i].url), .None => false }
             let safe = match cur { .Some(i) => a.tabs[i].url.starts_with("https://") && a.tabs[i].error.is_empty(), .None => false }
-            if plain_text { glyph(mut v, "find", .Alert, 13.0, ui.Color.from_rgb(0xffb35c, 1.0)) }
-            else { glyph(mut v, "find", if safe { Glyph.Lock } else { Glyph.Search }, 13.0, ink(0.6)) }
+            let site = match cur { .Some(i) => !origin_of(a.tabs[i].url).is_empty(), .None => false }
+            let (g, color) = if plain_text { (Glyph.Alert, ui.Color.from_rgb(0xffb35c, 1.0)) } else { (if safe { Glyph.Lock } else if site { Glyph.Tune } else { Glyph.Search }, ink(0.6)) }
+            if site {
+                let hit = v.style(ui.Style { radius: 6.0, bg: .Some(ink(0.0)), hover_bg: .Some(ink(0.16)) })
+                v.row("site", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center, style: hit }) { mut v =>
+                    v.on_click(.Do { act: .Site })
+                    glyph(mut v, "find", g, 13.0, color)
+                }
+            } else { glyph(mut v, "find", g, 13.0, color) }
             let text = match cur { .Some(i) => if a.tabs[i].url == "about:blank" { "Nova aba" } else { host_of(a.tabs[i].url) }, .None => "Buscar ou digitar URL" }
             let f = v.style(type_of(13.0, ui.FACE_REGULAR, ink(if cur is .Some(_) { 0.95 } else { 0.6 })))
             v.text("url", fit(mut v, text, 170.0, 13.0), f)
@@ -320,9 +343,10 @@ priv fn favorites(a: App, mut v: ui.View<Msg>) {
                 for k in r * across..std.num.min(ids.len(), (r + 1) * across) {
                     let t: view Tab = a.tabs[ids[k]]
                     let on = is_current(a, t.id)
-                    let st = v.style(ui.Style { radius: 10.0, bg: .Some(ink(if on { 0.26 } else { 0.11 })), hover_bg: .Some(ink(if on { 0.26 } else { 0.18 })) })
+                    let st = v.style(ui.Style { radius: 10.0, bg: .Some(ink(if on { 0.26 } else { 0.11 })), hover_bg: .Some(ink(if on { 0.26 } else { 0.18 })), opacity: if is_dragged(a, t.id) { 0.35 } else { 1.0 } })
                     v.row_at("fav", t.id, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 44.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
                         v.on_click(.Select { tab: t.id })
+                        v.on_drag { ev => .Some(.Drag { tab: t.id, kind: ev.kind, x: ev.x, y: ev.y }) }
                         badge(a, mut v, t, 20.0)
                     }
                 }
@@ -356,7 +380,8 @@ priv fn spaces(a: App, mut v: ui.View<Msg>) {
     v.row("spaces", ui.Box { h: .Fixed { pt: 28.0 }, gap: 4.0, align: .Center, justify: .Center }) { mut v =>
         for i in 0..a.spaces.len() {
             let on = i == a.space
-            let hit = v.style(ui.Style { radius: 7.0, hover_bg: .Some(ink(0.12)), bg: .Some(ink(0.0)) })
+            let aimed = match a.drag { .Some(d) => d.spot == Spot.Space { at: i }, .None => false }
+            let hit = v.style(ui.Style { radius: 7.0, hover_bg: .Some(ink(0.12)), bg: .Some(ink(if aimed { 0.35 } else { 0.0 })) })
             v.row_at("space", i, ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center, style: hit }) { mut v =>
                 v.on_click(.Space { at: i })
                 let size: f32 = if on { 10.0 } else { 7.0 }
@@ -401,6 +426,7 @@ priv fn page(a: App, t: Tab, r: Area, ring: bool, mut v: ui.View<Msg>, p: Palett
             v.image_styled("shot", ui.Size { w: s.w.to_f32() / a.window.scale, h: s.h.to_f32() / a.window.scale }, s.image, img)
         } else if t.loading { opening(a, t, mut v) }
         if a.find is .Some(f) { if f.tab == t.id { find_view(f, mut v, r) } }
+        if !t.prompts.is_empty() && t.error.is_empty() { permit_view(t, mut v, r, p) }
         if t.dialog is .Some(d) { dialog(t, d, mut v, p) }
     }
 }
@@ -483,10 +509,117 @@ priv fn menu_view(m: Menu, mut v: ui.View<Msg>) {
                 v.row_at("item", i, ui.Box { h: .Fixed { pt: MENU_ROW }, align: .Center, style: row }) { mut v =>
                     v.on_click(.Pick { at: i })
                     v.text("t", m.items[i].label, f)
+                    if !m.items[i].note.is_empty() {
+                        let n = v.style(type_of(12.0, ui.FACE_REGULAR, ink(0.55)))
+                        v.space()
+                        v.text("note", m.items[i].note, n)
+                    }
                 }
             }
         }
     }
+}
+
+priv fn is_dragged(a: App, id: u64) -> bool { match a.drag { .Some(d) => d.moving && d.tab == id, .None => false } }
+
+/// The dragged tab under the pointer, and the line where it would land.
+priv fn drag_view(a: App, d: Drag, mut v: ui.View<Msg>, p: Palette) {
+    let .Some(i) = a.at(d.tab) else { return }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    if d.zone.w > 0.0 {
+        let on = match d.spot { .Shelf { shelf, .. } => shelf is .Favorite, _ => false }
+        v.col("zones", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: d.zone.x, top: d.zone.y, right: 0.0, bottom: 0.0 }, style: over }) { mut v =>
+            let st = v.style(ui.Style { radius: 9.0, bg: .Some(ui.Color.from_rgb(if on { p.accent } else { p.to }, 1.0)), border_w: 1.0, border: .Some(ink(if on { 0.6 } else { 0.25 })) })
+            v.row("zone", ui.Box { w: .Fixed { pt: d.zone.w }, h: .Fixed { pt: d.zone.h }, align: .Center, justify: .Center, style: st }) { mut v =>
+                let f = v.style(type_of(12.0, ui.FACE_REGULAR, ink(0.9)))
+                v.text("t", "Solte aqui para favoritar", f)
+            }
+        }
+    }
+    if d.mark.w > 0.0 {
+        v.col("mark", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: d.mark.x, top: d.mark.y, right: 0.0, bottom: 0.0 }, style: over }) { mut v =>
+            let st = v.style(ui.Style { radius: 1.0, bg: .Some(ui.Color.from_rgb(p.accent, 1.0)) })
+            v.rect("line", ui.Box { w: .Fixed { pt: d.mark.w }, h: .Fixed { pt: d.mark.h }, style: st })
+        }
+    }
+    v.col("ghost", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: std.f32.max(d.x + 10.0, 0.0), top: std.f32.max(d.y + 6.0, 0.0), right: 0.0, bottom: 0.0 }, style: over }) { mut v =>
+        let st = v.style(ui.Style { radius: 9.0, pad: ui.Insets.xy(9.0, 0.0), bg: .Some(ui.Color.from_rgb(0x2b2b31, 0.96)), border_w: 1.0, border: .Some(ink(0.16)), shadow_blur: 18.0, shadow_dy: 5.0, shadow_alpha: 0.4 })
+        v.row("tab", ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center, style: st }) { mut v =>
+            badge(a, mut v, a.tabs[i], 16.0)
+            let f = v.style(type_of(13.0, ui.FACE_REGULAR, ink(0.95)))
+            v.text("name", fit(mut v, a.tabs[i].name(), 150.0, 13.0), f)
+        }
+    }
+}
+
+/// Reads off the window where things are in the sidebar, and aims the dragged tab with it.
+pub fn App.aim_in(mut a: App, w: ui.Scene<Msg>) {
+    if !a.dragging() { return }
+    let side = ui.key("root").child("body").child("side")
+    let l = Layout {}
+    let tiles: u64 = 0
+    for t in a.tabs {
+        if !(t.shelf is .Favorite) { continue }
+        l.slots.push(Slot { tab: t.id, shelf: .Favorite, r: area_of(w, side.child("favorites").child("line").index(tiles / 4).child("fav").index(t.id)) })
+        tiles += 1
+    }
+    for id in a.order() {
+        let .Some(i) = a.at(id) else { continue }
+        if a.tabs[i].shelf is .Favorite { continue }
+        l.slots.push(Slot { tab: id, shelf: a.tabs[i].shelf, r: area_of(w, side.child("tabs").child("tab").index(id)) })
+    }
+    // With no tiles yet, the name of the space makes room for the first.
+    if tiles > 0 { l.favorites = area_of(w, side.child("favorites")) } else {
+        let (name, list) = (area_of(w, side.child("tabs").child("space")), area_of(w, side.child("tabs")))
+        l.favorites = Area { y: std.f32.max(name.y, list.y), ..name }
+    }
+    l.line = area_of(w, side.child("tabs").child("gap"))
+    l.fresh = area_of(w, side.child("tabs").child("new"))
+    for i in 0..a.spaces.len() { l.spaces.push(area_of(w, side.child("spaces").child("space").index(i))) }
+    a.aim(l)
+}
+
+priv fn area_of(w: ui.Scene<Msg>, id: ui.Id) -> Area {
+    match w.rect_of(id) { .Some(r) => Area { x: r.x, y: r.y, w: r.w, h: r.h }, .None => Area {} }
+}
+
+/// What a page asks to be allowed, in its upper left corner.
+priv fn permit_view(t: Tab, mut v: ui.View<Msg>, r: Area, p: Palette) {
+    let w = std.f32.min(PERMIT_W, r.w - 24.0)
+    v.row("asking", ui.Box { w: .Fixed { pt: r.w }, h: .Hug, pad: ui.Insets.all(12.0) }) { mut v =>
+        let card = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0x26262b, 1.0)), radius: 13.0, pad: ui.Insets { left: 16.0, top: 12.0, right: 12.0, bottom: 12.0 }, border_w: 1.0, border: .Some(ink(0.14)), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.45 })
+        v.col("permit", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: PERMIT_H }, gap: 4.0, style: card }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center }) { mut v =>
+                let f = v.style(type_of(13.0, ui.FACE_SEMIBOLD, ink(0.7)))
+                v.text("host", fit_end(mut v, host_of(t.url), w - 70.0, 13.0), f)
+                v.space()
+                let x = v.style(ui.Style { radius: 6.0, opacity: 0.6, hover_opacity: .Some(1.0), hover_bg: .Some(ink(0.16)) })
+                v.row("x", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: x }) { mut v =>
+                    v.on_click(.Permit { tab: t.id, allow: .None })
+                    glyph(mut v, "g", .Cross, 11.0, ink(0.9))
+                }
+            }
+            let body = v.style(type_of(14.0, ui.FACE_REGULAR, ink(0.95)))
+            v.text("what", if t.prompts[0].name == "geolocation" { "quer saber onde você está" } else { "quer mostrar notificações" }, body)
+            v.space()
+            v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+                push(mut v, "no", "Bloquear", false, 0, .Permit { tab: t.id, allow: .Some(false) })
+                push(mut v, "yes", "Permitir", true, p.accent, .Permit { tab: t.id, allow: .Some(true) })
+            }
+        }
+    }
+}
+
+/// `text` cut at the front: what a host ends in says whose it is.
+priv fn fit_end(mut v: ui.View<Msg>, text: str, room: f32, size: f32) -> str {
+    let font = ui.Font.sized(size, ui.FACE_SEMIBOLD)
+    if v.measure_text(text, font) <= room { return text.clone() }
+    for i in 1..text.len() {
+        if text.floor_char_boundary(i) != i { continue }
+        let s = "…${text[i..text.len()]}"
+        if v.measure_text(s, font) <= room { return s }
+    }
+    "…"
 }
 
 /// The tab whose row or tile `id` belongs to.
@@ -578,6 +711,7 @@ priv fn bar_row(mut v: ui.View<Msg>, b: Bar, i: u64, width: f32, p: Palette) {
             .Search { text } => (.Search, text.clone(), "Buscar na web")
             .Switch { title, url, .. } => (.Columns, if title.is_empty() { host_of(url) } else { title.clone() }, if b.purpose is .Split { "Pôr ao lado" } else { "Ir para a aba" })
             .Command { label, .. } => (.Bolt, label.clone(), "Comando")
+            .Marked { url, title } => (.Star, if title.is_empty() { url.clone() } else { title.clone() }, host_of(url))
             .Visited { url, title } => (.Reload, if title.is_empty() { url.clone() } else { title.clone() }, host_of(url))
         }
         glyph(mut v, "g", g, 15.0, ink(if on { 1.0 } else { 0.55 }))
@@ -620,6 +754,8 @@ pub fn on(mut a: App, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Pick { at } => a.pick_item(at)
         .OpenDownload { at } => if at < a.fetching.len() { if !a.fetching[at].path.is_empty() { let path = a.fetching[at].path.clone(); a.errands.push(.OpenFile { path }) } }
         .DropDownload { at } => a.drop_download(at)
+        .Drag { tab, kind, x, y } => a.dragged(tab, kind, x, y)
+        .Permit { tab, allow } => a.permit(tab, allow)
         .Sought { text } => {
             if a.find is .Some(f) {
                 let (tab, same) = (f.tab, f.text == text)
@@ -660,6 +796,11 @@ pub fn App.act(mut a: App, act: Act) {
         .Downloads => a.errands.push(.Downloads)
         .Secret => a.open_bar(.Secret)
         .Trust => a.trust()
+        .Site => a.site_menu()
+        .Marks => a.open_marks()
+        .ImportMarks => a.errands.push(.ImportMarks)
+        .ChooseMarks => a.errands.push(.ChooseMarks)
+        .ClearMarks => { a.marks.clear(); a.marks_unsaved = true; a.say("Favoritos importados apagados") }
         .Blocking => a.toggle_blocking()
         .RemoveSpace => a.remove_space()
         .ClearHistory => { a.history.clear(); a.closed.clear(); a.unsaved = true; a.say("Histórico apagado") }

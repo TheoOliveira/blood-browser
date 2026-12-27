@@ -313,7 +313,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
         }
         let name = match a.current() { .Some(i) => "${a.tabs[i].name()} — Seiva", .None => "Seiva" }
         if name != title { let _ = sh.set_title(name); title = name }
-        let shape = if a.link { ui.PointerCursor.Pointer } else { ui.PointerCursor.Default }
+        let shape = if a.widening || a.on_edge(hand) { ui.PointerCursor.ResizeEW } else if a.link { ui.PointerCursor.Pointer } else { ui.PointerCursor.Default }
         if shape != cursor { let _ = sh.set_cursor(shape); cursor = shape }
         if engine.heard && a.unsaved && a.now_ns > saved_ns + SAVE_GAP_NS { save(mut a, path); saved_ns = a.now_ns }
 
@@ -339,8 +339,8 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
                 dirty = true
                 if a.bar is .Some(_) { continue }
                 let tab = if a.menu is .None { a.tab_of(scene.hovered()) } else { Option<u64>.None }
-                if ev.kind == EV_RIGHT { if tab is .Some(id) { a.tab_menu(id, hand) } else { a.context(hand, ev.mods) } }
-                else if tab is .Some(id) { a.close(id) } else { a.middle(hand) }
+                if ev.kind == EV_RIGHT { if tab is .Some(id) { a.tab_menu(id, hand) } else if a.folder_of(scene.hovered()) is .Some(f) { a.folder_menu(f, hand) } else { a.context(hand, ev.mods) } }
+                else if tab is .Some(id) { a.close(id) } else if a.folder_of(scene.hovered()) is .Some(_) {} else { a.middle(hand) }
                 continue
             }
             if ev.kind == ui.engine.EV_QUIT { open = false; break }

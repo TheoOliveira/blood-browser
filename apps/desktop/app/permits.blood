@@ -188,6 +188,10 @@ pub fn App.site_menu(mut a: App) {
     if origin.is_empty() { a.say("Esta página não é um site"); return }
     let secret = a.tabs[i].secret
     let items: Vec<Item> = []
+    if a.tabs[i].error.is_empty() {
+        if a.tabs[i].url.starts_with("https://") { items.push(Item { label: "Conexão segura", note: "Detalhes", does: .Do { act: .Certificate } }) }
+        if is_exposed(a.tabs[i].url) { items.push(Item { label: "Conexão sem proteção", note: "Detalhes", does: .Do { act: .Certificate } }) }
+    }
     for name in PERMITS {
         let one = name == "geolocation"
         let note = match a.rule(origin, name, secret) { .Some(yes) => if yes { if one { "Permitida" } else { "Permitidas" } } else { if one { "Bloqueada" } else { "Bloqueadas" } }, .None => "Perguntar" }

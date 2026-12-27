@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="apps/desktop/assets/seiva.svg" width="132" alt="Ícone do Seiva: uma folha em forma de gota, cortada por um S">
+  <img src="apps/desktop/assets/seiva.svg" width="132" alt="Ícone do Seiva: uma gota vermelha e brilhante de seiva">
 </p>
 
 <h1 align="center">Seiva</h1>
@@ -79,6 +79,9 @@ Quer só a página? `Ctrl+S` e a barra lateral some.
 - **Cadeado** quando o site usa HTTPS, **aviso** quando não usa.
 - **Permissões por site.** Localização e notificações só com o seu sim. O ícone ao lado do endereço mostra o que cada site pode e deixa mudar.
 - **Arrastar abas** para reordenar, fixar, favoritar ou levar a outro espaço.
+- **Pastas** para as abas fixadas: botão direito em uma aba, ou `>` e "nova pasta".
+- **Largura da barra** ao seu gosto: arraste a borda dela.
+- **Certificado do site** no cadeado do endereço.
 - **Favoritos do outro navegador.** `Ctrl+T`, `>importar`, e os do Chrome, do Firefox ou de um arquivo HTML entram na busca. `*` lista só eles.
 - **Botão direito** em páginas, links e abas. Salvar a página em PDF. Abrir em outro navegador quando precisar.
 

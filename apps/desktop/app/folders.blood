@@ -1,0 +1,64 @@
+/// Folders of pinned tabs. They come before the other pinned tabs of their space.
+namespace seiva
+
+/// Makes a folder in the space on show, with `tab` in it unless that is 0, and has its name written.
+pub fn App.new_folder(mut a: App, tab: u64) {
+    let id = a.next
+    a.next += 1
+    a.named_folder()
+    a.folders.push(Folder { id, name: "", space: a.space })
+    a.renaming = false
+    if tab != 0 { a.file(tab, id) }
+    a.sidebar = true
+    a.naming = id
+    a.unsaved = true
+}
+
+/// Puts a tab at the end of a folder, or among the loose pinned tabs when `folder` is 0.
+pub fn App.file(mut a: App, tab: u64, folder: u64) {
+    if folder != 0 && (a.folders.find_index { f => f.id == folder }) is .None { return }
+    a.put(tab, .Pinned, 0, false, folder)
+}
+
+/// Opens or closes a folder.
+pub fn App.fold(mut a: App, folder: u64) {
+    if a.naming == folder { return }
+    for f in mut a.folders { if f.id == folder { f.open = !f.open } }
+    a.unsaved = true
+}
+
+pub fn App.name_folder(mut a: App, name: str) {
+    let id = a.naming
+    for f in mut a.folders { if f.id == id { f.name = name.clone() } }
+    a.unsaved = true
+}
+
+/// The name is written. A folder has to be called something.
+pub fn App.named_folder(mut a: App) {
+    a.naming = 0
+    for f in mut a.folders { if f.name.trim().is_empty() { f.name = "Pasta" } }
+}
+
+/// Undoes a folder. Its tabs stay pinned where they are.
+pub fn App.drop_folder(mut a: App, folder: u64) {
+    for t in mut a.tabs { if t.folder == folder { t.folder = 0 } }
+    a.folders.retain { f => f.id != folder }
+    if a.naming == folder { a.naming = 0 }
+    a.unsaved = true
+}
+
+/// The right button over a folder.
+pub fn App.folder_menu(mut a: App, folder: u64, h: Hand) {
+    a.menu_x = h.x
+    a.menu_y = h.y
+    a.show_menu([
+        Item { label: "Renomear pasta", does: .NameFolder { folder } }
+        Item { label: "Desfazer pasta e manter as abas", does: .DropFolder { folder } }
+    ])
+}
+
+/// A folder's name, short enough for a menu.
+pub fn short_name(name: str) -> str {
+    if name.len() <= 20 { return name.clone() }
+    "${name[0..name.floor_char_boundary(18)]}…"
+}

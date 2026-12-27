@@ -2,7 +2,9 @@
 namespace seiva
 
 @derive(std.Json)
-struct SavedTab { url: str = "", title: str = "", shelf: u64 = 0, space: u64 = 0 }
+struct SavedTab { url: str = "", title: str = "", shelf: u64 = 0, space: u64 = 0, folder: u64 = 0 }
+@derive(std.Json)
+struct SavedFolder { name: str = "", space: u64 = 0, open: bool = true }
 @derive(std.Json)
 struct SavedSpace { name: str = "", color: u64 = 0, panes: Vec<u64> = [], focus: u64 = 0 }
 @derive(std.Json)
@@ -28,6 +30,8 @@ struct Saved {
     blocking: bool = true
     trusted: Vec<str> = []
     rules: Vec<SavedRule> = []
+    folders: Vec<SavedFolder> = []
+    side: u64 = 0
 }
 
 /// The session as text. Panes name tabs by their place in the list. Private tabs are left out.
@@ -41,12 +45,15 @@ pub fn App.save(a: App) -> str {
     }
     let tabs = [SavedTab {
         url: t.url.clone(), title: t.title.clone(), space: t.space
+        // By its place in the list, counted from 1.
+        folder: match (a.folders.find_index { f => f.id == t.folder }) { .Some(k) => k + 1, .None => 0 }
         shelf: match t.shelf { .Favorite => 0, .Pinned => 1, .Today => 2 }
     } for t in a.tabs if !t.secret]
     let history = [SavedVisit { url: v.url.clone(), title: v.title.clone(), count: v.count } for v in a.history]
     let zooms = [SavedZoom { host: z.host.clone(), percent: z.percent } for z in a.zooms]
     let rules = [SavedRule { origin: r.origin.clone(), name: r.name.clone(), allow: r.allow } for r in a.rules]
-    std.json.encode(Saved { zooms, rules, blocking: a.blocking, trusted: a.trusted.clone(),  space: a.space, sidebar: a.sidebar, search: a.search.clone(), spaces, tabs, history })
+    let folders = [SavedFolder { name: f.name.clone(), space: f.space, open: f.open } for f in a.folders]
+    std.json.encode(Saved { folders, side: a.side_w.to_u64(), zooms, rules, blocking: a.blocking, trusted: a.trusted.clone(),  space: a.space, sidebar: a.sidebar, search: a.search.clone(), spaces, tabs, history })
 }
 
 /// The app `text` describes. Its tabs are all asleep, and wake when shown.
@@ -55,12 +62,20 @@ pub fn App.load_from(text: str) -> Option<App> {
     if s.spaces.is_empty() { return .None }
     let a = App { spaces: [], sidebar: s.sidebar, blocking: s.blocking, trusted: s.trusted.clone() }
     if s.search.starts_with("http") { a.search = s.search.clone() }
+    if s.side > 0 { a.widen(std.num.min(s.side, 10_000).to_f32()) }
+    for f in s.folders {
+        a.folders.push(Folder { id: a.next, name: if f.name.trim().is_empty() { "Pasta" } else { f.name.clone() }, space: std.num.min(f.space, s.spaces.len() - 1), open: f.open })
+        a.next += 1
+    }
     let ids: Vec<u64> = []
     for t in s.tabs {
         let shelf: Shelf = match t.shelf { 0 => .Favorite, 1 => .Pinned, _ => .Today }
         let id = a.next
         a.next += 1
-        a.tabs.push(Tab { id, url: t.url.clone(), title: t.title.clone(), shelf, space: std.num.min(t.space, s.spaces.len() - 1) })
+        let space = std.num.min(t.space, s.spaces.len() - 1)
+        // Only pinned tabs are in folders, and only in those of their space.
+        let folder = if shelf is .Pinned && t.folder > 0 && t.folder <= a.folders.len() && a.folders[t.folder - 1].space == space { a.folders[t.folder - 1].id } else { 0 }
+        a.tabs.push(Tab { id, url: t.url.clone(), title: t.title.clone(), shelf, space, folder })
         ids.push(id)
     }
     for x in s.spaces {
@@ -73,6 +88,7 @@ pub fn App.load_from(text: str) -> Option<App> {
     for v in s.history { a.history.push(Visit { url: v.url.clone(), title: v.title.clone(), count: v.count }) }
     for z in s.zooms { if z.percent >= 30 && z.percent <= 300 { a.zooms.push(Zoom { host: z.host.clone(), percent: z.percent }) } }
     for r in s.rules { if is_permit(r.name) && origin_of(r.origin) == r.origin && !r.origin.is_empty() { a.rules.push(Rule { origin: r.origin.clone(), name: r.name.clone(), allow: r.allow }) } }
+    a.unsaved = false
     .Some(move a)
 }
 

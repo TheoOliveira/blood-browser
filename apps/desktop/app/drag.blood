@@ -9,12 +9,13 @@ pub struct Drag { tab: u64, from_x: f32, from_y: f32, x: f32, y: f32, moving: bo
 pub enum Spot {
     Nowhere
     /// Next to the tab `near`, or alone in the shelf when that is 0. `after` is below it, or to its right.
-    Shelf { shelf: Shelf, near: u64, after: bool }
+    Shelf { shelf: Shelf, near: u64, after: bool, folder: u64 = 0 }
+    Folder { id: u64 }
     Space { at: u64 }
 }
 
 @derive(Copy)
-pub struct Slot { tab: u64, shelf: Shelf, r: Area }
+pub struct Slot { tab: u64, shelf: Shelf, r: Area, folder: u64 = 0 }
 
 /// What the sidebar looks like, for finding what is under the pointer.
 pub struct Layout {
@@ -26,6 +27,10 @@ pub struct Layout {
     /// The button for a new tab, on top of today's.
     fresh: Area = Area {}
     spaces: Vec<Area> = []
+    /// The rows of the folders themselves.
+    folders: Vec<Slot> = []
+    /// How wide the sidebar is.
+    w: f32 = SIDEBAR_W
 }
 
 priv const SLOP: f32 = 5.0
@@ -49,7 +54,8 @@ pub fn App.dragged(mut a: App, tab: u64, kind: ui.DragKind, x: f32, y: f32) {
             if !d.moving { a.select(tab); return }
             match d.spot {
                 .Nowhere => {}
-                .Shelf { shelf, near, after } => a.put(tab, shelf, near, after)
+                .Shelf { shelf, near, after, folder } => a.put(tab, shelf, near, after, folder)
+                .Folder { id } => a.file(tab, id)
                 .Space { at } => a.send_to(tab, at)
             }
         }
@@ -63,13 +69,13 @@ pub fn App.aim(mut a: App, l: Layout) {
     let secret = match a.at(d.tab) { .Some(i) => a.tabs[i].secret, .None => return }
     let (spot, mark) = l.find(d.x, d.y)
     // A private tab is never kept, so it only moves among today's.
-    let allowed = match spot { .Shelf { shelf, .. } => !secret || shelf is .Today, .Space { at } => at != a.space, .Nowhere => true }
+    let allowed = match spot { .Shelf { shelf, .. } => !secret || shelf is .Today, .Folder { .. } => !secret, .Space { at } => at != a.space, .Nowhere => true }
     let zone = if secret || (l.slots.any { s => s.shelf is .Favorite }) { Area {} } else { l.favorites }
     a.drag = .Some(if allowed { Drag { spot, mark, zone, ..d } } else { Drag { spot: .Nowhere, mark: Area {}, zone, ..d } })
 }
 
 pub fn Layout.find(l: Layout, x: f32, y: f32) -> (Spot, Area) {
-    if x < 0.0 || x > SIDEBAR_W { return (.Nowhere, Area {}) }
+    if x < 0.0 || x > l.w { return (.Nowhere, Area {}) }
     for i in 0..l.spaces.len() { if l.spaces[i].has(x, y) { return (.Space { at: i }, Area {}) } }
     if !l.spaces.is_empty() && y >= l.spaces[0].y { return (.Nowhere, Area {}) }
     if l.favorites.h > 0.0 && y < l.favorites.y - 6.0 { return (.Nowhere, Area {}) }
@@ -86,28 +92,32 @@ pub fn Layout.find(l: Layout, x: f32, y: f32) -> (Spot, Area) {
         let after = x > s.r.x + s.r.w / 2.0
         return (.Shelf { shelf: .Favorite, near: s.tab, after }, Area { x: if after { s.r.x + s.r.w + 2.0 } else { s.r.x - 4.0 }, y: s.r.y + 4.0, w: 2.0, h: s.r.h - 8.0 })
     }
+    for f in l.folders { if f.r.has(x, y) { return (.Folder { id: f.folder }, Area {}) } }
     // With nothing pinned there is only the line to aim at, so its neighbour lends it some room.
-    let above = if (l.slots.any { s => s.shelf is .Pinned }) { l.line.y + l.line.h / 2.0 } else { l.fresh.y + l.fresh.h / 2.0 }
+    let above = if (l.slots.any { s => s.shelf is .Pinned && s.folder == 0 }) { l.line.y + l.line.h / 2.0 } else { l.fresh.y + l.fresh.h / 2.0 }
     let shelf: Shelf = if y < above { .Pinned } else { .Today }
     let last: Option<Slot> = .None
     for s in l.slots {
         if s.shelf != shelf { continue }
-        if y < s.r.y + s.r.h / 2.0 { return (.Shelf { shelf, near: s.tab, after: false }, Area { x: s.r.x, y: s.r.y - 2.0, w: s.r.w, h: 2.0 }) }
-        last = .Some(s)
+        if y < s.r.y + s.r.h / 2.0 { return (.Shelf { shelf, near: s.tab, after: false, folder: s.folder }, Area { x: s.r.x, y: s.r.y - 2.0, w: s.r.w, h: 2.0 }) }
+        // The last of a folder: below its middle is still inside.
+        if s.folder != 0 && y < s.r.y + s.r.h { return (.Shelf { shelf, near: s.tab, after: true, folder: s.folder }, Area { x: s.r.x, y: s.r.y + s.r.h, w: s.r.w, h: 2.0 }) }
+        if s.folder == 0 { last = .Some(s) }
     }
     if last is .Some(s) { return (.Shelf { shelf, near: s.tab, after: true }, Area { x: s.r.x, y: s.r.y + s.r.h, w: s.r.w, h: 2.0 }) }
     let y0 = if shelf is .Pinned { l.line.y } else { l.fresh.y + l.fresh.h }
     (.Shelf { shelf, near: 0, after: false }, Area { x: l.fresh.x, y: y0, w: l.fresh.w, h: 2.0 })
 }
 
-/// Puts a tab in `shelf`, just before or after the tab `near`.
-pub fn App.put(mut a: App, id: u64, shelf: Shelf, near: u64, after: bool) {
+/// Puts a tab in `shelf`, or in a folder of it, just before or after the tab `near`.
+pub fn App.put(mut a: App, id: u64, shelf: Shelf, near: u64, after: bool, folder: u64 = 0) {
     let .Some(i) = a.at(id) else { return }
     if near == id || (a.tabs[i].secret && !(shelf is .Today)) { return }
     let t = a.tabs.remove(i) catch { std.NotFound {} => return }
     let was = t.shelf
     t.shelf = shelf
     t.space = a.space
+    t.folder = folder
     let to = match a.at(near) {
         // Today's tabs are drawn from the last to the first.
         .Some(k) => if after != (shelf is .Today) { k + 1 } else { k }
@@ -125,6 +135,7 @@ pub fn App.send_to(mut a: App, id: u64, space: u64) {
     if space >= a.spaces.len() || space == a.space { return }
     let shown = a.shows(id)
     a.tabs[i].space = space
+    a.tabs[i].folder = 0
     if a.tabs[i].shelf is .Favorite { a.tabs[i].shelf = .Pinned }
     a.leave_spaces(id, space)
     a.unsaved = true

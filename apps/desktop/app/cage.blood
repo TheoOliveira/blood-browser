@@ -21,7 +21,7 @@ priv const READABLE: [str; 21] = [
 priv const VARIABLES: [str; 8] = ["PATH", "LANG", "http_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR", "LD_LIBRARY_PATH", "MALLOC_ARENA_MAX"]
 
 /// Becomes `args[0]`. Comes back only when that fails, with the status to end with.
-pub fn enter_cage(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.ProcSys, std.os.Libc, Cage } {
+pub fn enter_cage(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.ProcSys, Cage } {
     if args.is_empty() { return MISSING }
     let program = ""
     for dir in env("PATH").split(":") {
@@ -44,8 +44,6 @@ pub fn enter_cage(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys
         let value = env(name)
         if !value.is_empty() { vars = (move vars).set(name, value) catch { _ => return NO_CAGE } }
     }
-    // Sound waiting in a full pipe is sound that comes late: this one holds 20 ms.
-    if args.contains("pipe:4") { let _ = std.os.Libc.fcntl(4, F_SETPIPE_SZ, 4096) catch { _ => 0 } }
     if Cage.enter(mut paths.slice_mut(0, paths.len())) != 0 { return NO_CAGE }
     std.sys.exec_replace(program, args, vars) catch { _ => return MISSING }
     MISSING

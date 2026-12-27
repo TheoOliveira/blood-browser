@@ -39,7 +39,9 @@ SEIVA_DATA=$(mktemp -d) out/seiva exemplo.com
 | `page.blood` | o que se pede à página: busca, zoom, PDF, menus |
 | `shield.blood` | o bloqueio de anúncios e rastreadores |
 | `video.blood` | os vídeos da página: o que ela pede e onde aparecem ([estudo](docs/video.md)) |
+| `mse.blood` | os vídeos que a página monta por JavaScript (MSE) |
 | `player.blood` | os processos `ffprobe` e `ffmpeg` por trás dos vídeos |
+| `voice.c` | o som dos vídeos, no compasso da imagem |
 | `cage.blood`, `cage.c` | o isolamento desses processos |
 | `engine.blood` | o protocolo DevTools |
 | `store.blood` | a sessão em disco |

@@ -437,8 +437,29 @@ test "a video is known, played, followed and ended" {
     a.video_frame(0, 4.5, true)
     assert said(mut a).contains("(1,2,'going')")
     a.video_over(0, 100)
-    assert said(mut a).contains("(1,2,'end')")
+    assert said(mut a).contains("(1,2,'end',100)")
     assert !a.video_playing(a.tabs[0].id)
+}
+
+test "a video in parts is kept, fed in order and forgotten" {
+    let a = live()
+    page_says(mut a, "{\"op\":\"load\",\"id\":1,\"run\":1,\"parts\":true}")
+    assert a.videos[0].known is .Yes
+    page_says(mut a, "{\"op\":\"put\",\"id\":1,\"run\":1,\"n\":7,\"data\":\"AAEC\"}")
+    page_says(mut a, "{\"op\":\"put\",\"id\":1,\"run\":1,\"n\":8,\"data\":\"AwQ=\"}")
+    page_says(mut a, "{\"op\":\"put\",\"id\":1,\"run\":1,\"n\":9,\"data\":\"?\"}")
+    assert a.videos[0].store.len() == 2 && a.videos[0].store[1].bytes.len() == 2
+    page_says(mut a, "{\"op\":\"play\",\"id\":1,\"run\":2,\"from\":4.5,\"still\":false,\"volume\":1,\"w\":640,\"h\":360,\"fps\":25,\"until\":9,\"feeds\":[{\"sound\":false,\"webm\":true,\"list\":[7],\"done\":false}]}")
+    assert a.video_playing(a.tabs[0].id)
+    // Meant for an older run, then for this one.
+    page_says(mut a, "{\"op\":\"feed\",\"id\":1,\"run\":1,\"at\":0,\"list\":[9],\"done\":true}")
+    page_says(mut a, "{\"op\":\"feed\",\"id\":1,\"run\":2,\"at\":0,\"list\":[8],\"done\":true}")
+    assert a.videos[0].feeds[0].list.len() == 2 && a.videos[0].feeds[0].list[1] == 8 && a.videos[0].feeds[0].done
+    let args = std.text.join(part_args(a.videos[0], a.videos[0].feeds[0], 640, 360), " ")
+    assert args.contains("-protocol_whitelist pipe ") && args.contains("-f matroska -i pipe:5")
+    assert args.contains("trim=start=4.5:end=9") && args.contains("fps=25")
+    page_says(mut a, "{\"op\":\"drop\",\"id\":1,\"run\":2,\"n\":7}")
+    assert a.videos[0].store.len() == 1 && a.videos[0].store[0].n == 8
 }
 
 test "a video on disk goes to FFmpeg by its path" {

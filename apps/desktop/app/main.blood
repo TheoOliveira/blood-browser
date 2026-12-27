@@ -168,7 +168,8 @@ priv fn show_frames(mut a: App, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool 
 
 pub fn main() -> u8 {
     let args = provide { std.sys.Host } { std.os.args() }
-    if args.len() > 1 && args[0] == CAGE { return provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, Cage } { enter_cage(args[1..args.len()].to_vec()) } }
+    if args.len() > 1 && args[0] == CAGE { return provide { std.sys.Host, std.sys.ProcSys, Cage } { enter_cage(args[1..args.len()].to_vec()) } }
+    if args.len() == 1 && args[0] == VOICE { return provide { Voice } { voice() } }
     provide { std.sys.Host, ui.WindowHost, std.os.Libc } { run() }
 }
 
@@ -220,6 +221,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
         show_icons(mut a, mut sh)
         if show_frames(mut a, mut sh, mut pixels) { dirty = true }
         a.run_players(mut players, sh, data)
+        let hungry = a.feed_players(mut players)
         if a.show_videos(mut sh, mut pixels) { dirty = true }
         if !a.out.is_empty() {
             engine.child.write_all(a.out.view_of()) catch { _ => a.lost = true }
@@ -243,7 +245,8 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc } {
         if shape != cursor { let _ = sh.set_cursor(shape); cursor = shape }
         if engine.heard && a.unsaved && a.now_ns > saved_ns + SAVE_GAP_NS { save(mut a, path); saved_ns = a.now_ns }
 
-        let wait: u64 = if dirty { 0 } else if live || hand.pending { 8 } else if !engine.heard && !a.lost { 100 } else if a.unsaved || !a.toast.is_empty() { 250 } else { 30_000 }
+        let wait: u64 = if dirty { 0 } else if live || hand.pending || hungry { 8 } else if !engine.heard && !a.lost { 100 } else if a.unsaved || !a.toast.is_empty() { 250 } else { 30_000 }
+        if picture_wait(players, std.sys.Clock.now()) is .Some(ms) { wait = std.num.min(wait, ms) }
         let n = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 64)
             sh.poll(wait, mut into)

@@ -37,8 +37,18 @@ pub struct Video {
     image: ui.ImageId = ui.ImageId.none()
     /// The part in `image` is out of date.
     stale: bool = false
+    /// The page brings it in parts (see `mse.blood`): those it has brought, and which ones each decoder
+    /// gets, in turn. `until` is where another quality begins.
+    parts: bool = false
+    store: Vec<Part> = []
+    feeds: Vec<Feed> = []
+    until: f64 = 0.0
     told_ns: u64 = 0
 }
+
+pub struct Part { n: u64, bytes: Vec<u8> }
+/// `done`: nothing will follow the last of `list`.
+pub struct Feed { sound: bool, webm: bool, list: Vec<u64>, done: bool }
 
 @derive(Copy, Eq, Show)
 pub enum Fit { Contain, Cover, Fill }
@@ -48,6 +58,8 @@ pub enum Fit { Contain, Cover, Fill }
 pub struct Cut { x: u32, y: u32, w: u32, h: u32, to: Area }
 
 priv const VIDEOS_CAP: u64 = 32
+/// The page keeps to less by itself, but nothing obliges it to.
+priv const STORE_CAP: u64 = 400_000_000
 /// Larger pictures cost more to move than they show.
 priv const WIDEST: f64 = 1920.0
 priv const TOLD_GAP_NS: u64 = 250_000_000
@@ -66,30 +78,33 @@ const oops = (name, text) => new DOMException(text, name);
 for (const t of ['pointerdown', 'mousedown', 'keydown']) addEventListener(t, e => { if (e.isTrusted) acted = true }, true);
 
 const source = el => {
+  if (given.has(el)) return 'blob:given';
   if (el.hasAttribute('src')) return el.src;
   for (const c of el.querySelectorAll('source')) if (c.src && (!c.type || el.canPlayType(c.type))) return c.src;
   return '';
 };
-const playable = url => /^(https?|file):/.test(url);
-/// The state of a video this script plays, or nothing: `blob:` addresses need Media Source Extensions.
+const playable = url => /^(https?|file):/.test(url) || made.has(url);
+/// The state of a video this script plays, or nothing.
 const mine = el => {
   if (!(el instanceof HTMLVideoElement)) return null;
   const s = known.get(el);
-  return s && s.url ? s : playable(source(el)) ? load(el) : null;
+  return s && s.url ? s : given.has(el) || playable(source(el)) ? load(el) : null;
 };
 const load = el => {
   let s = known.get(el);
   if (!s) known.set(el, s = { el, id: next++, run: 0 });
   hide(s);
+  detach(s);
   for (const k of s.sized || []) el.style.removeProperty(k);
   if (s.waits) settle(s, oops('AbortError', 'The video was replaced'));
-  Object.assign(s, { url: '', w: 0, h: 0, length: NaN, ready: 0, time: 0, at: 0, running: false, paused: true, ended: false, seeking: false, error: null, waits: [], sent: '', sized: [] });
+  Object.assign(s, { url: '', w: 0, h: 0, length: NaN, ready: 0, time: 0, at: 0, running: false, paused: true, ended: false, seeking: false, error: null, waits: [], sent: '', sized: [], stalled: false, drawn: false, loaded: false, begun: false, fed: null });
   s.run++;
-  const url = source(el);
-  if (!playable(url)) { if (all.delete(s.id)) tell('gone', s); return null }
+  const url = source(el), ms = given.has(el) ? inner(given.get(el)) : made.get(url);
+  if (!ms && !playable(url) || ms && ms.s) { if (all.delete(s.id)) tell('gone', s); return null }
   s.url = url;
   all.set(s.id, s);
-  tell('load', s, { url, agent: navigator.userAgent });
+  tell('load', s, ms ? { parts: true } : { url, agent: navigator.userAgent });
+  if (ms) attach(s, ms);
   if (!timer) timer = setInterval(tick, 250);
   return s;
 };
@@ -105,6 +120,7 @@ const start = s => {
   s.running = false;
   s.run++;
   place(s);
+  if (s.ms) { run(s); return }
   tell('play', s, { from: s.time, still: s.paused, volume: s.el.muted ? 0 : s.el.volume });
 };
 const soon = s => { clearTimeout(s.later); s.later = setTimeout(() => start(s), 80) };
@@ -170,7 +186,7 @@ const controls = (s, to) => {
   put(b.time, 'textContent', clock(now(s)) + (isFinite(s.length) ? ' / ' + clock(s.length) : ''));
   put(b.done.style, 'width', s.length > 0 && isFinite(s.length) ? Math.round(now(s) / s.length * 100) + '%' : '0%');
 };
-const tick = () => { for (const s of all.values()) { if (!s.el.isConnected && !s.paused) s.el.pause(); controls(s, place(s)) } };
+const tick = () => { for (const s of all.values()) { if (!s.el.isConnected && !s.paused) s.el.pause(); if (s.ms) check(s); controls(s, place(s)) } };
 const follow = () => { for (const s of all.values()) if (s.shown) place(s) };
 addEventListener('scroll', follow, true);
 addEventListener('resize', follow, true);
@@ -196,16 +212,17 @@ const hear = {
     tick();
   },
   time(s, t) { if (s.running) { s.time = t; s.at = performance.now(); fire(s, 'timeupdate') } },
-  end(s) {
+  end(s, pictures) {
+    if (s.ms && !over(s, pictures)) return;
     s.running = false;
     s.time = isFinite(s.length) ? s.length : s.time;
     if (s.el.loop) { s.time = 0; start(s); return }
     s.paused = s.ended = true;
     fire(s, 'timeupdate', 'pause', 'ended');
   },
-  fail(s) {
+  fail(s, code) {
     s.running = false; s.paused = true;
-    s.error = { code: 4, message: 'Seiva could not play this video' };
+    s.error = { code: code || 4, message: 'Seiva could not play this video' };
     hide(s);
     settle(s, oops('NotSupportedError', s.error.message));
     fire(s, 'error');
@@ -229,8 +246,8 @@ field(P, 'readyState', s => s.ready);
 field(P, 'networkState', s => s.error ? 3 : s.ready ? 1 : 2);
 field(P, 'currentSrc', s => s.url);
 field(P, 'error', s => s.error);
-field(P, 'buffered', range);
-field(P, 'seekable', range);
+field(P, 'buffered', s => s.ms ? ranges(filled(s)) : range(s));
+field(P, 'seekable', s => !s.ms || !s.ready ? range(s) : s.ms.live ? ranges([s.ms.live]) : s.length === Infinity ? ranges(filled(s).slice(-1).map(r => [0, r[1]])) : range(s));
 field(V, 'videoWidth', s => s.w);
 field(V, 'videoHeight', s => s.h);
 field(P, 'currentTime', now, (s, v) => {
@@ -250,6 +267,7 @@ P.play = function () {
   if (s.error) return Promise.reject(oops('NotSupportedError', s.error.message));
   // As elsewhere, a page makes noise only after the user did something on it.
   if (!acted && !this.muted) return Promise.reject(oops('NotAllowedError', 'play() needs a user gesture first'));
+  s.begun = true;
   if (!s.paused) return s.running ? Promise.resolve() : new Promise((...w) => s.waits.push(w));
   if (s.ended) s.time = 0, s.ended = false;
   s.paused = false;
@@ -276,18 +294,18 @@ const scan = () => {
   due = 0;
   for (const el of document.querySelectorAll('video')) {
     const s = known.get(el), url = source(el);
-    if (playable(url) && url !== (s && s.url) && (el.autoplay || el.preload !== 'none')) load(el);
+    if (playable(url) && url !== (s && s.url) && !(s && s.ms && given.has(el)) && (el.autoplay || el.preload !== 'none')) load(el);
   }
 };
 new MutationObserver(() => { if (!due) due = setTimeout(scan, 30) }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'autoplay'] });
-})()"#
+"#
 
 /// Puts the stand-in in every page the tab will load. The page can call the binding too, so nothing it
 /// says is trusted.
 pub fn App.watch_videos(mut a: App, i: u64) {
     a.tell(i, .Nothing, "Runtime.enable", "{}")
     a.tell(i, .Nothing, "Runtime.addBinding", "{\"name\":\"$BINDING\"}")
-    let script = quoted(PLAYERS)
+    let script = quoted("$PLAYERS$SOURCES})()")
     a.tell(i, .Nothing, "Page.addScriptToEvaluateOnNewDocument", "{\"source\":$script}")
 }
 
@@ -309,11 +327,23 @@ pub fn App.video_said(mut a: App, i: u64, text: str) {
         let url = field(v, "url")
         if a.videos.len() >= VIDEOS_CAP { return }
         a.videos.push(Video { tab, id, url: url.clone(), agent: header(field(v, "agent")), run: number(v, "run") })
+        let k = a.videos.len() - 1
+        a.videos[k].parts = flag(v, "parts")
+        if a.videos[k].parts { a.videos[k].known = .Yes; return }
         if !a.may_fetch(i, url) { a.video_failed(a.videos.len() - 1) }
         return
     }
     let .Some(k) = a.video_at(tab, id) else { return }
     if op == "gone" { a.drop_video(tab, id); return }
+    if op == "put" { a.keep_part(k, v); return }
+    if op == "drop" { let n = number(v, "n"); a.videos[k].store.retain { p => p.n != n }; return }
+    if op == "feed" {
+        let at = number(v, "at")
+        if number(v, "run") != a.videos[k].run || at >= a.videos[k].feeds.len() { return }
+        for n in numbers(v, "list") { a.videos[k].feeds[at].list.push(n) }
+        a.videos[k].feeds[at].done = flag(v, "done")
+        return
+    }
     if op == "place" {
         let to = Area { x: real(v, "x").to_f32(), y: real(v, "y").to_f32(), w: real(v, "w").to_f32(), h: real(v, "h").to_f32() }
         let fit: Fit = match field(v, "fit") { "cover" => .Cover, "fill" => .Fill, _ => .Contain }
@@ -332,9 +362,38 @@ pub fn App.video_said(mut a: App, i: u64, text: str) {
     if op == "pause" { a.videos[k].wanted = false; return }
     if op != "play" || !(a.videos[k].known is .Yes) { return }
     a.videos[k].wanted = true
-    a.videos[k].still = match v.get_view("still") { .Some(b) => b.as_bool() ?? false, .None => false }
+    a.videos[k].still = flag(v, "still")
     a.videos[k].from = std.f64.max(real(v, "from"), 0.0)
     a.videos[k].volume = std.f64.clamp(real(v, "volume"), 0.0, 1.0)
+    if !a.videos[k].parts { return }
+    let sound = false
+    a.videos[k].feeds = []
+    a.videos[k].until = real(v, "until")
+    if v.get_view("feeds") is .Some(l) {
+        for at in 0..std.num.min(l.len(), 4) {
+            let .Some(f) = l.at_view(at) else { break }
+            if flag(f, "sound") { sound = true }
+            a.videos[k].feeds.push(Feed { sound: flag(f, "sound"), webm: flag(f, "webm"), list: numbers(f, "list"), done: flag(f, "done") })
+        }
+    }
+    a.videos[k].natural = Natural { w: side(v, "w"), h: side(v, "h"), fps: std.f64.clamp(real(v, "fps"), 1.0, 60.0), sound }
+}
+
+priv fn side(v: std.json.Value, key: str) -> u32 { std.num.clamp(number(v, key), 2, 16_384).to_u32() }
+
+priv fn flag(v: std.json.Value, key: str) -> bool { match v.get_view(key) { .Some(b) => b.as_bool() ?? false, .None => false } }
+
+priv fn numbers(v: std.json.Value, key: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if v.get_view(key) is .Some(l) { for i in 0..l.len() { if l.at_view(i) is .Some(x) { out.push(x.as_u64() ?? 0) } } }
+    out
+}
+
+priv fn App.keep_part(mut a: App, k: u64, v: std.json.Value) {
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(field(v, "data")), .Standard) catch { _ => return }
+    let sum = bytes.len()
+    for x in a.videos { for p in x.store { sum += p.bytes.len() } }
+    if a.videos[k].parts && sum <= STORE_CAP { a.videos[k].store.push(Part { n: number(v, "n"), bytes }) }
 }
 
 /// Fit to be sent as a header: a line break would start another one.
@@ -481,10 +540,10 @@ pub fn App.video_frame(mut a: App, k: u64, at: f64, first: bool) {
 
 /// No more pictures. A still has done its work; anything else reached its end, or never began.
 pub fn App.video_over(mut a: App, k: u64, pictures: u64) {
-    if pictures == 0 && !a.videos[k].still { a.video_failed(k); return }
+    if pictures == 0 && !a.videos[k].still && !a.videos[k].parts { a.video_failed(k); return }
     let still = a.videos[k].still
     a.videos[k].wanted = false
-    if !still { a.tell_video(k, "'end'") }
+    if !still { a.tell_video(k, "'end',$pictures") }
 }
 
 /// Makes the page's picture transparent where the page of `tab` shows a video: as far as a pixel is
@@ -551,6 +610,23 @@ pub fn probe_args(a: App, v: Video) -> Vec<str> {
     args
 }
 
+/// For a decoder of what the page brings, on descriptor 5. The times in it count from the start of the
+/// whole video, so both decoders begin at the same one. They wait for the window and for `voice.c` to
+/// take what they made.
+pub fn part_args(v: Video, f: Feed, w: u32, h: u32) -> Vec<str> {
+    let args: Vec<str> = ["ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "pipe", "-analyzeduration", "100000", "-fpsprobesize", "0", "-copyts"]
+    add(mut args, ["-f", if f.webm { "matroska" } else { "mp4" }, "-i", "pipe:5"])
+    let until = if v.until > v.from && v.until < 1.0e6 { ":end=${v.until}" } else { "" }
+    if f.sound {
+        add(mut args, ["-map", "0:a:0", "-af", "atrim=start=${v.from}$until,asetpts=PTS-${v.from}/TB,aresample=48000:async=1:first_pts=0,volume=${v.volume}", "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:4"])
+        return args
+    }
+    add(mut args, ["-map", "0:V:0", "-vf", "trim=start=${v.from}$until,setpts=PTS-${v.from}/TB,fps=${v.natural.fps}:start_time=0,scale=$w:$h"])
+    if v.still { add(mut args, ["-frames:v", "1"]) }
+    add(mut args, ["-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"])
+    args
+}
+
 pub fn decode_args(a: App, v: Video, w: u32, h: u32, speaker: bool) -> Vec<str> {
     let args: Vec<str> = ["ffmpeg", "-v", "error", "-nostdin"]
     add_source(mut args, a, v)
@@ -560,8 +636,7 @@ pub fn decode_args(a: App, v: Video, w: u32, h: u32, speaker: bool) -> Vec<str> 
     if v.still { add(mut args, ["-frames:v", "1"]) }
     add(mut args, ["-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"])
     if speaker && !v.still && v.natural.sound && v.volume > 0.0 {
-        // A picture takes longer to reach the screen than a sample to be heard: the sound waits for it.
-        add(mut args, ["-map", "0:a:0", "-af", "volume=${v.volume},adelay=40:all=1", "-ac", "2", "-ar", "48000", "-thread_queue_size", "1", "-f", "s16le", "pipe:4"])
+        add(mut args, ["-map", "0:a:0", "-af", "volume=${v.volume}", "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:4"])
     }
     args
 }

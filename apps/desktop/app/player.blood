@@ -1,13 +1,11 @@
 /// The processes behind the videos: `ffprobe` to know a file, `ffmpeg` to decode it, both shut in (see
-/// `cage.blood`). Pictures come through a FIFO. The sound goes through another to a second `ffmpeg`,
-/// which hands it to PulseAudio or PipeWire: it only ever sees bare samples, and so may be free.
+/// `cage.blood`). Pictures come through a FIFO. The sound goes to `voice.c`, which hands
+/// it to PulseAudio or PipeWire: it only ever sees bare samples, and so may be free.
 namespace seiva
 
 pub const PICTURES: u32 = 0x4003
 /// Linux only: how large a pipe is. A picture is megabytes, and a pipe is 64 kB unless told.
-pub const F_SETPIPE_SZ: i32 = 1031
-/// Plays the samples it is given. Without knowing them it would wait to guess what they are.
-priv const SPEAKER: str = "ffmpeg -v quiet -nostdin -probesize 32 -analyzeduration 0 -fflags nobuffer -thread_queue_size 1 -f s16le -ar 48000 -ac 2 -i pipe:0 -c copy -thread_queue_size 1 -f pulse -buffer_duration 100 -name Seiva Seiva"
+priv const F_SETPIPE_SZ: i32 = 1031
 
 pub struct Player {
     tab: u64
@@ -15,6 +13,16 @@ pub struct Player {
     run: u64
     /// It asks about the file. Otherwise it decodes.
     probe: bool
+    /// It decodes the sound of a video that comes in parts, and has nothing for the window to read.
+    sound: bool = false
+    /// It is heard once told that the first picture is there.
+    voice: bool = false
+    /// Which of the video's feeds it gets, and how far it got: the descriptor, or -1 once it has all.
+    feed: u64 = 0
+    pipe: i32 = -1
+    fifo: str = ""
+    part: u64 = 0
+    sent: u64 = 0
     child: std.sys.IoChild
     fd: i32
     watch: Option<ui.FdWake>
@@ -27,13 +35,31 @@ pub struct Player {
     fps: f64 = 30.0
     from: f64 = 0.0
     pictures: u64 = 0
+    /// When the first picture came. The others are shown as long after it as they are in the video, and
+    /// the sound goes by the same clock.
+    began_ns: u64 = 0
+}
+
+/// When the picture that is being read should be on show.
+priv fn Player.due_ns(p: Player) -> u64 { if p.pictures == 0 { 0 } else { p.began_ns + (p.pictures.to_f64() / p.fps * 1.0e9).to_u64() } }
+
+/// How long until a picture that is there already should be shown, in milliseconds.
+pub fn picture_wait(all: Vec<Player>, now_ns: u64) -> Option<u64> {
+    let least: Option<u64> = .None
+    for p in all {
+        if p.probe || p.sound || p.into.is_empty() || p.got < p.into.len() { continue }
+        let due = p.due_ns()
+        let ms = if due <= now_ns { 0 } else { (due - now_ns + 500_000) / 1_000_000 }
+        least = .Some(match least { .Some(l) => std.num.min(l, ms), .None => ms })
+    }
+    least
 }
 
 /// Starts the processes the videos need, and stops the others.
 pub fn App.run_players(mut a: App, mut all: Vec<Player>, sh: ui.Window, data: str) needs { Os, ui.WindowHost, std.os.Libc } {
     for p in move std.mem.replace(mut all, []) {
         let use = match a.video_at(p.tab, p.id) {
-            .Some(k) => if p.probe { a.videos[k].known is .Asked } else { a.videos[k].wanted && a.videos[k].run == p.run }
+            .Some(k) => if a.videos[k].parts { a.videos[k].wanted && a.videos[k].run == p.run } else if p.probe { a.videos[k].known is .Asked } else { a.videos[k].wanted && a.videos[k].run == p.run }
             .None => false
         }
         if use { all.push(move p) } else { stop_player(move p) }
@@ -42,6 +68,7 @@ pub fn App.run_players(mut a: App, mut all: Vec<Player>, sh: ui.Window, data: st
         let (tab, id, run) = (a.videos[k].tab, a.videos[k].id, a.videos[k].run)
         let ask = a.videos[k].known is .No
         if !ask && (!a.videos[k].wanted || (all.find_index { p => p.tab == tab && p.id == id }) is .Some(_)) { continue }
+        if a.videos[k].parts { a.start_parts(mut all, k, sh, data); continue }
         let scale = match a.at(tab) { .Some(i) => a.tabs[i].size.scale, .None => 1.0 }
         let (w, h) = a.videos[k].decode_size(scale)
         let fps = a.videos[k].natural.fps
@@ -49,40 +76,48 @@ pub fn App.run_players(mut a: App, mut all: Vec<Player>, sh: ui.Window, data: st
         if ask { a.videos[k].known = .Asked }
         let args = if ask { probe_args(a, a.videos[k]) } else { decode_args(a, a.videos[k], w, h, has_sound()) }
         let me = std.sys.Process.self_path() catch { _ => { a.video_failed(k); continue } }
+        let voice = args.contains("pipe:4")
         let (child, fd) = start_reader("$data/video.${std.sys.Process.pid()}.$tab.$id.$run", me, move args) catch { _ => { a.video_failed(k); continue } }
         let into: Vec<u8> = Vec.filled(if ask { 65_536 } else { w.to_u64() * h.to_u64() * 4 }, 0)
-        all.push(Player { tab, id, run, probe: ask, child, fd, watch: sh.watch_fd(fd, PICTURES), into, w, h, fps, from })
+        all.push(Player { tab, id, run, probe: ask, voice, child, fd, watch: sh.watch_fd(fd, PICTURES), into, w, h, fps, from })
     }
 }
 
 /// Reads what the processes have ready. True when there is a new picture to show.
 pub fn App.read_players(mut a: App, mut all: Vec<Player>) -> bool needs { Os, ui.WindowHost, std.os.Libc } {
     let news = false
+    let first: Option<(u64, u64)> = .None
     for p in mut all {
+        if p.sound { continue }
         let .Some(k) = a.video_at(p.tab, p.id) else { continue }
         if p.probe && !(a.videos[k].known is .Asked) || !p.probe && (!a.videos[k].wanted || a.videos[k].run != p.run) { continue }
-        // Two pictures at most, so that a fast decoder cannot hold up the window.
+        // A few at most, for when the window was held up: they catch up without holding it up again.
         let taken: u64 = 0
         let open = true
-        while taken < 2 && p.got < p.into.len() {
+        while taken < 4 {
+            if p.got == p.into.len() {
+                // A hair early is better than a whole turn late.
+                if p.probe || p.due_ns() > a.now_ns + 1_000_000 { break }
+                std.mem.swap(mut a.videos[k].pixels, mut p.into)
+                if p.into.len() != p.got { p.into = Vec.filled(p.got, 0) }
+                p.got = 0
+                a.videos[k].w = p.w
+                a.videos[k].h = p.h
+                if p.pictures == 0 { first = .Some((p.tab, p.id)); p.began_ns = a.now_ns }
+                a.video_frame(k, p.from + p.pictures.to_f64() / p.fps, p.pictures == 0)
+                p.pictures += 1
+                taken += 1
+                news = true
+                continue
+            }
             let n: i64 = std.os.Libc.read(p.fd, mut p.into.slice_mut(p.got, p.into.len())) catch {
                 std.os.Errno { code } => { open = code == std.os.EAGAIN || code == std.os.EINTR; break }
             }
             if n <= 0 { open = !p.heard && ((p.child.try_wait() catch { _ => .None }) is .None); break }
             p.heard = true
             p.got += n.to_u64()
-            if p.probe || p.got < p.into.len() { continue }
-            std.mem.swap(mut a.videos[k].pixels, mut p.into)
-            if p.into.len() != p.got { p.into = Vec.filled(p.got, 0) }
-            p.got = 0
-            a.videos[k].w = p.w
-            a.videos[k].h = p.h
-            a.video_frame(k, p.from + p.pictures.to_f64() / p.fps, p.pictures == 0)
-            p.pictures += 1
-            taken += 1
-            news = true
         }
-        if open { if p.watch is .Some(w) { let _ = w.rearm() }; continue }
+        if open { if p.probe || p.got < p.into.len() { if p.watch is .Some(w) { let _ = w.rearm() } }; continue }
         if !p.heard {
             let end = p.child.wait_within(200_000_000) catch { _ => Option<std.sys.Exit>.None }
             if end is .Some(.Code { code }) { if code == MISSING { a.say("Instale o FFmpeg para ver vídeos") } else if code == NO_CAGE { a.say("Vídeo desligado: este sistema não consegue isolar o FFmpeg") } }
@@ -90,7 +125,72 @@ pub fn App.read_players(mut a: App, mut all: Vec<Player>) -> bool needs { Os, ui
         if p.probe { a.video_probed(k, std.text.from_utf8_lossy(p.into.view_of()[0..p.got])) } else { a.video_over(k, p.pictures) }
         news = true
     }
+    // The sound has waited for the picture.
+    if first is .Some((tab, id)) { for p in mut all { if p.voice && p.tab == tab && p.id == id { p.child.write_all(std.bytes.of_str("\n")) catch { _ => () } } } }
     news
+}
+
+/// Starts the decoders of a video that the page brings in parts: one for each feed.
+priv fn App.start_parts(mut a: App, mut all: Vec<Player>, k: u64, sh: ui.Window, data: str) needs { Os, ui.WindowHost, std.os.Libc } {
+    let (tab, id, run) = (a.videos[k].tab, a.videos[k].id, a.videos[k].run)
+    let scale = match a.at(tab) { .Some(i) => a.tabs[i].size.scale, .None => 1.0 }
+    let (w, h) = a.videos[k].decode_size(scale)
+    let me = std.sys.Process.self_path() catch { _ => { a.video_failed(k); return } }
+    for at in 0..a.videos[k].feeds.len() {
+        let sound = a.videos[k].feeds[at].sound
+        if sound && (a.videos[k].volume == 0.0 || !has_sound()) { continue }
+        let args = part_args(a.videos[k], a.videos[k].feeds[at], w, h)
+        let (from, fps) = (a.videos[k].from, a.videos[k].natural.fps)
+        let name = "$data/video.${std.sys.Process.pid()}.$tab.$id.$run.$at"
+        let p = start_part(Role { tab, id, run, feed: at, sound, w, h, fps, from }, name, me, move args, sh) catch { _ => { a.video_failed(k); return } }
+        all.push(move p)
+    }
+}
+
+@derive(Copy)
+priv struct Role { tab: u64, id: u64, run: u64, feed: u64, sound: bool, w: u32, h: u32, fps: f64, from: f64 }
+
+priv fn start_part(q: Role, name: str, me: str, move args: Vec<str>, sh: ui.Window) -> Player needs { Os, ui.WindowHost, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let Role { tab, id, run, feed, sound, w, h, fps, from } = q
+    let fifo = "$name.in"
+    let pipe = open_feed(fifo)?
+    errdefer { std.sys.close_raw(pipe) }
+    if sound {
+        let child = start_sound(name, me, move args)?
+        return Player { tab, id, run, probe: false, sound, voice: true, feed, pipe, fifo, child: move child, fd: -1, watch: .None, into: [] }
+    }
+    let (child, fd) = start_reader(name, me, move args)?
+    let into: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 0)
+    Player { tab, id, run, probe: false, feed, pipe, fifo, child: move child, fd, watch: sh.watch_fd(fd, PICTURES), into, w, h, fps, from }
+}
+
+/// Hands the decoders as much as they take of what the page has brought. True when one that has shown
+/// nothing yet could take more: then nothing else will wake the window for it.
+pub fn App.feed_players(a: App, mut all: Vec<Player>) -> bool needs { Os, std.os.Libc } {
+    let hungry = false
+    for p in mut all {
+        if p.pipe < 0 { continue }
+        let .Some(k) = a.video_at(p.tab, p.id) else { continue }
+        if a.videos[k].run != p.run || p.feed >= a.videos[k].feeds.len() { continue }
+        let list = a.videos[k].feeds[p.feed].list.view_of()
+        let full = false
+        while p.part < list.len() && !full {
+            let n = list[p.part]
+            // Dropped in the meantime: the decoder makes do without.
+            let .Some(at) = a.videos[k].store.find_index { x => x.n == n } else { p.part += 1; p.sent = 0; continue }
+            let bytes = a.videos[k].store[at].bytes.view_of()
+            while p.sent < bytes.len() {
+                let wrote: i64 = std.os.Libc.write(p.pipe, bytes[p.sent..bytes.len()]) catch { _ => -1 }
+                if wrote <= 0 { full = true; break }
+                p.sent += wrote.to_u64()
+            }
+            if !full { p.part += 1; p.sent = 0 }
+        }
+        // Closed before the decoder opened its end, it would lose all of this. It removes the name then.
+        if p.part >= list.len() && a.videos[k].feeds[p.feed].done && !(std.sys.Fs.exists(p.fifo) ?? true) { std.sys.close_raw(p.pipe); p.pipe = -1 }
+        else if !p.heard { hungry = true }
+    }
+    hungry
 }
 
 /// Puts the visible part of new pictures in the window's memory.
@@ -120,10 +220,29 @@ pub fn App.show_videos(mut a: App, mut sh: ui.Window, mut part: Vec<u8>) -> bool
 }
 
 pub fn stop_player(move p: Player) needs { Os, ui.WindowHost, std.os.Libc } {
-    let Player { child, fd, watch, .. } = move p
+    let Player { child, fd, watch, pipe, fifo, .. } = move p
     if watch is .Some(w) { w.close() }
+    if pipe >= 0 { std.sys.close_raw(pipe); std.sys.Fs.remove(fifo) catch { _ => () } }
     child.abort()
-    std.sys.close_raw(fd)
+    if fd >= 0 { std.sys.close_raw(fd) }
+}
+
+/// A FIFO to write to. Open both ways, because without a reader it does not open for writing alone.
+priv fn open_feed(fifo: str) -> i32 needs { Os, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let mk = std.sys.command("mkfifo")
+    mk.args = ["-m", "600", fifo.clone()]
+    let _ = std.sys.Process.run_status(mk)?
+    let fd = std.os.Libc.open(fifo, std.os.O_RDWR | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0)?
+    let _ = std.os.Libc.fcntl(fd, F_SETPIPE_SZ, 1_048_576) catch { _ => 0 }
+    fd
+}
+
+/// Runs a decoder of sound alone. It is heard from the first byte of its input on (see `voice.c`).
+priv fn start_sound(name: str, me: str, move args: Vec<str>) -> std.sys.IoChild needs { Os } fails { std.sys.IoError } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", "exec 3<&0 0</dev/null 5<\"$$1.in\"; rm -f \"$$1.in\"; mkfifo -m 600 \"$$1.s\"; \"$$2\" $VOICE <\"$$1.s\" >/dev/null 2>&1 5<&- & exec 4>\"$$1.s\"; rm -f \"$$1.s\"; shift; exec \"$$@\" 3<&-", "seiva", name.clone(), me.clone(), CAGE]
+    for x in move args { cmd.args.push(x) }
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdout: .Null, stderr: .Null, ..std.sys.SpawnOptions.piped() })?
 }
 
 /// Runs `args` with its output going to a FIFO, whose reading end the window can wait on.
@@ -135,11 +254,12 @@ priv fn start_reader(fifo: str, me: str, move args: Vec<str>) -> (std.sys.IoChil
     errdefer { std.sys.close_raw(fd) }
     // Without it, there are only more wakes to a picture.
     let _ = std.os.Libc.fcntl(fd, F_SETPIPE_SZ, 1_048_576) catch { _ => 0 }
-    // Its input stays open as long as this program lives. Without the second process, FFmpeg would go
-    // on sounding after a crash: it does not stop when nobody takes the pictures.
+    // Its input stays open as long as this program lives, and something must notice when it closes:
+    // FFmpeg would go on after a crash. That is `voice.c` where there is sound, or else a second `sh`.
     let cmd = std.sys.command("/bin/sh")
-    let sound = if args.contains("pipe:4") { "mkfifo -m 600 \"$$1.s\"; $SPEAKER <\"$$1.s\" >/dev/null 2>&1 & exec 4>\"$$1.s\"; rm -f \"$$1.s\"; " } else { "" }
-    cmd.args = ["-c", "exec 3<&0; (read _ <&3; kill $$$$) >/dev/null 2>&1 & exec 3<&- 0</dev/null 1>\"$$1\"; rm -f \"$$1\"; ${sound}shift; exec \"$$@\"", "seiva", fifo.clone(), me.clone(), CAGE]
+    let feed = if args.contains("pipe:5") { "exec 5<\"$$1.in\"; rm -f \"$$1.in\"; " } else { "" }
+    let end = if args.contains("pipe:4") { "mkfifo -m 600 \"$$1.s\"; \"$$2\" $VOICE <\"$$1.s\" >/dev/null 2>&1 & exec 4>\"$$1.s\"; rm -f \"$$1.s\"; " } else { "(read _ <&3; kill $$$$) >/dev/null 2>&1 & " }
+    cmd.args = ["-c", "exec 3<&0 0</dev/null; ${end}exec 3<&- 1>\"$$1\"; rm -f \"$$1\"; ${feed}shift; exec \"$$@\"", "seiva", fifo.clone(), me.clone(), CAGE]
     for x in move args { cmd.args.push(x) }
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdout: .Null, stderr: .Null, ..std.sys.SpawnOptions.piped() })?
     (move child, fd)
@@ -150,3 +270,10 @@ priv fn has_sound() -> bool needs { std.sys.Env, std.sys.Fs } {
     let dir = env("XDG_RUNTIME_DIR")
     !dir.is_empty() && (std.sys.Fs.exists("$dir/pulse/native") ?? false)
 }
+
+extern service Voice { fn play() -> i32 = "seiva_voice" }
+
+/// How this program starts itself to play sound (see `voice.c`).
+pub const VOICE: str = "--voice"
+
+pub fn voice() -> u8 needs { Voice } { if Voice.play() == 0 { 0 } else { 1 } }

@@ -36,7 +36,7 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 
 - [ ] **Áudio e vídeo.** Hoje a mídia nem é baixada. Precisa de demultiplexação (MP4, WebM), decodificação (Opus,
       AAC, VP9, AV1, H.264), saída de som, sincronia e MSE, sem o qual o YouTube não toca. É a maior obra da lista.
-      Um protótipo já toca MP4, WebM e HLS pelo FFmpeg do sistema, sem mudar o motor:
+      O Seiva já toca MP4, WebM, HLS e MSE pelo FFmpeg do sistema, sem mudar o motor:
       [o que funciona e o que falta](apps/desktop/docs/video.md)
 - [ ] **Segurança.** Auditoria do TLS e das bibliotecas de imagem e fonte; isolar cada página do sistema
       (seccomp, namespaces); atualização automática. Sem isso, não serve para banco
@@ -64,4 +64,4 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 
 1. Permissões por site
 2. Reordenar abas arrastando e importar favoritos
-3. Vídeo: experimentar o MSE, o próximo passo do [estudo](apps/desktop/docs/video.md)
+3. Vídeo: experimentar o YouTube em um computador comum e buscar os vídeos pelo motor, o próximo passo do [estudo](apps/desktop/docs/video.md)

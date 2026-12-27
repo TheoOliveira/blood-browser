@@ -139,7 +139,12 @@ priv fn App.load(mut a: App, i: u64) {
 pub fn App.reload(mut a: App) {
     if a.lost { a.errands.push(.Restart); return }
     let .Some(i) = a.current() else { return }
-    if a.tabs[i].error.is_empty() { a.tell(i, .Nothing, "Page.reload", "{}") } else { a.tabs[i].error = ""; a.load(i) }
+    if a.tabs[i].error.is_empty() { a.tell(i, .Nothing, "Page.reload", "{}") } else {
+        // If it fails again, the page behind the error is still the same one.
+        a.tabs[i].before = a.tabs[i].beneath.clone()
+        a.tabs[i].error = ""
+        a.load(i)
+    }
 }
 
 pub fn App.stop(mut a: App) {

@@ -70,6 +70,8 @@ pub struct Tab {
     before: str = ""
     /// What the page asks to be allowed. The first is on show.
     prompts: Vec<Prompt> = []
+    /// The engine was told where this is, for the page in this tab.
+    placed: bool = false
     /// What the user would not answer this page.
     hushed: Vec<str> = []
 }

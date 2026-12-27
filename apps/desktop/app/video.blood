@@ -81,8 +81,9 @@ const load = el => {
   let s = known.get(el);
   if (!s) known.set(el, s = { el, id: next++, run: 0 });
   hide(s);
+  for (const k of s.sized || []) el.style.removeProperty(k);
   if (s.waits) settle(s, oops('AbortError', 'The video was replaced'));
-  Object.assign(s, { url: '', w: 0, h: 0, length: NaN, ready: 0, time: 0, at: 0, running: false, paused: true, ended: false, seeking: false, error: null, waits: [], sent: '' });
+  Object.assign(s, { url: '', w: 0, h: 0, length: NaN, ready: 0, time: 0, at: 0, running: false, paused: true, ended: false, seeking: false, error: null, waits: [], sent: '', sized: [] });
   s.run++;
   const url = source(el);
   if (!playable(url)) { if (all.delete(s.id)) tell('gone', s); return null }
@@ -121,6 +122,14 @@ const hide = s => {
   if (!s.shown) return;
   for (const [k, v, p] of s.shown) v ? s.el.style.setProperty(k, v, p) : s.el.style.removeProperty(k);
   s.shown = null;
+};
+/// The engine lays a video out as 300 by 150 where the page leaves its size open. Gives it its own.
+const size = s => {
+  const r = s.el.getBoundingClientRect(), c = getComputedStyle(s.el), st = s.el.style;
+  s.sized = [];
+  const set = (k, v) => { if (!st.getPropertyValue(k)) { st.setProperty(k, v); s.sized.push(k) } };
+  if (r.width === 300 && r.height === 150 && !s.el.hasAttribute('width') && !s.el.hasAttribute('height')) set('width', s.w + 'px');
+  if (c.aspectRatio === 'auto') set('aspect-ratio', s.w + ' / ' + s.h);
 };
 const place = s => {
   const r = s.el.getBoundingClientRect(), c = getComputedStyle(s.el), n = k => parseFloat(c[k]) || 0;
@@ -172,6 +181,7 @@ addEventListener('volumechange', e => { const s = known.get(e.target); if (s && 
 const hear = {
   meta(s, w, h, length) {
     Object.assign(s, { w, h, length: length > 0 ? length : Infinity, ready: 4 });
+    size(s);
     fire(s, 'durationchange', 'loadedmetadata', 'loadeddata', 'canplay', 'canplaythrough');
     if (s.el.autoplay && s.paused) s.el.play().catch(() => {});
     if (!s.paused || !s.el.poster || s.time) start(s);

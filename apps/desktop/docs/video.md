@@ -27,6 +27,7 @@ Visto na tela, no Linux com X11 e placa de vídeo emulada, com vídeos de teste 
 - Som só depois de um gesto na página, como nos outros navegadores
 - Os processos terminam ao pausar, navegar, fechar a aba e até se a janela for morta
 - Uma página da web não consegue ler arquivos do disco, nem buscar vídeo nos hosts bloqueados
+- Na internet: o vídeo da página [HTML Video](https://www.w3schools.com/html/html5_video.asp) do W3Schools e um HLS público da Mux
 - Sem FFmpeg instalado, um aviso; o vídeo falha como antes
 
 | Medida, 1280×720 a 30 quadros por segundo, exibido em 800×450 | |
@@ -50,7 +51,7 @@ A placa emulada ocupa quase três núcleos para desenhar a janela. Com uma placa
 - Ao rolar, a faixa do vídeo pode piscar em verde por um quadro
 - Sombras meio transparentes sobre o vídeo saem um pouco mais claras que no Chrome
 - Decodificação pela placa de vídeo. Wayland, macOS e Windows não foram testados
-- Sites reais não foram testados: a máquina de desenvolvimento não os alcança
+- Só dois vídeos da internet foram testados. O YouTube não abriu na máquina de teste, e o Wikimedia recusou os pedidos (erro 429)
 
 ## Limites de segurança
 
@@ -60,7 +61,7 @@ e recebe dados da internet: antes de ir para o uso diário, precisa de uma caixa
 
 ## O tamanho do que falta
 
-O protótipo tem cerca de 700 linhas, 217 delas de JavaScript. As estimativas abaixo são palpites a partir dele.
+O protótipo tem cerca de 700 linhas, 230 delas de JavaScript. As estimativas abaixo são palpites a partir dele.
 
 | Parte | Linhas | Risco | Muda o motor? |
 | --- | ---: | --- | --- |

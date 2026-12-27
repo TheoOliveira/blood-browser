@@ -3,13 +3,13 @@ name: PR tests
 # Run every test gate for every pull-request revision, without path filters.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
   merge_group:
 
-# Only cancel duplicate runs of the same tested ref and merge SHA. An old
-# revision rerun must not cancel the required check for the current revision.
+# A new revision replaces the run of the previous one. The jobs themselves share one queue for the whole
+# repository (the concurrency of each job below), so only one test job runs at a time.
 concurrency:
-  group: pr-tests-${{ github.ref }}-${{ github.sha }}
+  group: pr-tests-${{ github.ref }}
   cancel-in-progress: true
 
 # Fork PRs run with GitHub's read-only token.  Do not add secrets, caches, or
@@ -21,6 +21,9 @@ jobs:
   integration:
     runs-on: ubuntu-24.04
     name: Build and integration tests
+    concurrency: &one_at_a_time
+      group: test-queue
+      queue: max
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
@@ -56,7 +59,7 @@ jobs:
           export BLOOD_SYSROOT
           BLOOD_CC="$GITHUB_WORKSPACE/packaging/glibc/clang"
           export BLOOD_CC
-          ./install.sh build
+          packaging/ci/contain.sh ./install.sh build
           test -x "$HOME/.local/bin/blood-browser"
           "$HOME/.local/bin/blood-browser" version
 
@@ -86,15 +89,16 @@ jobs:
   validate:
     runs-on: ubuntu-24.04
     name: ${{ matrix.kind == 'check' && 'Workspace check' || 'Unit tests' }}
-    timeout-minutes: 20
+    concurrency: *one_at_a_time
+    timeout-minutes: 45 # Unit tests take 12 to more than 20 minutes on a hosted runner.
     strategy:
       fail-fast: false
       matrix:
         include:
           - kind: check
-            command: blood check
+            command: packaging/ci/contain.sh blood check
           - kind: unit
-            command: BLOOD_TEST_COHORT=1 BLOOD_TEST_VM=1 blood test --all-reaching
+            command: BLOOD_TEST_COHORT=1 BLOOD_TEST_VM=1 packaging/ci/contain.sh blood test --all-reaching
     steps:
       - uses: actions/checkout@v7
         with:

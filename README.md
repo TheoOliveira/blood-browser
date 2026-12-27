@@ -60,6 +60,16 @@ Quer só a página? `Ctrl+S` e a barra lateral some.
 
 <br clear="both">
 
+### Um terminal é uma aba
+
+<img align="right" width="420" src="apps/desktop/docs/terminal.png" alt="Uma página e, ao lado dela, o terminal que a serve">
+
+`Ctrl+Shift+Enter`, ou o `>_` ao lado de "Nova aba", abre um terminal do seu computador, com o seu shell. Ponha-o ao lado da página em que você trabalha, fixe-o no espaço, e na próxima vez ele volta na mesma pasta.
+
+Só você abre um terminal. Nenhuma página ou link consegue abrir, ler ou escrever em um.
+
+<br clear="both">
+
 ### Buscar sem brigar com o acento
 
 <img align="right" width="420" src="apps/desktop/docs/busca.png" alt="Busca por arvore encontrando árvore na página">
@@ -90,7 +100,7 @@ Quer só a página? `Ctrl+S` e a barra lateral some.
 
 | | |
 | --- | ---: |
-| O programa da janela | menos de **3 MB** |
+| O programa da janela | menos de **5 MB** |
 | O motor que desenha as páginas | **27 MB** |
 | A biblioteca gráfica (wgpu) | **10 MB** |
 | Processador com a janela parada | **0%** |
@@ -145,6 +155,14 @@ Se `seiva` não for encontrado, ponha `~/.local/bin` no seu `PATH`. Com o Seiva 
 | <kbd>Ctrl</kbd> <kbd>\\</kbd> | dividir a tela |
 | <kbd>Alt</kbd> <kbd>1</kbd> … <kbd>9</kbd> | trocar de espaço |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>N</kbd> | novo espaço |
+
+| Terminal | |
+| --- | --- |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Enter</kbd> | novo terminal |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>C</kbd>, <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>V</kbd> | copiar e colar |
+| <kbd>Ctrl</kbd> e clique | abrir o link em uma aba |
+
+Dentro de um terminal, `Ctrl` com uma letra é do shell. Os atalhos da janela com <kbd>T</kbd>, <kbd>W</kbd>, <kbd>L</kbd>, <kbd>S</kbd>, <kbd>D</kbd>, <kbd>F</kbd> e <kbd>\\</kbd> pedem ali também o <kbd>Shift</kbd>: `Ctrl+Shift+W` fecha a aba. Se você trocar um deles, vale a mesma regra.
 
 | Página | |
 | --- | --- |

@@ -233,12 +233,12 @@ priv fn show_frames(mut a: App, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool 
 
 pub fn main() -> u8 {
     let args = provide { std.sys.Host } { std.os.args() }
-    if args.len() > 1 && args[0] == CAGE { return provide { std.sys.Host, std.sys.ProcSys, Cage } { enter_cage(args[1..args.len()].to_vec()) } }
+    if args.len() > 1 && args[0] == CAGE { return provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, Cage } { enter_cage(args[1..args.len()].to_vec()) } }
     if args.len() == 1 && args[0] == VOICE { return provide { Voice } { voice() } }
-    provide { std.sys.Host, std.sys.ProcSys, ui.WindowHost, std.os.Libc } { run() }
+    provide { std.sys.Host, std.sys.ProcSys, ui.WindowHost, std.os.Libc, pty.PtySys } { run() }
 }
 
-priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui.WindowHost, std.os.Libc } {
+priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui.WindowHost, std.os.Libc, pty.PtySys } {
     // A decoder that ends while it is being written to must not end the window.
     let quiet = std.sys.ignore_sigpipe_scoped() catch { _ => return 1 }
     defer quiet.restore()
@@ -276,6 +276,8 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
     let links_watch = if links >= 0 { sh.watch_fd(links, LINKS) } else { Option<ui.FdWake>.None }
     let players: Vec<Player> = []
     let calls = open_exchange(mut a, sh)
+    let shells: Vec<Running> = []
+    let wrote = std.bytes.Bytes.new()
     let saved_ns: u64 = 0
     let title = ""
     let cursor = ui.PointerCursor.Default
@@ -289,6 +291,10 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
         a.window.scale = sh.ui_scale()
         if hand.pending && a.now_ns >= hand.moved_ns + MOVE_GAP_NS { a.pointer_moved(mut hand, 0, true) }
         a.sync()
+        a.measure_letters(mut sh)
+        a.sync_shells()
+        a.run_shells(mut shells, sh)
+        if a.tick_shells() { dirty = true }
         show_icons(mut a, mut sh)
         if show_frames(mut a, mut sh, mut pixels) { dirty = true }
         a.run_players(mut players, sh, data)
@@ -306,6 +312,8 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
         let kind = scene.step_host_with(a, mut sh, draw)
         let live = scene.wants_frame_now()
         if !(kind is .Idle) || sh.has_pending_submit() || sh.needs_active_disarm(live) { let _ = sh.present(mut scene, kind, live) }
+        // Enter answers what a terminal asks about a paste only once the question was seen.
+        for s in mut a.shells { s.pane.mark_presented() }
         let typing = a.field()
         if typing != was_typing {
             if typing is .Some(id) { scene.input_with(mut a, ui.Input.Focus { id }, draw, on); dirty = true }
@@ -320,6 +328,9 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
 
         let wait: u64 = if dirty { 0 } else if live || hand.pending || hungry { 8 } else if !engine.heard && !a.lost { 100 } else if a.unsaved || !a.toast.is_empty() || a.veiled() { 250 } else { 30_000 }
         if picture_wait(players, std.sys.Clock.now()) is .Some(ms) { wait = std.num.min(wait, ms) }
+        wait = a.shell_wait(wait)
+        // One that was closed is on its way out.
+        if shells.len() > a.shells.len() { wait = std.num.min(wait, 50) }
         let n = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 64)
             sh.poll(wait, mut into)
@@ -327,7 +338,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
         a.now_ns = std.sys.Clock.now()
         for k in 0..n {
             let ev = events.get(k)
-            if ev.kind == WAKE || ev.kind == PICTURES || ev.kind == CALLS { continue }
+            if ev.kind == WAKE || ev.kind == PICTURES || ev.kind == CALLS || ev.kind == SHELLS { continue }
             if ev.kind == LINKS {
                 read_links(mut a, links, mut scratch)
                 if links_watch is .Some(w) { let _ = w.rearm() }
@@ -378,6 +389,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
                     let found = marks_from_html(text)
                     a.imported(found, "arquivo")
                 }
+                .EndTerminal { tab } => a.end_terminal(shells, tab)
                 .Paste => if sh.clipboard_read() is .Some(text) { a.page_text(text) }
                 .Restart => {
                     if std.mem.replace(mut watch, Option<ui.FdWake>.None) is .Some(old) { let w = old; w.close() }
@@ -390,6 +402,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
             }
         }
         if a.read_players(mut players) { dirty = true }
+        if a.read_shells(mut shells, mut wrote) { dirty = true }
         if a.icons_unsaved && engine.heard {
             a.icons_unsaved = false
             std.sys.Fs.write_atomic("$data/icons.json", std.bytes.of_str(a.save_icons())) catch { _ => () }
@@ -411,6 +424,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
     if engine.heard { save(mut a, path) }
     for p in move players { stop_player(move p) }
     close_exchange(move calls)
+    end_shells(move shells)
     if watch is .Some(w) { w.close() }
     if links_watch is .Some(w) { w.close() }
     std.sys.close_raw(links)
@@ -455,15 +469,17 @@ priv fn handle(mut a: App, mut h: Hand, sh: ui.Window, ev: ui.engine.HostEvent) 
         }
         ui.engine.EV_SCROLL => {
             let by = if ui.engine.wheel_precise(ev.mods) { 1.0 } else { NOTCH } / 16.0
+            if a.shell_wheeled(h, ev.b, ev.mods) { return false }
             !a.wheeled(h, ev.a.to_f32() * by, ev.b.to_f32() * by, ev.mods)
         }
         ui.engine.EV_KEY => {
-            if a.shortcut(ev.a, ev.mods) { return false }
+            if a.shell_key(ev, "") || a.shortcut(ev.a, ev.mods) { return false }
             if a.typing() { return true }
             a.page_key(ev.a, ev.mods, if ev.a == 'v' && ev.mods & CTRL != 0 { sh.clipboard_read() } else { .None })
             false
         }
         ui.engine.EV_TEXT => {
+            if a.shell_key(ev, "") { return false }
             // Alt with a digit arrives as text.
             if ev.mods & ALT != 0 && a.shortcut(ev.b, ev.mods) { return false }
             if a.typing() { return true }
@@ -472,10 +488,15 @@ priv fn handle(mut a: App, mut h: Hand, sh: ui.Window, ev: ui.engine.HostEvent) 
         }
         ui.engine.EV_COMMIT => {
             if a.typing() { return true }
-            if sh.event_input(ev, h.x, h.y) is .Some(.Commit { text, .. }) { a.page_text(text) }
+            if sh.event_input(ev, h.x, h.y) is .Some(.Commit { text, .. }) { if !a.shell_key(ev, text) { a.page_text(text) } }
             false
         }
-        ui.engine.EV_PREEDIT => a.typing()
+        ui.engine.EV_PREEDIT => {
+            if a.typing() { return true }
+            if sh.event_input(ev, h.x, h.y) is .Some(.Preedit { text, .. }) { let _ = a.shell_key(ev, text) }
+            false
+        }
+        ui.engine.EV_KEY_UP => !a.shell_key(ev, "")
         _ => true
     }
 }

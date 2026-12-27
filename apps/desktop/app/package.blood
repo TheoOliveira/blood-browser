@@ -10,6 +10,9 @@ Package {
     deps: [
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.tokens" }
+        Dep { name: "ui.terminal", allow_ffi: true, caps: [.Clock, .Fs, .Process, .Scheduler] }
+        Dep { name: "vt" }
+        Dep { name: "pty", allow_ffi: true }
         Dep { name: "image" }
     ]
 }

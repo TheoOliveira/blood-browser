@@ -4,7 +4,7 @@ namespace seiva
 @derive(Copy, Eq)
 pub enum Act { NewTab, Terminal, TerminalBeside, Address, Back, Forward, Reload, Stop, Sidebar, Split, AddSpace, Rename, Recolor, CloseBar, Accept, Refuse
     Find, FindNext, FindBack, CloseFind, CloseMenu, Pdf, Elsewhere, Downloads, Secret, RemoveSpace, ClearHistory, ClearCookies, Trust, Blocking, Site, Certificate, CloseSheet, NewFolder, Narrow, Settings, CloseSettings, Fullscreen, KeysBack,
-    CloseTab, Pin, Favorite, ZoomIn, ZoomOut, ZoomBack, NextTab, LastTab, Reopen, CopyUrl, Marks, ImportMarks, ImportPast, FetchLists, Fill, Keep, ChooseMarks, ClearMarks, Engine { at: u64 } }
+    CloseTab, Pin, Favorite, ZoomIn, ZoomOut, ZoomBack, NextTab, LastTab, Reopen, CopyUrl, Marks, ImportMarks, ImportPast, FetchLists, Fill, Keep, ChooseMarks, ChooseKeys, ClearMarks, Engine { at: u64 } }
 
 pub enum Msg {
     Do { act: Act }
@@ -971,6 +971,7 @@ pub fn App.act(mut a: App, act: Act) {
         .Fill => a.fill()
         .Keep => a.keep()
         .ChooseMarks => a.errands.push(.ChooseMarks)
+        .ChooseKeys => a.errands.push(.ChooseKeys)
         .ClearMarks => { a.marks.clear(); a.marks_unsaved = true; a.say("Favoritos importados apagados") }
         .Blocking => a.toggle_blocking()
         .RemoveSpace => a.remove_space()

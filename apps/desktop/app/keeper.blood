@@ -23,19 +23,25 @@ pub fn App.ask_vault(mut a: App, mut all: Vec<Keeper>, move job: Vault, sh: ui.W
     all.push(move one)
 }
 
+/// Keeps many, and says how many were new and how many were there. It reads all before it begins, so that the
+/// window does not wait for the vault. The first one the vault refuses ends it: the rest would only ask again.
+priv const BRING: str = "all=$$(cat); printf '%s\\n' \"$$all\" | { new=0; had=0; end=0; while IFS= read -r o && IFS= read -r u && IFS= read -r l && IFS= read -r p; do if secret-tool lookup application seiva origin \"$$o\" username \"$$u\" </dev/null >/dev/null; then had=$$((had+1)); elif printf %s \"$$p\" | secret-tool store \"--label=$$l\" application seiva origin \"$$o\" username \"$$u\"; then new=$$((new+1)); else end=1; break; fi; done; echo \"$$new $$had\"; exit $$end; }"
+
 priv fn start_tool(fifo: str, move job: Vault) -> Keeper needs { Os, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
     let mk = std.sys.command("mkfifo")
     mk.args = ["-m", "600", fifo.clone()]
     let _ = std.sys.Process.run_status(mk)?
     let fd = std.os.Libc.open(fifo, std.os.O_RDONLY | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0)?
     errdefer { std.sys.close_raw(fd) }
+    let does = if job is .Bring { .. } { BRING.clone() } else { "exec secret-tool \"$$@\"" }
     let cmd = std.sys.command("/bin/sh")
     // A search says the names on its second output, and the passwords, which nobody asked for, on the first.
     let into = match job { .Names { .. } => "2>\"$$f\" >/dev/null", _ => ">\"$$f\" 2>/dev/null" }
-    cmd.args = ["-c", "f=$$1; shift; exec $into; rm -f \"$$f\"; command -v secret-tool >/dev/null 2>&1 || exit 127; exec secret-tool \"$$@\"", "seiva", fifo.clone()]
+    cmd.args = ["-c", "f=$$1; shift; exec $into; rm -f \"$$f\"; command -v secret-tool >/dev/null 2>&1 || exit 127; $does", "seiva", fifo.clone()]
     for x in job.args() { cmd.args.push(x.clone()) }
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdout: .Null, stderr: .Null, ..std.sys.SpawnOptions.piped() })?
-    if job is .Keep { password, .. } { child.write_all(std.bytes.of_str(password)) catch { _ => () } }
+    let input = job.input()
+    if !input.is_empty() { child.write_all(std.bytes.of_str(input)) catch { _ => () } }
     child.close_stdin()
     Keeper { job: move job, child: move child, fd, watch: .None }
 }
@@ -62,6 +68,7 @@ pub fn App.hear_vault(mut a: App, mut all: Vec<Keeper>, mut scratch: buf<u8>) ->
         match job {
             .Names { tab, origin } => if code != 0 { a.say("O cofre do sistema não respondeu") } else { a.vault_names(tab, origin, names_in(text)) }
             .Take { tab, origin, user } => a.vault_took(tab, origin, user, if code == 0 { text.clone() } else { "" })
+            .Bring { .. } => a.vault_brought(text, code == 0)
             .Keep { origin, .. } => a.vault_kept(origin, code == 0)
         }
     }

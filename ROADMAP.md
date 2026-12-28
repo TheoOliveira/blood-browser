@@ -37,7 +37,8 @@ quando foi visto funcionando.
 - [x] Esconder os espaços que os anúncios deixam (as regras `##` das listas, menos as de texto, `#?#`, e as de links soltos)
 - [x] Senhas: guardar e preencher pelo cofre do sistema, no Linux (Secret Service)
 - [x] Senhas: oferecer para guardar ao entrar em um site
-- [ ] Senhas: importar do Chrome e do Firefox, e o Keychain do macOS
+- [x] Senhas: importar do arquivo CSV que o Chrome, o Firefox e outros exportam
+- [ ] Senhas: o Keychain do macOS
 - [x] Tela de ajustes, atalhos configuráveis e tela cheia da janela
 
 ## 2. O motor
@@ -77,4 +78,4 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 ## A seguir
 
 1. Vídeo: experimentar o MSE, o próximo passo do [estudo](apps/desktop/docs/video.md)
-2. Importar senhas do Chrome e do Firefox
+2. Senhas no Keychain do macOS

@@ -178,8 +178,14 @@ pub fn App.ask_to_end(mut a: App, tab: u64, name: str) {
 pub fn App.ask_to_leave(mut a: App, busy: Vec<(u64, str)>) -> bool {
     if busy.is_empty() { return false }
     // Closing again, with the question on show, is an answer. A double click is not.
-    let asked = a.tabs.any { t => match t.dialog { .Some(d) => d.kind == "leave", .None => false } }
-    if asked { return a.now_ns < a.asked_ns + AGAIN_NS }
+    let front = match a.current() { .Some(i) => a.tabs[i].id, .None => 0 }
+    let seen = false
+    for t in mut a.tabs {
+        let leave = match t.dialog { .Some(d) => d.kind == "leave", .None => false }
+        if !leave { continue }
+        if t.id == front && a.bar is .None && !a.settings { seen = true } else { t.dialog = .None }
+    }
+    if seen { return a.now_ns < a.asked_ns + AGAIN_NS }
     let (tab, name) = (busy[0].0, busy[0].1.clone())
     let .Some(i) = a.at(tab) else { return false }
     a.bar = .None

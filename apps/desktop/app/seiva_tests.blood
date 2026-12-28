@@ -1113,10 +1113,16 @@ test "leaving asks about what runs in the terminals" {
     assert a.ask_to_leave([(id, "vim")])
     // A double click on the window's button is not an answer, but closing again later is.
     assert a.ask_to_leave([(id, "vim")])
+    // The question went out of sight, so it is asked again.
+    a.now_ns += 2_000_000_000
+    a.open("https://a.test/")
+    assert a.current() != a.at(id)
+    assert a.ask_to_leave([(id, "vim")])
+    assert a.current() == a.at(id)
     a.now_ns += 2_000_000_000
     assert !a.ask_to_leave([(id, "vim")])
     a.answer_dialog(0, true)
-    assert a.leaving && a.tabs.len() == 1
+    assert a.leaving && a.tabs.len() == 2
 }
 
 test "text on a terminal's screen neither fills the clipboard nor opens anything" {

@@ -30,6 +30,7 @@ pub enum Msg {
     Drag { tab: u64, kind: ui.DragKind, x: f32, y: f32 }
     /// The answer to what a page asked; `.None` for none.
     Permit { tab: u64, allow: Option<bool> }
+    Offered { tab: u64, reply: Reply }
 }
 
 @derive(Copy)
@@ -500,6 +501,7 @@ priv fn page(a: App, t: Tab, r: Area, ring: bool, mut v: ui.View<Msg>, p: Palett
         } else if t.loading { opening(a, t, mut v) }
         if a.find is .Some(f) { if f.tab == t.id { find_view(f, mut v, r) } }
         if !t.prompts.is_empty() && t.error.is_empty() { permit_view(t, mut v, r, p) }
+        else if t.offer is .Some(o) { offer_view(t, o, mut v, r, p) }
         if t.dialog is .Some(d) { dialog(t, d, mut v, p) }
     }
 }
@@ -676,26 +678,35 @@ priv fn area_of(w: ui.Scene<Msg>, id: ui.Id) -> Area {
 
 /// What a page asks to be allowed, in its upper left corner.
 priv fn permit_view(t: Tab, mut v: ui.View<Msg>, r: Area, p: Palette) {
+    asking(host_of(t.url), if t.prompts[0].name == "geolocation" { "quer saber onde você está" } else { "quer mostrar notificações" }, .Permit { tab: t.id, allow: .None }, "Bloquear", .Permit { tab: t.id, allow: .Some(false) }, "Permitir", .Permit { tab: t.id, allow: .Some(true) }, mut v, r, p)
+}
+
+priv fn offer_view(t: Tab, o: Offer, mut v: ui.View<Msg>, r: Area, p: Palette) {
+    asking(host_of(o.origin), if o.user.is_empty() { "Guardar a senha no cofre do sistema?" } else { "Guardar a senha de ${short_name(o.user)}?" }, .Offered { tab: t.id, reply: .Later }, "Nunca aqui", .Offered { tab: t.id, reply: .Never }, "Guardar", .Offered { tab: t.id, reply: .Keep }, mut v, r, p)
+}
+
+/// A question over a page, with its buttons.
+priv fn asking(host: str, what: str, move close: Msg, no: str, move refuse: Msg, yes: str, move accept: Msg, mut v: ui.View<Msg>, r: Area, p: Palette) {
     let w = std.f32.min(PERMIT_W, r.w - 24.0)
     v.row("asking", ui.Box { w: .Fixed { pt: r.w }, h: .Hug, pad: ui.Insets.all(12.0) }) { mut v =>
         let card = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0x26262b, 1.0)), radius: 13.0, pad: ui.Insets { left: 16.0, top: 12.0, right: 12.0, bottom: 12.0 }, border_w: 1.0, border: .Some(ink(0.14)), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.45 })
         v.col("permit", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: PERMIT_H }, gap: 4.0, style: card }) { mut v =>
             v.row("head", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center }) { mut v =>
                 let f = v.style(type_of(13.0, ui.FACE_SEMIBOLD, ink(0.7)))
-                v.text("host", fit_end(mut v, host_of(t.url), w - 70.0, 13.0), f)
+                v.text("host", fit_end(mut v, host, w - 70.0, 13.0), f)
                 v.space()
                 let x = v.style(ui.Style { radius: 6.0, opacity: 0.6, hover_opacity: .Some(1.0), hover_bg: .Some(ink(0.16)) })
                 v.row("x", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: x }) { mut v =>
-                    v.on_click(.Permit { tab: t.id, allow: .None })
+                    v.on_click(move close)
                     glyph(mut v, "g", .Cross, 11.0, ink(0.9))
                 }
             }
             let body = v.style(type_of(14.0, ui.FACE_REGULAR, ink(0.95)))
-            v.text("what", if t.prompts[0].name == "geolocation" { "quer saber onde você está" } else { "quer mostrar notificações" }, body)
+            v.text("what", what, body)
             v.space()
             v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-                push(mut v, "no", "Bloquear", false, 0, .Permit { tab: t.id, allow: .Some(false) })
-                push(mut v, "yes", "Permitir", true, p.accent, .Permit { tab: t.id, allow: .Some(true) })
+                push(mut v, "no", no, false, 0, move refuse)
+                push(mut v, "yes", yes, true, p.accent, move accept)
             }
         }
     }
@@ -878,6 +889,7 @@ pub fn on(mut a: App, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .OpenDownload { at } => if at < a.fetching.len() { if !a.fetching[at].path.is_empty() { let path = a.fetching[at].path.clone(); a.errands.push(.OpenFile { path }) } }
         .DropDownload { at } => a.drop_download(at)
         .Drag { tab, kind, x, y } => a.dragged(tab, kind, x, y)
+        .Offered { tab, reply } => a.answer_offer(tab, reply)
         .Permit { tab, allow } => a.permit(tab, allow)
         .Sought { text } => {
             if a.find is .Some(f) {

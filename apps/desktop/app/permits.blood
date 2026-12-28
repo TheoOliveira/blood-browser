@@ -76,6 +76,7 @@ pub fn App.asked(mut a: App, i: u64, text: str) {
         a.errands.push(.Notify { title: field(v, "title"), body: field(v, "body"), site: host_of(a.tabs[i].url) })
         return
     }
+    if name == "login" { a.entered(i, origin, field(v, "u"), field(v, "p")); return }
     if !is_permit(name) { a.settle(i, [id], "no"); return }
     if a.rule(origin, name, secret) is .Some(allow) { a.decided(i, name, [id], allow); return }
     // Asked once, a page is not to insist.
@@ -174,7 +175,7 @@ pub fn App.permit(mut a: App, tab: u64, allow: Option<bool>) {
 pub fn App.on_permit(a: App, h: Hand) -> bool {
     for k in 0..a.spaces[a.space].panes.len() {
         let .Some(i) = a.at(a.spaces[a.space].panes[k]) else { continue }
-        if a.tabs[i].prompts.is_empty() { continue }
+        if a.tabs[i].prompts.is_empty() && a.tabs[i].offer is .None { continue }
         let r = a.areas()[k]
         if (Area { x: r.x + 12.0, y: r.y + 12.0, w: std.f32.min(PERMIT_W, r.w - 24.0), h: PERMIT_H }).has(h.x, h.y) { return true }
     }

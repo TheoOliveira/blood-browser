@@ -1,5 +1,6 @@
 /// Passwords of sites, kept by the system's own vault (GNOME Keyring, KWallet or another that speaks Secret
-/// Service). Nothing is filled or kept unless the user asks, and only in the page itself, never in a frame.
+/// Service). Nothing is filled unless the user asks, nothing is kept unless they say so, and only in the page
+/// itself, never in a frame.
 namespace seiva
 
 /// What to ask of the vault. `keeper.blood` does it.
@@ -53,6 +54,7 @@ pub fn App.vault_took(mut a: App, tab: u64, origin: str, user: str, password: st
     if vault_origin(a, i) != origin { return }
     if password.is_empty() { a.say("O cofre não entregou a senha"); return }
     a.tabs[i].touched = true
+    a.tabs[i].filled = password.clone()
     let (o, u, p) = (quoted(origin), quoted(user), quoted(password))
     a.eval(i, .Filled, "((o,u,p)=>{if(location.origin!==o)return'moved';$FIELDS const put=(e,v)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);for(const t of['input','change'])e.dispatchEvent(new Event(t,{bubbles:true}))};if(n&&u)put(n,u);if(k){put(k,p);k.focus();return'ok'}return n&&u?'name':'none'})($o,$u,$p)")
 }
@@ -76,6 +78,9 @@ pub fn App.typed_in(mut a: App, i: u64, text: str) {
     if origin != vault_origin(a, i) || a.tabs[i].secret { return }
     if password.is_empty() { a.say("Digite a senha na página antes de guardar"); return }
     if !one_line(user) || !one_line(password) || user.len() > 500 || password.len() > 5000 { a.say("Não dá para guardar esta senha"); return }
+    // Asked for by name: the site may be asked about again.
+    if a.unkept.contains(origin) { a.unkept.retain { x => x != origin }; a.unsaved = true }
+    a.tabs[i].offer = .None
     a.errands.push(.Vault { job: .Keep { origin, user, password } })
 }
 
@@ -107,4 +112,50 @@ pub fn names_in(text: str) -> Vec<str> {
         if !names.contains(n) { names.push(n) }
     }
     names
+}
+
+/// What a page sent when the user entered a site, until they say whether to keep it.
+pub struct Offer { origin: str, user: str, password: str, until_ns: u64 }
+
+/// The user's answer to it.
+@derive(Copy, Eq)
+pub enum Reply { Later, Keep, Never }
+
+/// How long the question stays.
+priv const OFFER_NS: u64 = 120_000_000_000
+
+/// Tells the window what was typed when the user sends it. A page may send without a form, so Enter in a
+/// field and the buttons that say so count too. Only what the user does counts, not what a script does.
+priv const WATCH: str = "(()=>{const S=Symbol.for('seiva.login');if(window!==top||!isSecureContext||window[S])return;Object.defineProperty(window,S,{value:1});let last='';const tell=()=>{const A=window[Symbol.for('seiva.ask')];if(!A)return;$FIELDS if(!k||!k.value)return;const u=n?n.value:'',now=JSON.stringify([u,k.value]);if(now===last)return;last=now;A.say({k:'login',u,p:k.value})};const on=(t,f)=>addEventListener(t,e=>{if(e.isTrusted)try{f(e)}catch(x){}},true);on('submit',tell);on('keydown',e=>{if(e.key==='Enter'&&e.target instanceof HTMLInputElement)tell()});on('click',e=>{const b=e.target.closest&&e.target.closest('button,input[type=submit],[role=button]');if(!b||b.type==='reset')return;if((b.form&&b.type==='submit')||/^(entrar|acessar|continuar|iniciar|login|log ?in|sign ?in|continue|submit)/i.test((b.innerText||b.value||'').trim()))tell()})})()"
+
+/// Puts the script in the pages of tab `i`. Private tabs keep nothing, so nothing is asked of them.
+pub fn App.watch_logins(mut a: App, i: u64) {
+    if a.tabs[i].secret { return }
+    let script = quoted(WATCH)
+    a.tell(i, .Nothing, "Page.addScriptToEvaluateOnNewDocument", "{\"source\":$script}")
+    if a.tabs[i].adopted { a.eval(i, .Nothing, WATCH) }
+}
+
+/// The user entered the site at `origin`, which the caller made sure is the one of tab `i`.
+pub fn App.entered(mut a: App, i: u64, origin: str, user: str, password: str) {
+    if a.tabs[i].secret || vault_origin(a, i) != origin || a.unkept.contains(origin) { return }
+    // It came from the vault.
+    if password == a.tabs[i].filled { return }
+    let name = user.trim()
+    if password.is_empty() || !one_line(name) || !one_line(password) || name.len() > 500 || password.len() > 5000 { return }
+    a.tabs[i].offer = .Some(Offer { origin: origin.clone(), user: name, password: password.clone(), until_ns: a.now_ns + OFFER_NS })
+}
+
+pub fn App.answer_offer(mut a: App, tab: u64, reply: Reply) {
+    let .Some(i) = a.at(tab) else { return }
+    let .Some(o) = std.mem.replace(mut a.tabs[i].offer, Option<Offer>.None) else { return }
+    match reply {
+        .Later => {}
+        .Keep => a.errands.push(.Vault { job: .Keep { origin: o.origin.clone(), user: o.user.clone(), password: o.password.clone() } })
+        .Never => {
+            if !a.unkept.contains(o.origin) { a.unkept.push(o.origin.clone()) }
+            a.unsaved = true
+            a.say("O Seiva não vai mais perguntar em ${host_of(o.origin)}")
+        }
+    }
 }

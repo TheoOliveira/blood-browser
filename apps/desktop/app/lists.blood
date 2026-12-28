@@ -334,9 +334,16 @@ priv fn hiding_at(b: [u8], from: u64, line_end: u64) -> Option<Hiding> {
 }
 
 priv fn Hiding.keys(h: Hiding, b: [u8], line: u64, mut into: Vec<u64>) {
-    if h.sites == h.sites_end {
-        // An exception for everywhere undoes nothing in the lists there are.
-        if h.spare { return }
+    // On some sites, unless it only names those it is not for.
+    let some = false
+    let at = h.sites
+    while at < h.sites_end {
+        let end = std.bytes.find_byte(b, at, h.sites_end, ',')
+        if end > at && b[at] != '~' { some = true; into.push(hash_of(if h.spare { SPARED } else { HIDDEN }, b, at, end) << 32 | line) }
+        at = end + 1
+    }
+    if !some {
+        if h.spare { into.push(hash_of(SPARED, b, 0, 0) << 32 | line); return }
         // By the class or id it begins with, unless it is one of several selectors.
         let end = h.from + 1
         while end < h.to && in_name(b[end]) { end += 1 }
@@ -345,13 +352,6 @@ priv fn Hiding.keys(h: Hiding, b: [u8], line: u64, mut into: Vec<u64>) {
         // every page would be held against all of them.
         if !simple && std.bytes.starts_with(b[h.from..h.to], std.bytes.of_str("a[href")) { return }
         into.push((if simple { hash_of(NAMED, b, h.from, end) } else { hash_of(COMMON, b, 0, 0) }) << 32 | line)
-        return
-    }
-    let at = h.sites
-    while at < h.sites_end {
-        let end = std.bytes.find_byte(b, at, h.sites_end, ',')
-        if end > at && b[at] != '~' { into.push(hash_of(if h.spare { SPARED } else { HIDDEN }, b, at, end) << 32 | line) }
-        at = end + 1
     }
 }
 
@@ -370,6 +370,7 @@ priv fn Lists.selectors(l: Lists, key: u64, page: str, spare: bool, mut into: Ve
 priv fn Lists.of_site(l: Lists, seed: u64, page: str, mut into: Vec<str>) {
     let p = std.bytes.of_str(page)
     for i in 0..p.len() { if i == 0 || p[i - 1] == '.' { l.selectors(hash_of(seed, p, i, p.len()), page, seed == SPARED, mut into) } }
+    if seed == SPARED { l.selectors(hash_of(seed, p, 0, 0), page, true, mut into) }
 }
 
 priv fn sheet(all: Vec<str>, spared: Vec<str>) -> str {

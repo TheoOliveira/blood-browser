@@ -1429,6 +1429,10 @@ test "the lists hide what they name, on the sites they name" {
     assert l.hides_named(".item", "https://c.test/") == ".item.sold > p{display:none!important}\n"
     assert !css.contains(".item")
     assert l.hides_named(".adBox", "https://a.test/").is_empty()
+    // A line that only names sites it is not for.
+    let but = rules("~a.test##.one\n##.two\n~a.test#@#.two")
+    assert but.hides_named(".one .two", "https://a.test/") == ".two{display:none!important}\n"
+    assert but.hides_named(".one .two", "https://b.test/") == ".one{display:none!important}\n"
     let a = live()
     a.use_lists(move l)
     let _ = said(mut a)

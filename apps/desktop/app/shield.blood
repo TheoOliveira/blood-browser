@@ -56,6 +56,28 @@ pub fn App.paused(mut a: App, session: str, p: std.json.Value) {
     else { a.ask(.Nothing, 0, session, "Fetch.continueRequest", "{\"requestId\":$id}") }
 }
 
+/// Hides in the page what the lists name. The page tells which classes and ids it has, as they come, and
+/// gets the rules for those. Where the site's own policy refuses a new style element, a sheet made in script does.
+priv const HIDE: str = "((css,more)=>{const K=Symbol.for('seiva.hide');if(window[K])return;const add=t=>{if(!t)return;const s=document.createElement('style');s.textContent=t;(document.head||document.documentElement).appendChild(s);if(!s.sheet){s.remove();const c=new CSSStyleSheet();c.replaceSync(t);document.adoptedStyleSheets=[...document.adoptedStyleSheets,c]}};Object.defineProperty(window,K,{value:add});const A=window[Symbol.for('seiva.ask')];const go=()=>{add(css);if(!more||!A)return;const seen=new Set();let fresh=[],due=0;const send=()=>{due=0;const n=fresh;fresh=[];for(let i=0;i<n.length;i+=500)A.say({k:'names',n:n.slice(i,i+500).join(' ')})};const note=x=>{if(x.length<90&&!seen.has(x)){seen.add(x);fresh.push(x);if(!due)due=setTimeout(send,60)}};const look=e=>{if(e.id&&typeof e.id==='string'&&!/\\s/.test(e.id))note('#'+e.id);for(const c of e.classList)note('.'+c)};const all=e=>{if(e.nodeType!==1)return;look(e);for(const x of e.querySelectorAll('[id],[class]'))look(x)};all(document.documentElement);new MutationObserver(l=>{for(const m of l)if(m.type==='attributes')look(m.target);else for(const n of m.addedNodes)all(n)}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['class','id']})};if(document.documentElement)go();else new MutationObserver((l,o)=>{if(document.documentElement){o.disconnect();go()}}).observe(document,{childList:true})})"
+
+/// A new document is in tab `i`.
+pub fn App.hide_boxes(mut a: App, i: u64) {
+    if !a.shielded(i) || origin_of(a.tabs[i].url).is_empty() { return }
+    let (css, more) = a.lists.hides(a.tabs[i].url)
+    if css.is_empty() && !more { return }
+    let text = quoted(css)
+    a.eval(i, .Nothing, "$HIDE($text,$more)")
+}
+
+/// The page has these classes and ids.
+pub fn App.hide_named(mut a: App, i: u64, names: str) {
+    if !a.shielded(i) { return }
+    let css = a.lists.hides_named(names, a.tabs[i].url)
+    if css.is_empty() { return }
+    let text = quoted(css)
+    a.eval(i, .Nothing, "(f=>{if(f)f($text)})(window[Symbol.for('seiva.hide')])")
+}
+
 /// The lists were read from disk. Pages follow them from their next request on.
 pub fn App.use_lists(mut a: App, move lists: Lists) {
     a.lists = move lists

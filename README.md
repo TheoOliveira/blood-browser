@@ -91,7 +91,8 @@ Só você abre um terminal. Nenhuma página ou link consegue abrir, ler ou escre
   sites com HTTPS (ou no seu próprio computador), nunca dentro de molduras de outros sites.
 - **Bloqueio de anúncios e rastreadores** com as listas EasyList e EasyPrivacy, que você pode desligar em um
   site. O Seiva baixa as listas de `easylist.to` (ou do GitHub) com o `curl` ou o `wget` e as renova a cada quatro dias
-  enquanto o bloqueio está ligado. Elas impedem pedidos; ainda não escondem os espaços vazios que sobram na página.
+  enquanto o bloqueio está ligado. Elas impedem pedidos e escondem os espaços
+  vazios que os anúncios deixam.
 - **Cadeado** quando o site usa HTTPS, **aviso** quando não usa.
 - **Permissões por site.** Localização e notificações só com o seu sim. O ícone ao lado do endereço mostra o que cada site pode e deixa mudar.
 - **Arrastar abas** para reordenar, fixar, favoritar ou levar a outro espaço.

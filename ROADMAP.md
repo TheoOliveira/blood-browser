@@ -34,7 +34,7 @@ quando foi visto funcionando.
 - [x] Importar o histórico do Chrome (e parentes) e do Firefox
 - [x] Bloqueio de anúncios e rastreadores conhecidos, com exceção por site
 - [x] Listas de bloqueio atualizáveis (EasyList e EasyPrivacy)
-- [ ] Esconder os espaços que os anúncios deixam (as regras `##` das listas)
+- [x] Esconder os espaços que os anúncios deixam (as regras `##` das listas, menos as de texto, `#?#`, e as de links soltos)
 - [x] Senhas: guardar e preencher pelo cofre do sistema, no Linux (Secret Service)
 - [x] Senhas: oferecer para guardar ao entrar em um site
 - [ ] Senhas: importar do Chrome e do Firefox, e o Keychain do macOS
@@ -73,4 +73,4 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 ## A seguir
 
 1. Vídeo: testar o YouTube em um computador comum, e os próximos passos do [estudo](apps/desktop/docs/video.md)
-2. Esconder os espaços que os anúncios deixam
+2. Importar senhas do Chrome e do Firefox

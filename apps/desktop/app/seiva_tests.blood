@@ -1622,3 +1622,35 @@ test "entering a site offers to keep the password, once and not where the user s
     a.asked(0, enter)
     assert a.tabs[0].offer is .None
 }
+
+test "the lists hide what they name, on the sites they name" {
+    let l = rules("||ads.test^\n##.adBox\n##.item.sold > p\n###top-ad\n##a[href^=\"https://x.test/\"]\n##[data-ad-x]\nA.test,~b.a.test##.Side > div\na.test#@#.adBox\n@@||calm.test^$$generichide\n@@||free.test^$$document\nc.test##.x{color:red}\nc.test#?#.y:has-text(z)")
+    let (css, more) = l.hides("https://www.a.test/")
+    assert more
+    assert css.contains(".Side > div{display:none!important}")
+    assert css.contains("[data-ad-x]{")
+    assert !css.contains("a[href")
+    assert !l.hides("https://b.a.test/").0.contains("Side")
+    assert !l.hides("https://c.test/").0.contains("color")
+    assert l.hides("https://calm.test/").0.is_empty()
+    assert !l.hides("https://calm.test/").1
+    assert !l.hides("https://free.test/").1
+    assert l.hides_named(".adBox .adbox .other #top-ad", "https://c.test/") == ".adBox{display:none!important}\n#top-ad{display:none!important}\n"
+    assert l.hides_named(".item", "https://c.test/") == ".item.sold > p{display:none!important}\n"
+    assert !css.contains(".item")
+    assert l.hides_named(".adBox", "https://a.test/").is_empty()
+    // A line that only names sites it is not for.
+    let but = rules("~a.test##.one\n##.two\n~a.test#@#.two")
+    assert but.hides_named(".one .two", "https://a.test/") == ".two{display:none!important}\n"
+    assert but.hides_named(".one .two", "https://b.test/") == ".one{display:none!important}\n"
+    let a = live()
+    a.use_lists(move l)
+    let _ = said(mut a)
+    arrived(mut a)
+    assert said(mut a).contains("seiva.hide")
+    a.asked(0, "{\"k\":\"names\",\"n\":\"#top-ad\",\"o\":\"https://a.test\"}")
+    assert said(mut a).contains("#top-ad{display")
+    a.blocking = false
+    arrived(mut a)
+    assert !said(mut a).contains("seiva.hide")
+}

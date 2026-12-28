@@ -131,6 +131,17 @@ pub fn App.end_terminal(mut a: App, all: Vec<Running>, tab: u64) needs { std.sys
     a.shut(tab)
 }
 
+/// The window is being closed. True when it stays, to ask about what still runs in the terminals.
+pub fn App.stays(mut a: App, all: Vec<Running>) -> bool needs { std.sys.Fs } {
+    let busy: Vec<(u64, str)> = []
+    for r in all {
+        // A tab already closed is on its way out.
+        if (a.shells.find_index { s => s.run == r.run }) is .None { continue }
+        if at_work(r.pty.process_id().raw()) is .Some(name) { busy.push((r.tab, name)) }
+    }
+    a.ask_to_leave(busy)
+}
+
 /// The program in front of the shell `pid`, if there is one. Linux only: elsewhere nothing is said.
 priv fn at_work(pid: u32) -> Option<str> needs { std.sys.Fs } {
     let stat = std.sys.Fs.read_text("/proc/$pid/stat") catch { _ => return .None }

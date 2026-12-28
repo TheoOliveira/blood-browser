@@ -1,0 +1,293 @@
+/// Block lists in the format of Adblock Plus, such as EasyList: which requests of a page they refuse.
+/// What a list hides in the page, instead of refusing, is left out.
+namespace seiva
+
+/// The lists as they came, in small letters, and where to look for the rules that may fit an address.
+/// Rules are read again when they are needed: keeping a hundred thousand of them apart would weigh more.
+pub struct Lists {
+    text: Vec<u8> = []
+    /// A hash in the upper half and the place of a rule's line in the lower one, in order.
+    keys: Vec<u64> = []
+    rules: u64 = 0
+}
+
+pub const SCRIPT: u32 = 1
+pub const IMAGE: u32 = 2
+pub const STYLE: u32 = 4
+pub const OBJECT: u32 = 8
+pub const XHR: u32 = 16
+pub const FRAME_IN: u32 = 32
+pub const SOCKET: u32 = 64
+pub const FONT: u32 = 128
+pub const MEDIA: u32 = 256
+pub const PING: u32 = 512
+pub const OTHER: u32 = 1024
+/// The page itself. Only exceptions are asked about it.
+pub const PAGE: u32 = 2048
+/// What a rule that names no kind is about.
+priv const USUAL: u32 = 2047
+
+/// A line taken apart. The places are in the text of the lists.
+@derive(Copy)
+priv struct Filter {
+    allow: bool, kinds: u32
+    /// 1 for requests to other sites only, 2 for the page's own only.
+    party: u64
+    from: u64, to: u64
+    /// `||`: starts at a name of the host. `|`: at the start, and at the end, of the address.
+    host: bool, start: bool, end: bool
+    domains: u64, domains_end: u64
+}
+
+priv struct Query { url: str, host: str, host_at: u64, page: str, third: bool, kind: u32 }
+
+/// The kind of a request, from the protocol's name for it.
+pub fn kind_from(name: str) -> u32 {
+    match name {
+        "Script" => SCRIPT, "Image" => IMAGE, "Stylesheet" => STYLE, "XHR" | "Fetch" | "EventSource" => XHR
+        "Document" => FRAME_IN, "WebSocket" => SOCKET, "Font" => FONT, "Media" => MEDIA, "Ping" => PING, _ => OTHER
+    }
+}
+
+priv fn wordy(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '%' }
+/// What `^` stands for.
+priv fn parts(c: u8) -> bool { !(wordy(c) || c == '_' || c == '-' || c == '.' || c >= 128) }
+
+/// `seed` keeps words, hosts and the pages of rules apart. Never 0, the place of the rules without a key.
+priv fn hash_of(seed: u64, b: [u8], from: u64, to: u64) -> u64 {
+    let h: u64 = 2_166_136_261 ^ seed
+    for i in from..to { h = ((h ^ b[i].to_u64()) * 16_777_619) & 0xffff_ffff }
+    if h == 0 { 1 } else { h }
+}
+priv const WORD: u64 = 1
+priv const HOST: u64 = 2
+priv const DOMAIN: u64 = 3
+
+/// Reads the lists in `text`, one after the other.
+pub fn lists_from(move text: Vec<u8>) -> Lists {
+    for i in 0..text.len() { if text[i] >= 'A' && text[i] <= 'Z' { text[i] += 32 } }
+    let keys: Vec<u64> = []
+    let rules: u64 = 0
+    {
+        let b = text.view_of()
+        // Places are kept in half a number.
+        let size = std.num.min(b.len, 0xffff_ffff)
+        let at: u64 = 0
+        while at < size {
+            let end = std.bytes.find_byte(b, at, size, 10)
+            if filter_at(b, at, end) is .Some(f) {
+                rules += 1
+                keys_of(b, f, at, mut keys)
+            }
+            at = end + 1
+        }
+    }
+    keys.sort()
+    Lists { text, keys, rules }
+}
+
+/// The rule in a line, or nothing when it is a remark, about the page's looks, or of a sort unknown here.
+priv fn filter_at(b: [u8], from: u64, line_end: u64) -> Option<Filter> {
+    let to = line_end
+    while to > from && b[to - 1] <= 32 { to -= 1 }
+    if to == from || b[from] == '!' || b[from] == '[' { return .None }
+    let cut = to
+    for i in from..to {
+        if b[i] == '#' && i + 1 < to && (b[i + 1] == '#' || b[i + 1] == '@' || b[i + 1] == '?' || b[i + 1] == '$') { return .None }
+        if b[i] == '$' { cut = i }
+    }
+    let f = Filter { allow: false, kinds: USUAL, party: 0, from, to, host: false, start: false, end: false, domains: 0, domains_end: 0 }
+    if to - from > 2 && b[from] == '@' && b[from + 1] == '@' { f.allow = true; f.from += 2 }
+    if cut >= f.from && cut + 1 < to && is_options(b, cut + 1, to) {
+        f.to = cut
+        if !f.options(b, cut + 1, to) { return .None }
+    }
+    // A regular expression.
+    if f.to > f.from + 1 && b[f.from] == '/' && b[f.to - 1] == '/' { return .None }
+    if f.to > f.from + 1 && b[f.from] == '|' && b[f.from + 1] == '|' { f.host = true; f.from += 2 }
+    else if f.to > f.from && b[f.from] == '|' { f.start = true; f.from += 1 }
+    if f.to > f.from && b[f.to - 1] == '|' { f.end = true; f.to -= 1 }
+    // It would refuse everything.
+    if f.to == f.from && f.domains == 0 && !f.allow { return .None }
+    .Some(f)
+}
+
+/// Whether what follows a `$` is a list of options, and not more of the address.
+priv fn is_options(b: [u8], from: u64, to: u64) -> bool {
+    for i in from..to {
+        let c = b[i]
+        if !(wordy(c) || c >= 128 || c == '~' || c == ',' || c == '=' || c == '|' || c == '.' || c == '-' || c == '_' || c == '*') { return false }
+    }
+    true
+}
+
+/// False when the rule asks for something that is not done here, so it must not count.
+priv fn Filter.options(mut f: Filter, b: [u8], from: u64, to: u64) -> bool {
+    let only: u32 = 0
+    let but: u32 = 0
+    let named = false
+    let at = from
+    while at < to {
+        let end = std.bytes.find_byte(b, at, to, ',')
+        let no = b[at] == '~'
+        let word = std.text.from_utf8_lossy(b[if no { at + 1 } else { at }..end])
+        if word.starts_with("domain=") || word.starts_with("from=") {
+            f.domains = std.bytes.find_byte(b, at, end, '=') + 1
+            f.domains_end = end
+            if f.domains == end { return false }
+            at = end + 1
+            continue
+        }
+        let kind: u32 = match word {
+            "script" => SCRIPT, "image" => IMAGE, "stylesheet" | "css" => STYLE, "object" => OBJECT
+            "xmlhttprequest" | "xhr" => XHR, "subdocument" | "frame" => FRAME_IN, "websocket" => SOCKET, "font" => FONT
+            "media" => MEDIA, "ping" | "beacon" => PING, "other" => OTHER, "document" | "doc" => PAGE, "all" => USUAL, _ => 0
+        }
+        if kind > 0 { if no { but |= kind } else { only |= kind; named = true } }
+        else if word == "third-party" || word == "3p" { f.party = if no { 2 } else { 1 } }
+        else if word == "first-party" || word == "1p" { f.party = if no { 1 } else { 2 } }
+        // New windows, and what exceptions keep from being hidden: other kinds may still be named.
+        else if word == "popup" || word == "generichide" || word == "elemhide" || word == "specifichide" || word == "ghide" || word == "ehide" || word == "genericblock" { if !no { named = true } }
+        else if word != "important" { return false }
+        at = end + 1
+    }
+    f.kinds = (if named { only } else { USUAL }) & ~but
+    f.kinds != 0
+}
+
+/// Files the rule of the line at `line` under what an address must have for it to fit.
+priv fn keys_of(b: [u8], f: Filter, line: u64, mut into: Vec<u64>) {
+    if f.host {
+        let i = f.from
+        while i < f.to && (wordy(b[i]) || b[i] == '.' || b[i] == '-' || b[i] == '_') { i += 1 }
+        if i > f.from && i < f.to && b[i] != '*' { into.push((hash_of(HOST, b, f.from, i) << 32) | line); return }
+    }
+    // The longest whole word of the pattern.
+    let (best, best_end) = (0u64, 0u64)
+    let i = f.from
+    while i < f.to {
+        if !wordy(b[i]) { i += 1; continue }
+        let from = i
+        while i < f.to && wordy(b[i]) { i += 1 }
+        let left = if from == f.from { f.host || f.start } else { b[from - 1] != '*' }
+        let right = if i == f.to { f.end } else { b[i] != '*' }
+        if left && right && i - from > best_end - best { best = from; best_end = i }
+    }
+    if best_end - best < 3 && f.domains > 0 {
+        let some: Vec<u64> = []
+        let at = f.domains
+        while at < f.domains_end {
+            let end = std.bytes.find_byte(b, at, f.domains_end, '|')
+            if end == at || b[at] == '~' || b[end - 1] == '*' { some.clear(); break }
+            some.push((hash_of(DOMAIN, b, at, end) << 32) | line)
+            at = end + 1
+        }
+        if !some.is_empty() { into.append_move(move some); return }
+    }
+    into.push(if best_end > best { (hash_of(WORD, b, best, best_end) << 32) | line } else { line })
+}
+
+/// Whether the pattern fits the address from `at` on. With `open`, from any place after it too.
+priv fn fits(b: [u8], f: Filter, u: [u8], from: u64, open: bool) -> bool {
+    let (i, j) = (f.from, from)
+    let (star, back, seen) = (open, f.from, from)
+    loop {
+        if i == f.to { if !f.end || j == u.len { return true } }
+        else if b[i] == '*' { star = true; i += 1; back = i; seen = j; continue }
+        else if j < u.len { if b[i] == u[j] || (b[i] == '^' && parts(u[j])) { i += 1; j += 1; continue } }
+        // The end of the address parts too.
+        else if b[i] == '^' && i + 1 == f.to { return true }
+        if !star || seen >= u.len { return false }
+        seen += 1
+        i = back
+        j = seen
+    }
+}
+
+/// `host` is `name` or under it. `google.*` is Google in any country.
+priv fn under(host: str, name: str) -> bool {
+    if name.ends_with(".*") {
+        let stem = name[0..name.len() - 1].clone()
+        return host.starts_with(stem) || host.contains(".$stem")
+    }
+    host == name || host.ends_with(".$name")
+}
+
+/// Whether the rule is about pages of `page`: the longest name that fits decides.
+priv fn about(b: [u8], f: Filter, page: str) -> bool {
+    if f.domains == 0 { return true }
+    let (best, yes, any) = (0u64, false, false)
+    let at = f.domains
+    while at < f.domains_end {
+        let end = std.bytes.find_byte(b, at, f.domains_end, '|')
+        let no = b[at] == '~'
+        let name = std.text.from_utf8_lossy(b[if no { at + 1 } else { at }..end])
+        if !no { any = true }
+        if name.len() > best && under(page, name) { best = name.len(); yes = !no }
+        at = end + 1
+    }
+    if best > 0 { yes } else { !any }
+}
+
+/// The part of a host that one owner has: `a.b.com.br` is of `b.com.br`. A guess good enough to tell sites apart.
+pub fn site_of(host: str) -> str {
+    let names = host.split(".")
+    let n = names.len()
+    if n < 3 || host.contains(":") || (names[n - 1].len() > 0 && names[n - 1].byte(0) >= '0' && names[n - 1].byte(0) <= '9') { return host.clone() }
+    let wide = names[n - 1].len() == 2 && " com co net org gov edu ac gob go or ne jus leg mil blog ".contains(" ${names[n - 2]} ")
+    if wide { "${names[n - 3]}.${names[n - 2]}.${names[n - 1]}" } else { "${names[n - 2]}.${names[n - 1]}" }
+}
+
+/// Goes through the rules filed under `key`. True when one of them is an exception.
+priv fn Lists.look(l: Lists, key: u64, q: Query, mut blocked: bool) -> bool {
+    let (low, high) = (0u64, l.keys.len())
+    while low < high { let m = (low + high) / 2; if l.keys[m] < key << 32 { low = m + 1 } else { high = m } }
+    let b = l.text.view_of()
+    let u = std.bytes.of_str(q.url)
+    while low < l.keys.len() && l.keys[low] >> 32 == key {
+        let at = l.keys[low] & 0xffff_ffff
+        low += 1
+        let .Some(f) = filter_at(b, at, std.bytes.find_byte(b, at, b.len, 10)) else { continue }
+        if f.kinds & q.kind == 0 || (blocked && !f.allow) || (f.party == 1 && !q.third) || (f.party == 2 && q.third) || !about(b, f, q.page) { continue }
+        let fit = false
+        if f.host {
+            // At the start of the host, or after one of its dots.
+            for i in q.host_at..q.host_at + q.host.len() { if (i == q.host_at || u[i - 1] == '.') && fits(b, f, u, i, false) { fit = true; break } }
+        } else { fit = fits(b, f, u, 0, !f.start) }
+        if fit { if f.allow { return true }; blocked = true }
+    }
+    false
+}
+
+/// What the lists say of `url`, asked for by a page of `page`: whether a rule refuses it, and whether one spares it.
+priv fn Lists.judge(l: Lists, url: str, page: str, kind: u32) -> (bool, bool) {
+    let low = lower(url)
+    let at = low.find("://") catch { _ => return (false, false) }
+    let host_at = at + 3
+    let u = std.bytes.of_str(low)
+    let end = host_at
+    while end < u.len() && u[end] != '/' && u[end] != ':' && u[end] != '?' && u[end] != '#' { end += 1 }
+    let host = std.text.from_utf8_lossy(u[host_at..end])
+    let mine = lower(page)
+    let q = Query { url: low.clone(), host: host.clone(), host_at, page: mine.clone(), third: site_of(host) != site_of(mine), kind }
+    let blocked = false
+    if l.look(0, q, mut blocked) { return (false, true) }
+    for i in host_at..end { if (i == host_at || u[i - 1] == '.') && l.look(hash_of(HOST, u, i, end), q, mut blocked) { return (false, true) } }
+    let m = std.bytes.of_str(mine)
+    for i in 0..m.len() { if (i == 0 || m[i - 1] == '.') && l.look(hash_of(DOMAIN, m, i, m.len()), q, mut blocked) { return (false, true) } }
+    let i: u64 = 0
+    while i < u.len() {
+        if !wordy(u[i]) { i += 1; continue }
+        let from = i
+        while i < u.len() && wordy(u[i]) { i += 1 }
+        if l.look(hash_of(WORD, u, from, i), q, mut blocked) { return (false, true) }
+    }
+    (blocked, false)
+}
+
+/// Whether a page at `page` must not get `url`.
+pub fn Lists.refuses(l: Lists, url: str, page: str, kind: u32) -> bool {
+    if l.rules == 0 { return false }
+    let host = host_of(page).split(":")[0].clone()
+    l.judge(url, host, kind).0 && !l.judge(page, host, PAGE).1
+}

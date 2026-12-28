@@ -1,5 +1,6 @@
-/// Blocks requests to well-known advertising and tracking hosts. The list is short on purpose: hosts
-/// that do nothing else, so that pages keep working.
+/// Blocks requests to advertising and tracking hosts. A short list of them is always here: hosts that do
+/// nothing else, so that pages keep working. The engine itself refuses those. The long lists, which are
+/// fetched and change, are asked request by request.
 namespace seiva
 
 priv const HOSTS: str = "doubleclick.net googlesyndication.com googleadservices.com google-analytics.com googletagservices.com adservice.google.com app-measurement.com connect.facebook.net amazon-adsystem.com adnxs.com adsrvr.org adsymptotic.com adform.net adroll.com advertising.com casalemedia.com criteo.com criteo.net demdex.net everesttech.net exelator.com krxd.net mathtag.com mookie1.com moatads.com omtrdc.net openx.net outbrain.com pubmatic.com quantserve.com quantcount.com rlcdn.com rubiconproject.com scorecardresearch.com sharethrough.com smartadserver.com spotxchange.com taboola.com tapad.com teads.tv tremorhub.com tribalfusion.com turn.com undertone.com yieldmo.com zedo.com 3lift.com 33across.com bidswitch.net bluekai.com contextweb.com eyeota.net gumgum.com id5-sync.com indexww.com lijit.com media.net navdmp.com nr-data.net onetag-sys.com parsely.com permutive.com seedtag.com sonobi.com bat.bing.com clarity.ms hotjar.com fullstory.com mouseflow.com crazyegg.com mixpanel.com amplitude.com segment.io chartbeat.com chartbeat.net analytics.tiktok.com ads-twitter.com analytics.twitter.com snap.licdn.com px.ads.linkedin.com tr.snapchat.com ct.pinterest.com popads.net propellerads.com adsterra.com exoclick.com juicyads.com mgid.com revcontent.com"
@@ -18,6 +19,11 @@ pub fn is_blocked(url: str) -> bool {
 pub fn App.shield(mut a: App, i: u64) {
     if !(a.tabs[i].life is .Live) { return }
     let want = a.shielded(i)
+    let ask = want && a.lists.rules > 0
+    if a.tabs[i].asking != ask {
+        a.tabs[i].asking = ask
+        a.tell(i, .Nothing, if ask { "Fetch.enable" } else { "Fetch.disable" }, if ask { "{\"patterns\":[{\"urlPattern\":\"http*\"}]}" } else { "{}" })
+    }
     if a.tabs[i].shield == want { return }
     a.tabs[i].shield = want
     let list = ""
@@ -25,6 +31,64 @@ pub fn App.shield(mut a: App, i: u64) {
         for h in HOSTS.split(" ") { list = "$list${if list.is_empty() { "" } else { "," }}\"*://*.$h/*\",\"*://$h/*\"" }
     }
     a.tell(i, .Nothing, "Network.setBlockedURLs", "{\"urls\":[$list]}")
+}
+
+/// Whether the page of tab `i` must not get `url`.
+pub fn App.refuses(a: App, i: u64, url: str, kind: u32) -> bool {
+    a.shielded(i) && (is_blocked(url) || a.lists.refuses(url, a.tabs[i].url, kind))
+}
+
+/// A request waits for an answer. It must get one, or the page waits forever.
+pub fn App.paused(mut a: App, session: str, p: std.json.Value) {
+    a.judged_ns = a.now_ns
+    let id = quoted(field(p, "requestId"))
+    let url = match p.get_view("request") { .Some(r) => field(r, "url"), .None => "" }
+    let kind = field(p, "resourceType")
+    let no = match (a.tabs.find_index { t => t.session == session }) {
+        // The page itself is the user's choice.
+        .Some(i) => !(kind == "Document" && field(p, "frameId") == a.tabs[i].target) && a.refuses(i, url, kind_from(kind))
+        .None => false
+    }
+    if no { a.ask(.Nothing, 0, session, "Fetch.failRequest", "{\"requestId\":$id,\"errorReason\":\"BlockedByClient\"}") }
+    else { a.ask(.Nothing, 0, session, "Fetch.continueRequest", "{\"requestId\":$id}") }
+}
+
+/// The lists were read from disk. Pages follow them from their next request on.
+pub fn App.use_lists(mut a: App, move lists: Lists) {
+    a.lists = move lists
+    for i in 0..a.tabs.len() { a.shield(i) }
+}
+
+/// How long lists last, and how long to wait after failing to get them.
+priv const LISTS_LAST: u64 = 4 * 86_400
+priv const LISTS_RETRY: u64 = 3600
+
+/// Asks for new lists when the ones here are old. `now` is the time of day in seconds.
+pub fn App.renew_lists(mut a: App, now: u64) {
+    if !a.blocking || a.renewing || now < a.lists_tried + LISTS_RETRY || (a.lists.rules > 0 && now < a.lists_at + LISTS_LAST && a.lists_at <= now) { return }
+    a.lists_tried = now
+    a.renewing = true
+    a.errands.push(.FetchLists)
+}
+
+/// The user asks for them.
+pub fn App.want_lists(mut a: App) {
+    a.lists_asked = true
+    if a.renewing { return }
+    a.renewing = true
+    a.errands.push(.FetchLists)
+    a.say("Baixando as listas de bloqueio…")
+}
+
+/// The fetching ended. `lists` has no rules when nothing came.
+pub fn App.lists_came(mut a: App, move lists: Lists, now: u64) {
+    a.renewing = false
+    let asked = std.mem.replace(mut a.lists_asked, false)
+    if lists.rules == 0 { if asked { a.say("Não deu para baixar as listas de bloqueio") }; return }
+    a.lists_at = now
+    a.unsaved = true
+    a.use_lists(move lists)
+    if asked { a.say("Listas de bloqueio atualizadas: ${a.lists.rules} regras") }
 }
 
 /// Lets the focused page's site show its advertising, or stops it again.

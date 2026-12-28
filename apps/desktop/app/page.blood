@@ -167,6 +167,7 @@ pub fn App.pick_item(mut a: App, at: u64) {
         .Shelve { tab, shelf } => { let (t, s) = (tab, shelf); a.shelve(t, s) }
         .Close { tab } => { let t = tab; a.close(t) }
         .Rule { name } => a.turn_rule(name)
+        .Take { tab, origin, user } => { let t = tab; a.take(t, origin, user) }
         .File { tab, folder } => { let (t, f) = (tab, folder); a.file(t, f) }
         .NewFolder { tab } => { let t = tab; a.new_folder(t) }
         .NameFolder { folder } => a.naming = folder

@@ -9,6 +9,8 @@ pub enum Vault {
     Names { tab: u64, origin: str }
     Take { tab: u64, origin: str, user: str }
     Keep { origin: str, user: str, password: str }
+    /// Many at once. What the vault has already stays as it is.
+    Bring { all: Vec<Given> }
 }
 
 /// The fields of a page: `k` is the one for the password, and `n` the one for the name before it.
@@ -96,12 +98,100 @@ priv fn one_line(s: str) -> bool {
     true
 }
 
+/// What the vault did with the passwords of a file: how many it kept, and how many it had.
+pub fn App.vault_brought(mut a: App, text: str, ok: bool) {
+    let parts = text.trim().split(" ")
+    let new = std.num.parse_u64(parts[0]) catch { _ => 0 }
+    let had = if parts.len() > 1 { std.num.parse_u64(parts[1]) catch { _ => 0 } } else { 0 }
+    let what = if new == 0 { "Nenhuma senha nova" } else if new == 1 { "1 senha importada" } else { "$new senhas importadas" }
+    if !ok { a.say("$what. O cofre do sistema parou no meio"); return }
+    let rest = if had == 0 { "" } else if had == 1 { " (1 já estava no cofre)" } else { " ($had já estavam no cofre)" }
+    a.say("$what$rest. Apague o arquivo: ele mostra as senhas a quem o abrir")
+}
+
+/// The user chose a file of passwords that another browser wrote.
+pub fn App.bring_keys(mut a: App, text: str) {
+    let all = keys_in(text)
+    if all.is_empty() { a.say("Não achei senhas neste arquivo"); return }
+    a.say(if all.len() == 1 { "Importando 1 senha…" } else { "Importando ${all.len()} senhas…" })
+    a.errands.push(.Vault { job: .Bring { all: move all } })
+}
+
+/// The passwords in the CSV that Chrome, Firefox and Safari write. The first line names the columns.
+/// Only those Seiva would fill: not of apps, of open connections, or that the browser itself asks for.
+pub fn keys_in(text: str) -> Vec<Given> {
+    let all: Vec<Given> = []
+    let known = std.Set<str>.new()
+    let rows = rows_in(text)
+    if rows.is_empty() { return all }
+    let names = [lower(n.trim()) for n in rows[0]]
+    let (url, user, password, realm) = (column(names, "url"), column(names, "username"), column(names, "password"), column(names, "httprealm"))
+    if url == NOWHERE || password == NOWHERE { return all }
+    for k in 1..rows.len() {
+        let r: view Vec<str> = rows[k]
+        let (origin, name, secret) = (origin_of(cell(r, url)), cell(r, user).trim(), cell(r, password))
+        if origin.is_empty() || is_exposed(cell(r, url)) || !cell(r, realm).is_empty() || secret.is_empty() || !one_line(name) || !one_line(secret) || name.len() > 500 || secret.len() > 5000 { continue }
+        if known.insert("$origin $name") { all.push(Given { origin, user: name, password: secret }) }
+    }
+    all
+}
+
+priv const NOWHERE: u64 = 0xffff_ffff
+
+priv fn column(names: Vec<str>, name: str) -> u64 { names.find_index { n => n == name } ?? NOWHERE }
+
+priv fn cell(r: Vec<str>, at: u64) -> str { if at < r.len() { r[at].clone() } else { "" } }
+
+priv fn rows_in(text: str) -> Vec<Vec<str>> {
+    let b = std.bytes.of_str(text)
+    let rows: Vec<Vec<str>> = []
+    let row: Vec<str> = []
+    let word: Vec<u8> = []
+    let quoted_now = false
+    // Some write a mark of the encoding first.
+    let i: u64 = if b.len() >= 3 && b[0] == 0xef && b[1] == 0xbb && b[2] == 0xbf { 3 } else { 0 }
+    while i < b.len() {
+        let c = b[i]
+        i += 1
+        if quoted_now {
+            if c != '"' { word.push(c) }
+            else if i < b.len() && b[i] == '"' { word.push(c); i += 1 }
+            else { quoted_now = false }
+        }
+        else if c == '"' { quoted_now = true }
+        else if c == ',' || c == 10 {
+            row.push(std.text.from_utf8_lossy(word.view_of()))
+            word.clear()
+            if c == 10 { rows.push(std.mem.replace(mut row, [])) }
+        }
+        else if c != 13 { word.push(c) }
+    }
+    if !row.is_empty() || word.len() > 0 { row.push(std.text.from_utf8_lossy(word.view_of())); rows.push(move row) }
+    rows
+}
+
+priv fn label_of(origin: str, user: str) -> str { "Seiva: ${host_of(origin)}${if user.is_empty() { "" } else { " ($user)" }}" }
+
+/// What the vault's helper reads from its input: the password, or four lines for each of many.
+pub fn Vault.input(j: Vault) -> str {
+    match j {
+        .Keep { password, .. } => password.clone()
+        .Bring { all } => {
+            let out = std.bytes.Bytes.new()
+            for g in all { for l in [g.origin.clone(), g.user.clone(), label_of(g.origin, g.user), g.password.clone()] { out.push_str(l); out.push_str("\n") } }
+            std.text.from_utf8_lossy(out.view_of())
+        }
+        _ => ""
+    }
+}
+
 /// How `secret-tool` is asked. What it is to keep goes through its input, where no other program sees it.
 pub fn Vault.args(j: Vault) -> Vec<str> {
     match j {
         .Names { origin, .. } => ["search", "--all", "--unlock", "application", "seiva", "origin", origin.clone()]
         .Take { origin, user, .. } => ["lookup", "application", "seiva", "origin", origin.clone(), "username", user.clone()]
-        .Keep { origin, user, .. } => ["store", "--label=Seiva: ${host_of(origin)}${if user.is_empty() { "" } else { " ($user)" }}", "application", "seiva", "origin", origin.clone(), "username", user.clone()]
+        .Keep { origin, user, .. } => ["store", "--label=${label_of(origin, user)}", "application", "seiva", "origin", origin.clone(), "username", user.clone()]
+        .Bring { .. } => []
     }
 }
 

@@ -89,6 +89,7 @@ Só você abre um terminal. Nenhuma página ou link consegue abrir, ler ou escre
   você entra em um site, o Seiva pergunta se deve guardar a senha; "Nunca aqui" faz com que não pergunte mais nele.
   Depois, `Ctrl+Shift+L` a preenche. "Guardar a senha digitada", no menu do endereço, guarda sem esperar a pergunta. Só em
   sites com HTTPS (ou no seu próprio computador), nunca dentro de molduras de outros sites.
+  "Importar senhas de um arquivo CSV", na barra de comandos, traz as que o Chrome, o Firefox e outros exportam.
 - **Bloqueio de anúncios e rastreadores** com as listas EasyList e EasyPrivacy, que você pode desligar em um
   site. O Seiva baixa as listas de `easylist.to` (ou do GitHub) com o `curl` ou o `wget` e as renova a cada quatro dias
   enquanto o bloqueio está ligado. Elas impedem pedidos e escondem os espaços
@@ -192,7 +193,7 @@ O Seiva é jovem. Melhor saber antes de instalar:
 - **Áudio e vídeo não tocam.**
 - **Aplicativos web pesados ficam lentos**, e alguns sites aparecem errados.
 - **Sites que verificam robôs** podem barrar o Seiva.
-- **Não há extensões nem gerenciador de senhas.**
+- **Não há extensões.** As senhas ficam no cofre do sistema, sem uma tela própria para ver e editar.
 - **Só foi testado em Linux com X11.** Wayland, macOS e Windows ainda não.
 
 O que vem pela frente, e em que ordem, está no [ROADMAP](ROADMAP.md). O que o motor suporta, em detalhe, está em [docs/SUPPORT.md](docs/SUPPORT.md) (em inglês).

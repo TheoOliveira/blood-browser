@@ -1,0 +1,139 @@
+name: Pacotes do Seiva
+# Compila o Seiva e faz os pacotes prontos: .tar.gz e AppImage para Linux (x64 e arm64) e .dmg para macOS.
+#
+# À mão (Actions > Pacotes do Seiva > Run workflow), os pacotes ficam 30 dias na página da execução.
+# Com uma tag seiva-v1.2.3, viram também o rascunho de uma versão, que só aparece para os outros quando alguém o publica.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['seiva-v*']
+    branches: [claude/project-thread-uo50id] # TEMPORÁRIO
+
+permissions:
+  contents: read
+
+jobs:
+  pacotes:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - system: macos-arm64
+            runner: macos-15
+          - system: linux-x64
+            runner: ubuntu-24.04
+          - system: linux-arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      SYSTEM: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Versão
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/seiva-v* ]]; then version=${GITHUB_REF#refs/tags/seiva-v}; else version=0.0.0-${GITHUB_SHA:0:7}; fi
+          echo "VERSION=$version" >>"$GITHUB_ENV"
+          echo "$HOME/.blood/bin" >>"$GITHUB_PATH"
+      - name: Memória para o compilador
+        if: runner.os == 'Linux'
+        run: packaging/ci/provision-compiler-memory.sh
+      - name: Ferramentas
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq clang-19 lld-19 binutils squashfs-tools unzip desktop-file-utils \
+              xvfb xdotool imagemagick mesa-vulkan-drivers fonts-liberation libwayland-client0 libharfbuzz0b libfontconfig1 libfreetype6 >/dev/null
+            apps/desktop/build.sh deps
+            apps/desktop/pack/sysroot.sh "${SYSTEM#linux-}" "$RUNNER_TEMP/sysroot"
+            {
+              echo "BLOOD_SYSROOT=$RUNNER_TEMP/sysroot"
+              echo "SEIVA_SYSROOT=$RUNNER_TEMP/sysroot"
+              echo GLIBC_CLANG=clang-19
+            } >>"$GITHUB_ENV"
+          fi
+          ./install.sh toolchain
+      - name: Janela
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then export BLOOD_CC="$PWD/apps/desktop/pack/clang"; fi
+          packaging/ci/contain.sh apps/desktop/build.sh build
+      - name: Motor
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then export BLOOD_CC="$PWD/packaging/glibc/clang"; fi
+          packaging/ci/contain.sh ./install.sh build --prefix "$RUNNER_TEMP/motor"
+      - name: Pacotes
+        shell: bash
+        run: |
+          engine=$RUNNER_TEMP/motor/bin/blood-browser window=apps/desktop/out/seiva
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            apps/desktop/pack/linux.sh "${SYSTEM#linux-}" "$VERSION" "$engine" "$window" "$SEIVA_SYSROOT" "$RUNNER_TEMP/pacotes"
+          else
+            apps/desktop/pack/macos.sh "$VERSION" "$engine" "$window" "$RUNNER_TEMP/pacotes"
+          fi
+      - name: Os pacotes abrem (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/aberto" "$RUNNER_TEMP/fotos"
+          tar -xzf "$RUNNER_TEMP"/pacotes/*.tar.gz -C "$RUNNER_TEMP/aberto" --strip-components 1
+          apps/desktop/pack/abre.sh "$RUNNER_TEMP/aberto/bin/seiva" "$RUNNER_TEMP/fotos/tar.png"
+          # Os runners não têm FUSE: o AppImage se extrai em vez de se montar.
+          APPIMAGE_EXTRACT_AND_RUN=1 apps/desktop/pack/abre.sh "$RUNNER_TEMP"/pacotes/*.AppImage "$RUNNER_TEMP/fotos/appimage.png"
+      - name: O pacote abre (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/fotos"
+          hdiutil attach -quiet -mountpoint "$RUNNER_TEMP/dmg" "$RUNNER_TEMP"/pacotes/*.dmg
+          cp -R "$RUNNER_TEMP/dmg/Seiva.app" "$RUNNER_TEMP/"
+          export SEIVA_DATA="$RUNNER_TEMP/dados"
+          "$RUNNER_TEMP/Seiva.app/Contents/MacOS/seiva" 'https://example.com' >"$RUNNER_TEMP/fotos/saida.txt" 2>&1 &
+          pid=$!
+          sleep 25
+          screencapture -x "$RUNNER_TEMP/fotos/macos.png" || true
+          ps -axo pid,ppid,rss,command | grep -E '[s]eiva|[b]lood-browser' | tee "$RUNNER_TEMP/fotos/processos.txt"
+          cat "$RUNNER_TEMP/fotos/saida.txt"
+          kill -0 "$pid"
+          grep -q blood-browser "$RUNNER_TEMP/fotos/processos.txt"
+          kill "$pid"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: fotos-${{ matrix.system }}
+          path: ${{ runner.temp }}/fotos/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: seiva-${{ matrix.system }}
+          path: ${{ runner.temp }}/pacotes/
+          retention-days: 30
+
+  rascunho:
+    if: startsWith(github.ref, 'refs/tags/seiva-v')
+    needs: pacotes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: seiva-*
+          merge-multiple: true
+          path: pacotes
+      - name: Rascunho da versão
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd pacotes
+          sha256sum -- * >SHA256SUMS
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Seiva ${TAG#seiva-v}" --generate-notes -- *

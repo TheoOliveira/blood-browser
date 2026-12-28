@@ -1,0 +1,16 @@
+Seiva para Linux
+
+Para usar sem instalar:    bin/seiva
+Para instalar:             ./instalar.sh
+Para remover depois:       ./instalar.sh --remover
+
+Precisa de um sistema com glibc 2.35 ou mais nova (Ubuntu 22.04, Debian 12, Fedora 36 e mais novos)
+e de um driver Vulkan, que os sistemas com ambiente gráfico quase sempre já têm. No Ubuntu e no Debian
+ele está no pacote mesa-vulkan-drivers.
+
+Opcionais: ffmpeg, para vídeos; zenity ou kdialog, para escolher arquivos; secret-tool (pacote
+libsecret-tools), para guardar senhas.
+
+O Seiva é jovem, e o motor dele nunca passou por uma auditoria de segurança. Não o use para banco.
+
+https://github.com/TheoOliveira/blood-browser

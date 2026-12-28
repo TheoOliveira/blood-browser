@@ -12,8 +12,7 @@ cd "$(dirname "$0")"
 
 blood_repo=https://github.com/anomalyco/blood.git
 blood_commit=37743b769c9addf5c6ed0357caede6d6e8979992 # o mesmo de ../../package.lock (v0.0.21)
-wgpu_url=https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.0.0/wgpu-linux-x86_64-release.zip
-wgpu_sha=cf614af80f23c6364a13f6569e7ae4ca7367ebf6062e3d3d6e80e205264636b4
+wgpu_url=https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.0.0
 
 action=build prefix=${PREFIX:-"$HOME/.local"}
 while test $# -gt 0; do
@@ -29,10 +28,14 @@ work=
 trap 'test -z "$work" || rm -rf "$work"' EXIT
 
 deps() {
-    test "$(uname -sm)" = "Linux x86_64" || { echo "deps só conhece Linux x86-64; instale o wgpu-native v29 à mão" >&2; exit 1; }
+    case $(uname -sm) in
+        "Linux x86_64") wgpu=wgpu-linux-x86_64-release.zip sha=cf614af80f23c6364a13f6569e7ae4ca7367ebf6062e3d3d6e80e205264636b4 ;;
+        "Linux aarch64") wgpu=wgpu-linux-aarch64-release.zip sha=d763c855a15ab77d43638769514e4cb24b2ab025928160ffbd8b791b1d5a083f ;;
+        *) echo "deps só conhece Linux; no macOS ele não é preciso" >&2; exit 1 ;;
+    esac
     work=$(mktemp -d)
-    curl -fsSL "$wgpu_url" -o "$work/w.zip"
-    echo "$wgpu_sha  $work/w.zip" | sha256sum -c - >/dev/null
+    curl -fsSL "$wgpu_url/$wgpu" -o "$work/w.zip"
+    echo "$sha  $work/w.zip" | sha256sum -c - >/dev/null
     (cd "$work" && unzip -q w.zip)
     as=; test -w /usr/local/lib || as=sudo
     $as mkdir -p /usr/local/include/webgpu
@@ -93,16 +96,7 @@ case $action in
             install -m 644 assets/seiva.svg "$prefix/share/icons/hicolor/scalable/apps/seiva.svg"
             icon=seiva
         fi
-        cat >"$prefix/share/applications/seiva.desktop" <<D
-[Desktop Entry]
-Type=Application
-Name=Seiva
-Comment=Navegador leve com barra lateral
-Exec="$prefix/bin/seiva" %U
-Icon=$icon
-Categories=Network;WebBrowser;
-MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
-D
+        sed "s|^Exec=.*|Exec=\"$prefix/bin/seiva\" %U|; s|^Icon=.*|Icon=$icon|" assets/seiva.desktop >"$prefix/share/applications/seiva.desktop"
         echo "instalado: $prefix/bin/seiva"
         command -v blood-browser >/dev/null || test -x "$prefix/bin/blood-browser" || echo "falta o motor: rode ./install.sh na raiz do repositório"
         ;;

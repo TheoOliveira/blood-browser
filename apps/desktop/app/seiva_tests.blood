@@ -1468,3 +1468,51 @@ test "passwords come from the file of another browser" {
     a.vault_brought("0 0\n", false)
     assert a.toast.contains("parou no meio")
 }
+
+test "a whole folder is dragged among the others and to another space" {
+    let a = three()
+    let (one, two, three) = (a.tabs[0].id, a.tabs[1].id, a.tabs[2].id)
+    a.new_folder(one)
+    a.new_folder(two)
+    a.named_folder()
+    let (f, g) = (a.folders[0].id, a.folders[1].id)
+    let l = Layout { line: Area { x: 10.0, y: 290.0, w: 224.0, h: 13.0 }, fresh: row_at(305.0) }
+    l.folders = [Slot { tab: 0, shelf: .Pinned, folder: f, r: row_at(140.0) }, Slot { tab: 0, shelf: .Pinned, folder: g, r: row_at(212.0) }]
+    l.slots = [Slot { tab: one, shelf: .Pinned, folder: f, r: row_at(176.0) }, Slot { tab: two, shelf: .Pinned, folder: g, r: row_at(248.0) }]
+    l.spaces = [Area { x: 90.0, y: 700.0, w: 20.0, h: 24.0 }, Area { x: 114.0, y: 700.0, w: 20.0, h: 24.0 }]
+    assert l.find_folder(50.0, 150.0).0 == Spot.Folders { near: f }
+    assert l.find_folder(50.0, 180.0).0 == Spot.Folders { near: g }
+    assert l.find_folder(50.0, 270.0).0 == Spot.Folders { near: 0 }
+    assert l.find_folder(50.0, 400.0).0 == Spot.Nowhere
+    // Without moving it is a click.
+    a.dragged(0, .Start, 50.0, 150.0, f)
+    a.dragged(0, .End, 50.0, 150.0, f)
+    assert !a.folders[0].open
+    a.fold(f)
+    a.dragged(0, .Start, 50.0, 150.0, f)
+    a.dragged(0, .Move, 50.0, 270.0, f)
+    a.aim(l)
+    a.dragged(0, .End, 50.0, 270.0, f)
+    assert [x.id for x in a.folders] == [g, f]
+    assert a.order() == [two, one, three]
+    a.add_space()
+    a.go_space(0)
+    a.select(three)
+    a.dragged(0, .Start, 50.0, 150.0, g)
+    a.dragged(0, .Move, 120.0, 710.0, g)
+    a.aim(l)
+    a.dragged(0, .End, 120.0, 710.0, g)
+    assert a.space == 0
+    assert a.order() == [one, three]
+    a.go_space(1)
+    assert a.order() == [two]
+    // The tab in front takes the user along.
+    a.go_space(0)
+    a.select(one)
+    a.send_folder(f, 1)
+    assert a.space == 1
+    assert a.current() == a.at(one)
+    assert a.order() == [two, one]
+}
+
+priv fn row_at(y: f32) -> Area { Area { x: 10.0, y, w: 224.0, h: 34.0 } }

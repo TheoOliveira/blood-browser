@@ -45,6 +45,34 @@ pub fn App.end_names(mut a: App) {
     if a.naming != 0 { a.named_folder() }
 }
 
+/// Moves a folder above the folder `near`, or below the others when that is 0.
+pub fn App.put_folder(mut a: App, folder: u64, near: u64) {
+    if folder == near { return }
+    let .Some(i) = a.folders.find_index { f => f.id == folder } else { return }
+    let f = a.folders.remove(i) catch { std.NotFound {} => return }
+    let to = (a.folders.find_index { x => x.id == near }) ?? a.folders.len()
+    a.folders.insert(to, move f) catch { std.NotFound {} => return }
+    a.unsaved = true
+}
+
+/// Moves a folder and its tabs to another space, going along if one of them is in front.
+pub fn App.send_folder(mut a: App, folder: u64, space: u64) {
+    let .Some(i) = a.folders.find_index { f => f.id == folder } else { return }
+    if space >= a.spaces.len() || space == a.space { return }
+    a.end_names()
+    let front = match a.current() { .Some(k) => if a.tabs[k].folder == folder { a.tabs[k].id } else { 0 }, .None => 0 }
+    a.folders[i].space = space
+    let ids = [t.id for t in a.tabs if t.folder == folder]
+    for id in ids {
+        if a.at(id) is .Some(k) { a.tabs[k].space = space }
+        a.leave_spaces(id, space)
+    }
+    // Below the ones already there.
+    a.put_folder(folder, 0)
+    a.unsaved = true
+    if front != 0 { a.select(front) } else { a.say("Pasta movida para ${a.spaces[space].name}") }
+}
+
 /// Undoes a folder. Its tabs stay pinned where they are.
 pub fn App.drop_folder(mut a: App, folder: u64) {
     for t in mut a.tabs { if t.folder == folder { t.folder = 0 } }

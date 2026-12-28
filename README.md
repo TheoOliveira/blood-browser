@@ -96,7 +96,7 @@ Só você abre um terminal. Nenhuma página ou link consegue abrir, ler ou escre
   vazios que os anúncios deixam.
 - **Cadeado** quando o site usa HTTPS, **aviso** quando não usa.
 - **Permissões por site.** Localização e notificações só com o seu sim. O ícone ao lado do endereço mostra o que cada site pode e deixa mudar.
-- **Arrastar abas** para reordenar, fixar, favoritar ou levar a outro espaço.
+- **Arrastar abas** para reordenar, fixar, favoritar ou levar a outro espaço. As pastas vão inteiras, com as abas dentro.
 - **Pastas** para as abas fixadas: botão direito em uma aba, ou `>` e "nova pasta".
 - **Largura da barra** ao seu gosto: arraste a borda dela.
 - **Certificado do site** no cadeado do endereço.

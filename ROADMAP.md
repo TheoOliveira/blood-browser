@@ -26,7 +26,7 @@ quando foi visto funcionando.
 - [x] Escolher arquivos para enviar em formulários (com `zenity` ou `kdialog`)
 - [x] Arrastar abas: reordenar, fixar, favoritar e levar para outro espaço
 - [x] Pastas de abas; largura da barra ajustável
-- [ ] Pastas: arrastar a pasta inteira, para outra posição ou outro espaço
+- [x] Pastas: arrastar a pasta inteira, para outra posição ou outro espaço
 - [x] Abas de terminal, com o shell do computador
 - [ ] Terminal: imagens, emojis e escrita chinesa, que a letra da janela ainda não tem; perguntar antes de sair do
       Seiva com algo rodando

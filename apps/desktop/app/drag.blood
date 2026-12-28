@@ -1,9 +1,9 @@
-/// Dragging tabs in the sidebar: where one would land, and putting it there.
+/// Dragging tabs and folders in the sidebar: where one would land, and putting it there.
 namespace seiva
 
-/// A tab under the pointer's button. It only moves once the pointer has gone some way: before that it is a click.
+/// A tab, or a folder with `tab` 0, under the pointer's button. It only moves once the pointer has gone some way: before that it is a click.
 @derive(Copy)
-pub struct Drag { tab: u64, from_x: f32, from_y: f32, x: f32, y: f32, moving: bool = false, spot: Spot = .Nowhere, mark: Area = Area {}, zone: Area = Area {} }
+pub struct Drag { tab: u64, from_x: f32, from_y: f32, x: f32, y: f32, moving: bool = false, spot: Spot = .Nowhere, mark: Area = Area {}, zone: Area = Area {}, folder: u64 = 0 }
 
 @derive(Copy, Eq, Show)
 pub enum Spot {
@@ -12,6 +12,8 @@ pub enum Spot {
     Shelf { shelf: Shelf, near: u64, after: bool, folder: u64 = 0 }
     Folder { id: u64 }
     Space { at: u64 }
+    /// For a folder: above the folder `near`, or below them all when that is 0.
+    Folders { near: u64 }
 }
 
 @derive(Copy)
@@ -37,11 +39,11 @@ priv const SLOP: f32 = 5.0
 
 pub fn App.dragging(a: App) -> bool { match a.drag { .Some(d) => d.moving, .None => false } }
 
-/// The pointer did something with a tab under its button.
-pub fn App.dragged(mut a: App, tab: u64, kind: ui.DragKind, x: f32, y: f32) {
-    if kind is .Start { a.drag = .Some(Drag { tab, from_x: x, from_y: y, x, y }); return }
+/// The pointer did something with a tab or a folder under its button.
+pub fn App.dragged(mut a: App, tab: u64, kind: ui.DragKind, x: f32, y: f32, folder: u64 = 0) {
+    if kind is .Start { a.drag = .Some(Drag { tab, folder, from_x: x, from_y: y, x, y }); return }
     let .Some(d) = a.drag else { return }
-    if d.tab != tab { return }
+    if d.tab != tab || d.folder != folder { return }
     match kind {
         .Start => {}
         .Move => {
@@ -51,12 +53,13 @@ pub fn App.dragged(mut a: App, tab: u64, kind: ui.DragKind, x: f32, y: f32) {
         .Cancel => a.drag = .None
         .End => {
             a.drag = .None
-            if !d.moving { a.select(tab); return }
+            if !d.moving { if folder != 0 { a.fold(folder) } else { a.select(tab) }; return }
             match d.spot {
                 .Nowhere => {}
                 .Shelf { shelf, near, after, folder } => a.put(tab, shelf, near, after, folder)
                 .Folder { id } => a.file(tab, id)
-                .Space { at } => a.send_to(tab, at)
+                .Space { at } => if folder != 0 { a.send_folder(folder, at) } else { a.send_to(tab, at) }
+                .Folders { near } => a.put_folder(folder, near)
             }
         }
     }
@@ -66,10 +69,17 @@ pub fn App.dragged(mut a: App, tab: u64, kind: ui.DragKind, x: f32, y: f32) {
 pub fn App.aim(mut a: App, l: Layout) {
     let .Some(d) = a.drag else { return }
     if !d.moving { return }
+    if d.folder != 0 {
+        if (a.folders.find_index { f => f.id == d.folder }) is .None { a.drag = .None; return }
+        let (spot, mark) = l.find_folder(d.x, d.y)
+        let here = Spot.Space { at: a.space }
+        a.drag = .Some(if spot == here { Drag { spot: .Nowhere, mark: Area {}, ..d } } else { Drag { spot, mark, ..d } })
+        return
+    }
     let secret = match a.at(d.tab) { .Some(i) => a.tabs[i].secret, .None => return }
     let (spot, mark) = l.find(d.x, d.y)
     // A private tab is never kept, so it only moves among today's.
-    let allowed = match spot { .Shelf { shelf, .. } => !secret || shelf is .Today, .Folder { .. } => !secret, .Space { at } => at != a.space, .Nowhere => true }
+    let allowed = match spot { .Shelf { shelf, .. } => !secret || shelf is .Today, .Folder { .. } => !secret, .Space { at } => at != a.space, .Nowhere => true, .Folders { .. } => false }
     let zone = if secret || (l.slots.any { s => s.shelf is .Favorite }) { Area {} } else { l.favorites }
     a.drag = .Some(if allowed { Drag { spot, mark, zone, ..d } } else { Drag { spot: .Nowhere, mark: Area {}, zone, ..d } })
 }
@@ -109,6 +119,23 @@ pub fn Layout.find(l: Layout, x: f32, y: f32) -> (Spot, Area) {
     (.Shelf { shelf, near: 0, after: false }, Area { x: l.fresh.x, y: y0, w: l.fresh.w, h: 2.0 })
 }
 
+/// Where a folder would land. Folders stay together, above the loose pinned tabs.
+pub fn Layout.find_folder(l: Layout, x: f32, y: f32) -> (Spot, Area) {
+    if x < 0.0 || x > l.w || l.folders.is_empty() { return (.Nowhere, Area {}) }
+    for i in 0..l.spaces.len() { if l.spaces[i].has(x, y) { return (.Space { at: i }, Area {}) } }
+    // Between the first folder and today's tabs, with some room above.
+    let first = l.folders[0].r
+    if y < first.y - first.h || y > l.line.y + l.line.h { return (.Nowhere, Area {}) }
+    let end = first.y
+    for f in l.folders {
+        // Its tabs count as part of it.
+        end = f.r.y + f.r.h
+        for s in l.slots { if s.folder == f.folder { end = std.f32.max(end, s.r.y + s.r.h) } }
+        if y < (f.r.y + end) / 2.0 { return (.Folders { near: f.folder }, Area { x: f.r.x, y: f.r.y - 2.0, w: f.r.w, h: 2.0 }) }
+    }
+    (.Folders { near: 0 }, Area { x: first.x, y: end, w: first.w, h: 2.0 })
+}
+
 /// Puts a tab in `shelf`, or in a folder of it, just before or after the tab `near`.
 pub fn App.put(mut a: App, id: u64, shelf: Shelf, near: u64, after: bool, folder: u64 = 0) {
     let .Some(i) = a.at(id) else { return }
@@ -143,7 +170,7 @@ pub fn App.send_to(mut a: App, id: u64, space: u64) {
 }
 
 /// Takes a tab off the panes of every space but `keep`.
-priv fn App.leave_spaces(mut a: App, id: u64, keep: u64) {
+pub fn App.leave_spaces(mut a: App, id: u64, keep: u64) {
     for s in 0..a.spaces.len() {
         if s == keep || !a.spaces[s].panes.contains(id) { continue }
         a.spaces[s].panes.retain { p => p != id }

@@ -107,8 +107,8 @@ priv fn read_links(mut a: App, fd: i32, data: str, mut scratch: buf<u8>) needs {
             let tab = std.num.parse_u64(parts[2]) catch { _ => continue }
             let node = std.num.parse_u64(parts[3]) catch { _ => continue }
             let paths = [parts[k].clone() for k in 4..parts.len() if parts[k].starts_with("/")]
-            // No tab has the number 0: these are bookmarks to bring in.
-            if tab == 0 { for p in paths { a.errands.push(.ReadMarks { path: p.clone() }) }; continue }
+            // No tab has the number 0: these are bookmarks or, with a 1, passwords to bring in.
+            if tab == 0 { for p in paths { a.errands.push(if node == 1 { Errand.ReadKeys { path: p.clone() } } else { Errand.ReadMarks { path: p.clone() } }) }; continue }
             a.chosen(tab, node, paths)
             continue
         }
@@ -455,6 +455,11 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
                 .Vault { job } => a.ask_vault(mut keepers, move job, sh, data)
                 .FetchLists => if links < 0 || !launch(LISTS, "$data/lists", "$data/links") { a.lists_came(Lists {}, 0) }
                 .ChooseMarks => if !launch(choose_script(false), "$data/links", "0\t0") { a.say("Instale o zenity ou o kdialog para escolher arquivos") }
+                .ChooseKeys => if !launch(choose_script(false), "$data/links", "0\t1") { a.say("Instale o zenity ou o kdialog para escolher arquivos") }
+                .ReadKeys { path } => {
+                    let text = std.sys.Fs.read_text(path) catch { _ => "" }
+                    a.bring_keys(text)
+                }
                 .ReadMarks { path } => {
                     let text = std.sys.Fs.read_text(path) catch { _ => "" }
                     let found = marks_from_html(text)

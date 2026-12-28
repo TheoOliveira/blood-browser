@@ -1654,3 +1654,27 @@ test "the lists hide what they name, on the sites they name" {
     arrived(mut a)
     assert !said(mut a).contains("seiva.hide")
 }
+
+test "passwords come from the file of another browser" {
+    let chrome = "name,url,username,password,note\r\na.test,https://a.test/login?x=1,ana,\"p,\"\"1\"\"\",\"two\nlines\"\r\na.test,https://a.test/other,ana,old,\r\nold.test,http://old.test/,ana,x,\r\napp,android://k@com.app/,ana,x,\r\nb.test,https://b.test/,,só senha,\r\n"
+    let all = keys_in(chrome)
+    assert all.len() == 2
+    assert all[0].origin == "https://a.test"
+    assert all[0].user == "ana"
+    assert all[0].password == "p,\"1\""
+    assert all[1].user == ""
+    let firefox = "\"url\",\"username\",\"password\",\"httpRealm\",\"formActionOrigin\"\n\"https://c.test\",\"bia\",\"s3\",,\"https://c.test\"\n\"https://d.test\",\"bia\",\"s4\",\"Router\",\n"
+    let some = keys_in(firefox)
+    assert some.len() == 1
+    assert some[0].password == "s3"
+    assert keys_in("a,b\n1,2\n").is_empty()
+    assert keys_in("").is_empty()
+    assert Vault.Bring { all: move some }.input() == "https://c.test\nbia\nSeiva: c.test (bia)\ns3\n"
+    let a = live()
+    a.bring_keys(chrome)
+    assert a.errands.len() == 1
+    a.vault_brought("2 1\n", true)
+    assert a.toast.contains("2 senhas importadas (1 já estava ")
+    a.vault_brought("0 0\n", false)
+    assert a.toast.contains("parou no meio")
+}

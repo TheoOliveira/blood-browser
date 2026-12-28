@@ -7,8 +7,8 @@ name: Pacotes do Seiva
 on:
   workflow_dispatch:
   push:
-    branches: [main, claude/project-thread-uo50id] # o segundo é TEMPORÁRIO
-    paths: [apps/desktop/VERSION, .github/workflows/seiva.yml] # o segundo é TEMPORÁRIO
+    branches: [main]
+    paths: [apps/desktop/VERSION]
     tags: ['v[0-9]*']
 
 # Uma versão de cada vez.
@@ -148,7 +148,8 @@ jobs:
           retention-days: 30
 
   publicar:
-    if: needs.versao.outputs.publicar == 'true'
+    # O macOS é experimental, e às vezes o GitHub não tem um Mac livre: a versão sai sem ele. "Re-run failed jobs" o traz depois.
+    if: ${{ always() && needs.versao.outputs.publicar == 'true' }}
     needs: [versao, pacotes]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -166,6 +167,9 @@ jobs:
           VERSION: ${{ needs.versao.outputs.version }}
         run: |
           cd pacotes
+          for file in seiva-"$VERSION"-linux-{x64,arm64}.tar.gz Seiva-"$VERSION"-{x86_64,aarch64}.AppImage; do
+            test -s "$file" || { echo "::error::falta $file"; exit 1; }
+          done
           sha256sum -- * >SHA256SUMS
           cat >../notas.md <<'N'
           | Sistema | Arquivo |
@@ -178,6 +182,11 @@ jobs:
 
           O Seiva é jovem e o motor nunca passou por uma auditoria de segurança. Não o use para banco.
           N
+          test -e "Seiva-$VERSION-macos-arm64.dmg" || sed -i '/macOS/d' ../notas.md
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" --clobber -- *
+            exit
+          fi
           # As versões com hífen, como 0.2.0-beta.1, são prévias.
           pre=; [[ "$VERSION" != *-* ]] || pre=--prerelease
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Seiva $VERSION" \

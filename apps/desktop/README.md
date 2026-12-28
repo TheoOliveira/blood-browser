@@ -43,8 +43,12 @@ SEIVA_DATA=$(mktemp -d) out/seiva exemplo.com
 | `cert.blood` | a conexão e o certificado do site, para mostrar |
 | `permits.blood` | o que cada site pode: localização e notificações |
 | `marks.blood` | favoritos importados |
+| `past.blood` | o histórico importado |
+| `sqlite.blood` | leitura de tabelas SQLite, só o bastante para o histórico |
+| `vault.blood`, `keeper.blood` | senhas no cofre do sistema: o que se pede, e a conversa com o `secret-tool` |
 | `page.blood` | o que se pede à página: busca, zoom, PDF, menus |
 | `shield.blood` | o bloqueio de anúncios e rastreadores |
+| `lists.blood` | a leitura das listas EasyList e EasyPrivacy, e o que elas recusam |
 | `video.blood` | os vídeos da página: o que ela pede e onde aparecem ([estudo](docs/video.md)) |
 | `mse.blood` | os vídeos que a página monta por JavaScript (MSE) |
 | `player.blood` | os processos `ffprobe` e `ffmpeg` por trás dos vídeos |

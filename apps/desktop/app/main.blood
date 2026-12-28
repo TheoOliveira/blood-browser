@@ -13,6 +13,7 @@ priv const EV_RIGHT: u32 = 0x5001
 priv const EV_MIDDLE: u32 = 0x5002
 /// The system took the window in or out of full screen; also from the patch.
 priv const EV_FULL: u32 = 0x5003
+priv const BUSY_NS: u64 = 60_000_000
 priv const SAVE_GAP_NS: u64 = 2_000_000_000
 /// A wheel notch arrives as 24 points; browsers scroll about 100.
 priv const NOTCH: f32 = 4.0
@@ -65,6 +66,13 @@ priv fn Engine.drain(mut e: Engine, mut into: std.bytes.Bytes, mut scratch: buf<
     }
 }
 
+/// Gives the engine what there is to say.
+priv fn App.send(mut a: App, mut e: Engine) needs { Os } {
+    if a.out.is_empty() { return }
+    e.child.write_all(a.out.view_of()) catch { _ => a.lost = true }
+    a.out.clear()
+}
+
 /// Hands `urls` to the Seiva already running over this data. False when there is none.
 priv fn hand_over(data: str, urls: Vec<str>) -> bool needs { std.os.Libc } {
     // Without a reader at the other end this fails at once.
@@ -87,7 +95,7 @@ priv fn listen(data: str) -> i32 needs { Os, std.os.Libc } {
     std.os.Libc.open(path, std.os.O_RDWR | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0) catch { _ => -1 }
 }
 
-priv fn read_links(mut a: App, fd: i32, mut scratch: buf<u8>) needs { std.os.Libc } {
+priv fn read_links(mut a: App, fd: i32, data: str, mut scratch: buf<u8>) needs { std.os.Libc, std.sys.Fs, std.sys.Clock } {
     let n: i64 = std.os.Libc.read(fd, mut scratch.slice_mut(0, scratch.len())) catch { _ => return }
     if n <= 0 { return }
     let text = std.text.from_utf8_lossy(scratch.view_of()[0..n.to_u64()])
@@ -108,6 +116,11 @@ priv fn read_links(mut a: App, fd: i32, mut scratch: buf<u8>) needs { std.os.Lib
         if line.starts_with("\tplace\t") {
             let parts = line.split("\t")
             a.located(if parts.len() < 5 { .None } else { place_from(parts[2], parts[3], parts[4], a.now_ns) })
+            continue
+        }
+        // The block lists are in their folder, or did not come.
+        if line.starts_with("\tlists") {
+            a.lists_came(if line == "\tlists\tok" { read_lists(data) } else { Lists {} }, today())
             continue
         }
         if as_address(line) is .Some(url) { a.open(url) }
@@ -132,6 +145,23 @@ priv fn choose_script(many: bool) -> str {
 /// Asks the system where this is, with GeoClue's own small program, and answers through the FIFO for links.
 priv const LOCATE: str = "w=$$(command -v where-am-i) || for d in /usr/libexec/geoclue-2.0/demos /usr/lib/geoclue-2.0/demos; do [ -x \"$$d/where-am-i\" ] && w=$$d/where-am-i; done; [ -n \"$$w\" ] || exit 1; ( LC_ALL=C timeout 15 \"$$w\" -t 12 | { while read -r k n _; do case $$k in Latitude:) a=$$n;; Longitude:) o=$$n;; Accuracy:) printf '\\tplace\\t%s\\t%s\\t%s\\n' \"$$a\" \"$$o\" \"$$n\" >\"$$1\"; exit;; esac; done; printf '\\tplace\\t\\n' >\"$$1\"; } ) >/dev/null 2>&1 </dev/null &"
 priv const NOTIFY: str = "command -v notify-send >/dev/null 2>&1 || exit 1; notify-send -a Seiva -i seiva -- \"$$1\" \"$$2\" >/dev/null 2>&1 </dev/null &"
+
+/// Fetches the block lists into the folder `$1`, each from its site or from where it is written, and answers
+/// through the FIFO `$2`. A list replaces the old one only when it came whole.
+priv const LISTS: str = "command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || exit 1; mkdir -p \"$$1\" || exit 1; ( get() { if command -v curl >/dev/null 2>&1; then curl -fsSL --proto =https --max-time 90 --max-filesize 30000000 -o \"$$2\" \"$$1\"; else wget -q --https-only -T 30 -t 1 -O \"$$2\" \"$$1\"; fi; }; ok=; for n in easylist easyprivacy; do t=$$1/$$n.new; for u in https://easylist.to/easylist/$$n.txt https://raw.githubusercontent.com/easylist/easylist/gh-pages/$$n.txt; do if get $$u \"$$t\" && head -c 9 \"$$t\" | grep -q '^.Adblock' && [ $$(wc -c <\"$$t\") -gt 100000 ]; then mv \"$$t\" \"$$1/$$n.txt\"; ok=ok; break; fi; done; rm -f \"$$t\"; done; printf '\\tlists\\t%s\\n' $$ok >\"$$2\" ) >/dev/null 2>&1 </dev/null &"
+
+/// The time of day in seconds since 1970.
+priv fn today() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }
+
+priv fn read_lists(data: str) -> Lists needs { std.sys.Fs } {
+    let text: Vec<u8> = []
+    for name in ["easylist", "easyprivacy"] {
+        let some = std.sys.Fs.read("$data/lists/$name.txt") catch { _ => continue }
+        text.append_move(move some)
+        text.push(10)
+    }
+    lists_from(move text)
+}
 
 /// Where browsers of Chrome's family keep their profiles, under the home folder.
 priv const CHROMES: [(str, str); 12] = [
@@ -178,9 +208,37 @@ priv fn import_marks(mut a: App) needs { std.sys.Fs, std.sys.Env } {
             found.append_move(move some)
         }
     }
+    a.imported(found, listed(from))
+}
+
+/// `Chrome, Brave e Firefox`.
+priv fn listed(from: Vec<str>) -> str {
     let names = ""
     for i in 0..from.len() { names = if i == 0 { from[i].clone() } else if i + 1 == from.len() { "$names e ${from[i]}" } else { "$names, ${from[i]}" } }
-    a.imported(found, names)
+    names
+}
+
+/// The history of every browser found here. One that is open may hold back its last pages.
+priv fn import_past(mut a: App) needs { std.sys.Fs, std.sys.Env } {
+    let home = env("HOME")
+    let places: Vec<(str, str, bool)> = []
+    for (name, dir) in CHROMES {
+        for e in std.sys.Fs.list("$home/$dir") catch { _ => [] } {
+            if e.name == "Default" || e.name.starts_with("Profile ") { places.push((name.clone(), "$home/$dir/${e.name}/History", false)) }
+        }
+    }
+    for dir in FIREFOXES {
+        for e in std.sys.Fs.list("$home/$dir") catch { _ => [] } { places.push(("Firefox", "$home/$dir/${e.name}/places.sqlite", true)) }
+    }
+    let found: Vec<Seen> = []
+    let from: Vec<str> = []
+    for (name, path, firefox) in places {
+        let bytes = std.sys.Fs.read(path) catch { _ => continue }
+        let some = history_from(bytes.view_of(), firefox)
+        if !some.is_empty() && !from.contains(name) { from.push(name.clone()) }
+        found.append_move(move some)
+    }
+    a.past_imported(move found, listed(from))
 }
 
 priv const FOLDER: str = "command -v xdg-open >/dev/null 2>&1 || exit 1; setsid xdg-open \"$$1\" >/dev/null 2>&1 </dev/null &"
@@ -253,7 +311,9 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
     a.now_ns = std.sys.Clock.now()
     for u in urls { a.open(u) }
     a.load_icons(std.sys.Fs.read_text("$data/icons.json") catch { _ => "" })
+    a.load_past(std.sys.Fs.read_text("$data/past.json") catch { _ => "" })
     a.load_marks(std.sys.Fs.read_text("$data/marks.json") catch { _ => "" })
+    a.use_lists(read_lists(data))
     if a.tabs.is_empty() { a.open_bar(.NewTab) }
 
     let sh = ui.Window.open(a.window.w.to_f32(), a.window.h.to_f32(), "Seiva", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { min_w_pt: 560.0, min_h_pt: 380.0 })
@@ -276,6 +336,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
     let links_watch = if links >= 0 { sh.watch_fd(links, LINKS) } else { Option<ui.FdWake>.None }
     let players: Vec<Player> = []
     let calls = open_exchange(mut a, sh)
+    let keepers: Vec<Keeper> = []
     let shells: Vec<Running> = []
     let wrote = std.bytes.Bytes.new()
     let saved_ns: u64 = 0
@@ -284,10 +345,13 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
     let full = false
     let was_typing: Option<ui.Id> = .None
     let dirty = true
+    let live = false
+    let drawn_ns: u64 = 0
     let open = true
     while open {
         a.now_ns = std.sys.Clock.now()
         if a.tick(a.now_ns) { dirty = true }
+        if links >= 0 { a.renew_lists(today()) }
         a.window.scale = sh.ui_scale()
         if hand.pending && a.now_ns >= hand.moved_ns + MOVE_GAP_NS { a.pointer_moved(mut hand, 0, true) }
         a.sync()
@@ -301,19 +365,22 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
         let hungry = a.feed_players(mut players)
         if a.exchange(mut calls, sh) && any_silent(players) { hungry = true }
         if a.show_videos(mut sh, mut pixels) { dirty = true }
-        if !a.out.is_empty() {
-            engine.child.write_all(a.out.view_of()) catch { _ => a.lost = true }
-            a.out.clear()
-        }
+        a.send(mut engine)
         if std.mem.replace(mut a.clipboard, Option<str>.None) is .Some(text) { let _ = sh.clipboard_write(text) }
 
         // Give a field that just appeared the keyboard.
-        if dirty { scene.invalidate(); dirty = false }
-        let kind = scene.step_host_with(a, mut sh, draw)
-        let live = scene.wants_frame_now()
-        if !(kind is .Idle) || sh.has_pending_submit() || sh.needs_active_disarm(live) { let _ = sh.present(mut scene, kind, live) }
-        // Enter answers what a terminal asks about a paste only once the question was seen.
-        for s in mut a.shells { s.pane.mark_presented() }
+        // Drawing takes as long as a frame of the screen, and requests wait meanwhile. While they come,
+        // what only moves by itself, like the mark of a page that loads, moves less often.
+        let busy = !dirty && live && a.now_ns < a.judged_ns + BUSY_NS && a.now_ns < drawn_ns + BUSY_NS
+        if !busy {
+            if dirty { scene.invalidate(); dirty = false }
+            let kind = scene.step_host_with(a, mut sh, draw)
+            live = scene.wants_frame_now()
+            if !(kind is .Idle) || sh.has_pending_submit() || sh.needs_active_disarm(live) { let _ = sh.present(mut scene, kind, live) }
+            // Enter answers what a terminal asks about a paste only once the question was seen.
+            for s in mut a.shells { s.pane.mark_presented() }
+            drawn_ns = std.sys.Clock.now()
+        }
         let typing = a.field()
         if typing != was_typing {
             if typing is .Some(id) { scene.input_with(mut a, ui.Input.Focus { id }, draw, on); dirty = true }
@@ -326,7 +393,8 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
         if shape != cursor { let _ = sh.set_cursor(shape); cursor = shape }
         if engine.heard && a.unsaved && a.now_ns > saved_ns + SAVE_GAP_NS { save(mut a, path); saved_ns = a.now_ns }
 
-        let wait: u64 = if dirty { 0 } else if live || hand.pending || hungry { 8 } else if !engine.heard && !a.lost { 100 } else if a.unsaved || !a.toast.is_empty() || a.veiled() { 250 } else { 30_000 }
+        // The vault's last words may come before its program ends, and the end wakes nobody.
+        let wait: u64 = if dirty || !a.errands.is_empty() { 0 } else if live || hand.pending || hungry { 8 } else if !keepers.is_empty() { 50 } else if !engine.heard && !a.lost { 100 } else if a.unsaved || !a.toast.is_empty() || a.veiled() { 250 } else { 30_000 }
         if picture_wait(players, std.sys.Clock.now()) is .Some(ms) { wait = std.num.min(wait, ms) }
         wait = a.shell_wait(wait)
         // One that was closed is on its way out.
@@ -338,9 +406,9 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
         a.now_ns = std.sys.Clock.now()
         for k in 0..n {
             let ev = events.get(k)
-            if ev.kind == WAKE || ev.kind == PICTURES || ev.kind == CALLS || ev.kind == SHELLS { continue }
+            if ev.kind == WAKE || ev.kind == PICTURES || ev.kind == CALLS || ev.kind == SHELLS || ev.kind == VAULTS { continue }
             if ev.kind == LINKS {
-                read_links(mut a, links, mut scratch)
+                read_links(mut a, links, data, mut scratch)
                 if links_watch is .Some(w) { let _ = w.rearm() }
                 dirty = true
                 continue
@@ -383,6 +451,9 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
                     if !launch(NOTIFY, title, if text.is_empty() { site.clone() } else { "$text\n$site" }) { a.say("$site: $title") }
                 }
                 .ImportMarks => import_marks(mut a)
+                .ImportPast => import_past(mut a)
+                .Vault { job } => a.ask_vault(mut keepers, move job, sh, data)
+                .FetchLists => if links < 0 || !launch(LISTS, "$data/lists", "$data/links") { a.lists_came(Lists {}, 0) }
                 .ChooseMarks => if !launch(choose_script(false), "$data/links", "0\t0") { a.say("Instale o zenity ou o kdialog para escolher arquivos") }
                 .ReadMarks { path } => {
                     let text = std.sys.Fs.read_text(path) catch { _ => "" }
@@ -402,10 +473,15 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
             }
         }
         if a.read_players(mut players) { dirty = true }
+        if a.hear_vault(mut keepers, mut scratch) { dirty = true }
         if a.read_shells(mut shells, mut wrote) { dirty = true }
         if a.icons_unsaved && engine.heard {
             a.icons_unsaved = false
             std.sys.Fs.write_atomic("$data/icons.json", std.bytes.of_str(a.save_icons())) catch { _ => () }
+        }
+        if a.past_unsaved {
+            a.past_unsaved = false
+            std.sys.Fs.write_atomic("$data/past.json", std.bytes.of_str(a.save_past())) catch { e => std.sys.Stdio.eprintln("seiva: $e") }
         }
         if a.marks_unsaved {
             a.marks_unsaved = false
@@ -413,9 +489,9 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
         }
         if !a.lost {
             if !engine.drain(mut heard, mut scratch) { a.lost = true }
-            let before = heard.len()
-            a.receive(mut heard)
-            if heard.len() != before { dirty = true }
+            if a.receive(mut heard) { dirty = true }
+            // Requests wait for these answers: they go before any picture is taken apart.
+            a.send(mut engine)
             if watch is .Some(w) { let _ = w.rearm() }
             if a.lost { a.engine_lost(engine.heard); dirty = true }
         }
@@ -424,6 +500,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
     if engine.heard { save(mut a, path) }
     for p in move players { stop_player(move p) }
     close_exchange(move calls)
+    for k in move keepers { stop_keeper(move k) }
     end_shells(move shells)
     if watch is .Some(w) { w.close() }
     if links_watch is .Some(w) { w.close() }

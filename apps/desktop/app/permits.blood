@@ -198,6 +198,10 @@ pub fn App.site_menu(mut a: App) {
         items.push(Item { label: if one { "Localização" } else { "Notificações" }, note, does: .Rule { name: name.clone() } })
     }
     items.push(Item { label: "Anúncios", note: if a.shielded(i) { "Bloqueados" } else { "Permitidos" }, does: .Do { act: .Trust } })
+    if a.tabs[i].url.starts_with("https://") {
+        items.push(Item { label: "Preencher a senha", does: .Do { act: .Fill } })
+        if !secret { items.push(Item { label: "Guardar a senha digitada", does: .Do { act: .Keep } }) }
+    }
     a.menu_x = 10.0
     a.menu_y = 88.0
     a.show_menu(move items)

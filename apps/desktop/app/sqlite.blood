@@ -1,0 +1,163 @@
+/// Reads tables from an SQLite file, enough to bring the history of other browsers. The file may be cut
+/// short or changing under us, so every place in it is checked before use.
+namespace seiva
+
+priv const HEAD: str = "SQLite format 3\0"
+priv const PAGES_MOST: u64 = 2_000_000
+/// A longer value is no address or title.
+priv const VALUE_MOST: u64 = 100_000
+
+@derive(Copy)
+priv struct Db { page: u64, usable: u64 }
+
+pub enum Cell { Null, Int { n: i64 }, Text { s: str } }
+
+pub fn Cell.text(c: Cell) -> str { match c { .Text { s } => s.clone(), _ => "" } }
+pub fn Cell.int(c: Cell) -> i64 { match c { .Int { n } => n, _ => 0 } }
+
+priv fn be(b: [u8], at: u64, n: u64) -> u64 {
+    let v: u64 = 0
+    for k in 0..n { v = (v << 8) | (if at + k < b.len { b[at + k].to_u64() } else { 0 }) }
+    v
+}
+
+/// A number of one to nine bytes, and where it ends.
+priv fn varint(b: [u8], at: u64) -> (u64, u64) {
+    let v: u64 = 0
+    for k in 0..9 {
+        if at + k >= b.len { return (0, b.len) }
+        let c = b[at + k].to_u64()
+        if k == 8 { return ((v << 8) | c, at + 9) }
+        v = (v << 7) | (c & 127)
+        if c < 128 { return (v, at + k + 1) }
+    }
+    (v, at + 9)
+}
+
+/// The columns `want` of every row of `table`, in that order. Empty when the file is not what it should be.
+pub fn read_table(b: [u8], table: str, want: Vec<str>) -> Vec<Vec<Cell>> {
+    if b.len < 512 || !std.bytes.starts_with(b, std.bytes.of_str(HEAD)) { return [] }
+    let size = be(b, 16, 2)
+    let page: u64 = if size == 1 { 65_536 } else { size }
+    // Text in UTF-16 is never used by the browsers we read.
+    if page < 512 || be(b, 56, 4) > 1 { return [] }
+    let db = Db { page, usable: page - b[20].to_u64() }
+    let root: u64 = 0
+    let columns: Vec<str> = []
+    // The first page lists the tables: type, name, table, first page, and the command that made it.
+    for r in db.rows(b, 1, [0, 1, 3, 4]) {
+        if r[0].text() == "table" && r[1].text() == table && r[2].int() > 0 { root = r[2].int().to_u64(); columns = columns_of(r[3].text()) }
+    }
+    if root == 0 { return [] }
+    let at: Vec<u64> = []
+    for w in want {
+        let .Some(k) = columns.find_index { c => c == w } else { return [] }
+        at.push(k)
+    }
+    db.rows(b, root, at)
+}
+
+/// The names in `CREATE TABLE t (a INTEGER, b TEXT DEFAULT (1, 2))`.
+priv fn columns_of(sql: str) -> Vec<str> {
+    let names: Vec<str> = []
+    let open = sql.find("(") catch { _ => return names }
+    let from = open + 1
+    let depth: u64 = 0
+    for i in open + 1..sql.len() {
+        let c = sql.byte(i)
+        if c == '(' { depth += 1 }
+        else if depth > 0 { if c == ')' { depth -= 1 } }
+        else if c == ',' || c == ')' {
+            let part = sql[from..i].clone()
+            let words = part.replace("\n", " ").replace("\t", " ").trim().split(" ")
+            if words.len() > 0 { names.push(lower(words[0]).replace("\"", "").replace("`", "")) }
+            from = i + 1
+            if c == ')' { break }
+        }
+    }
+    names
+}
+
+priv fn Db.rows(d: Db, b: [u8], root: u64, columns: Vec<u64>) -> Vec<Vec<Cell>> {
+    let all: Vec<Vec<Cell>> = []
+    let left: Vec<u64> = [root]
+    let seen: u64 = 0
+    loop {
+        let n = left.pop() catch { std.NotFound {} => break }
+        // A tree that runs in circles is broken.
+        seen += 1
+        if seen > PAGES_MOST || seen > b.len / d.page + 1 { break }
+        if n == 0 || n > b.len / d.page { continue }
+        let start = (n - 1) * d.page
+        let p = b[start..start + d.page]
+        let h: u64 = if n == 1 { 100 } else { 0 }
+        let kind = p[h]
+        let cells = be(p, h + 3, 2)
+        if kind == 5 {
+            // From right to left, so that they come out in order.
+            left.push(be(p, h + 8, 4))
+            for k in 0..cells { left.push(be(p, be(p, h + 12 + 2 * (cells - 1 - k), 2), 4)) }
+        }
+        if kind != 13 { continue }
+        for k in 0..cells {
+            let (length, a) = varint(p, be(p, h + 8 + 2 * k, 2))
+            let (id, a) = varint(p, a)
+            if a >= p.len { continue }
+            all.push(record(d.payload(b, p, a, length), id, columns))
+        }
+    }
+    all
+}
+
+/// What a row holds. When it does not fit in its page the rest is in a chain of others.
+priv fn Db.payload(d: Db, b: [u8], p: [u8], at: u64, length: u64) -> Vec<u8> {
+    let most = d.usable - 35
+    let here = length
+    if length > most {
+        let least = (d.usable - 12) * 32 / 255 - 23
+        let k = least + (length - least) % (d.usable - 4)
+        here = if k <= most { k } else { least }
+    }
+    if at + here > p.len || length > 4 * VALUE_MOST { return [] }
+    let out = p[at..at + here].to_vec()
+    let next = if here < length { be(p, at + here, 4) } else { 0 }
+    while next > 0 && next <= b.len / d.page && out.len() < length {
+        let start = (next - 1) * d.page
+        let n = std.num.min(length - out.len(), d.usable - 4)
+        for k in 0..n { out.push(b[start + 4 + k]) }
+        next = be(b, start, 4)
+    }
+    out
+}
+
+priv fn record(bytes: Vec<u8>, id: u64, columns: Vec<u64>) -> Vec<Cell> {
+    let r = bytes.view_of()
+    let (head, h) = varint(r, 0)
+    let at = head
+    let found: Vec<Cell> = [Cell.Null for _ in columns]
+    let column: u64 = 0
+    while h < head && h < r.len {
+        let (kind, next) = varint(r, h)
+        h = next
+        let n: u64 = if kind >= 12 { (kind - 12) / 2 } else { [0u64, 1, 2, 3, 4, 6, 8, 8, 0, 0, 0, 0][kind] }
+        if n > r.len || at + n > r.len { break }
+        for k in 0..columns.len() {
+            if columns[k] != column { continue }
+            // The key of a table is kept beside the row, and is nothing in it.
+            if kind == 0 { if column == 0 { found[k] = .Int { n: (id & 0x7fffffffffffffff).to_i64() } } }
+            else if kind <= 6 { found[k] = .Int { n: signed(be(r, at, n), n) } }
+            else if kind == 8 || kind == 9 { found[k] = .Int { n: (kind - 8).to_i64() } }
+            else if kind >= 13 && kind % 2 == 1 && n <= VALUE_MOST { found[k] = .Text { s: std.text.from_utf8_lossy(r[at..at + n]) } }
+        }
+        at += n
+        column += 1
+    }
+    found
+}
+
+priv fn signed(v: u64, bytes: u64) -> i64 {
+    let top: u64 = 1u64 << (bytes * 8 - 1)
+    if v < top { return v.to_i64() }
+    // Nothing we read is negative; what is counts as nothing.
+    0
+}

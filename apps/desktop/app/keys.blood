@@ -25,6 +25,7 @@ pub fn shortcuts() -> Vec<Shortcut> {
         Shortcut { act: .Forward, name: "forward", label: "Avançar", key: ']', mods: c }
         Shortcut { act: .Reload, name: "reload", label: "Recarregar", key: 'r', mods: c }
         Shortcut { act: .Find, name: "find", label: "Buscar na página", key: 'f', mods: c }
+        Shortcut { act: .Fill, name: "fill-password", label: "Preencher a senha", key: 'l', mods: cs }
         Shortcut { act: .Pdf, name: "pdf", label: "Salvar como PDF", key: 'p', mods: c }
         Shortcut { act: .CopyUrl, name: "copy-url", label: "Copiar o endereço", key: 'c', mods: cs }
         Shortcut { act: .ZoomIn, name: "zoom-in", label: "Aumentar", key: '=', mods: c }

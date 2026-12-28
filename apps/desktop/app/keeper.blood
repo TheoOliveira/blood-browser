@@ -1,0 +1,76 @@
+/// Talks to the system's vault through `secret-tool`. It may wait for the user to unlock the vault, so it
+/// runs beside the window and is heard through a FIFO.
+namespace seiva
+
+pub const VAULTS: u32 = 0x4006
+priv const NO_TOOL: u8 = 127
+/// More than any password or list of names.
+priv const HEARD_MOST: u64 = 262_144
+
+pub struct Keeper {
+    job: Vault
+    child: std.sys.IoChild
+    fd: i32
+    watch: Option<ui.FdWake>
+    heard: Vec<u8> = []
+}
+
+pub fn App.ask_vault(mut a: App, mut all: Vec<Keeper>, move job: Vault, sh: ui.Window, data: str) needs { Os, ui.WindowHost, std.os.Libc } {
+    // The vault is still asking the user about the one before.
+    if !all.is_empty() { a.say("O cofre do sistema está esperando você"); return }
+    let one = start_tool("$data/vault.${std.sys.Process.pid()}", move job) catch { _ => { a.say("Não deu para falar com o cofre do sistema"); return } }
+    one.watch = sh.watch_fd(one.fd, VAULTS)
+    all.push(move one)
+}
+
+priv fn start_tool(fifo: str, move job: Vault) -> Keeper needs { Os, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let mk = std.sys.command("mkfifo")
+    mk.args = ["-m", "600", fifo.clone()]
+    let _ = std.sys.Process.run_status(mk)?
+    let fd = std.os.Libc.open(fifo, std.os.O_RDONLY | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0)?
+    errdefer { std.sys.close_raw(fd) }
+    let cmd = std.sys.command("/bin/sh")
+    // A search says the names on its second output, and the passwords, which nobody asked for, on the first.
+    let into = match job { .Names { .. } => "2>\"$$f\" >/dev/null", _ => ">\"$$f\" 2>/dev/null" }
+    cmd.args = ["-c", "f=$$1; shift; exec $into; rm -f \"$$f\"; command -v secret-tool >/dev/null 2>&1 || exit 127; exec secret-tool \"$$@\"", "seiva", fifo.clone()]
+    for x in job.args() { cmd.args.push(x.clone()) }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdout: .Null, stderr: .Null, ..std.sys.SpawnOptions.piped() })?
+    if job is .Keep { password, .. } { child.write_all(std.bytes.of_str(password)) catch { _ => () } }
+    child.close_stdin()
+    Keeper { job: move job, child: move child, fd, watch: .None }
+}
+
+/// Hears what the vault says. True when it is done.
+pub fn App.hear_vault(mut a: App, mut all: Vec<Keeper>, mut scratch: buf<u8>) -> bool needs { Os, ui.WindowHost, std.os.Libc } {
+    if all.is_empty() { return false }
+    for k in move std.mem.replace(mut all, []) {
+        let ended = k.child.try_wait() catch { _ => .None }
+        // Read after looking whether it ended, so that its last words are not lost.
+        loop {
+            let n: i64 = std.os.Libc.read(k.fd, mut scratch.slice_mut(0, scratch.len())) catch { _ => 0 }
+            if n <= 0 || k.heard.len() > HEARD_MOST { break }
+            k.heard.push_bytes(scratch.view_of()[0..n.to_u64()])
+        }
+        let .Some(end) = ended else { if k.watch is .Some(w) { let _ = w.rearm() }; all.push(move k); continue }
+        let Keeper { job, child, fd, watch, heard } = move k
+        child.abort()
+        if watch is .Some(w) { w.close() }
+        std.sys.close_raw(fd)
+        let code: u8 = match end { .Code { code } => code, _ => 1 }
+        let text = std.text.from_utf8_lossy(heard.view_of())
+        if code == NO_TOOL { a.say("Instale o libsecret-tools para o Seiva usar o cofre de senhas"); continue }
+        match job {
+            .Names { tab, origin } => if code != 0 { a.say("O cofre do sistema não respondeu") } else { a.vault_names(tab, origin, names_in(text)) }
+            .Take { tab, origin, user } => a.vault_took(tab, origin, user, if code == 0 { text.clone() } else { "" })
+            .Keep { origin, .. } => a.vault_kept(origin, code == 0)
+        }
+    }
+    all.is_empty()
+}
+
+pub fn stop_keeper(move k: Keeper) needs { Os, ui.WindowHost, std.os.Libc } {
+    let Keeper { child, fd, watch, .. } = move k
+    if watch is .Some(w) { w.close() }
+    child.abort()
+    std.sys.close_raw(fd)
+}

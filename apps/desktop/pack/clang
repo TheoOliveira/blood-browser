@@ -13,8 +13,6 @@ for a; do
     esac
     args+=("$a")
 done
-# O compilador pode terminar os argumentos com `--`: o que é nosso vai na frente.
-own=(--sysroot="$root")
-# Relocações compactas pediriam a glibc 2.36.
-test -z "$link" || own+=(-Wl,-z,nopack-relative-relocs -Wl,--pack-dyn-relocs=none)
-exec "$real" "${own[@]}" "${args[@]}"
+if test -z "$link"; then exec "$real" --sysroot="$root" "${args[@]}"; fi
+# Relocações compactas (DT_RELR) pediriam a glibc 2.36. O Blood as pede: a nossa opção vem depois da dele, e vale.
+exec "$real" --sysroot="$root" "${args[@]}" -Wl,-z,nopack-relative-relocs -Wl,--pack-dyn-relocs=none

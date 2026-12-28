@@ -28,7 +28,7 @@ Aqui, para Linux x86-64 (precisa de `squashfs-tools` e `binutils`, além do que 
 
 ```sh
 root=$(pack/sysroot.sh x64 /tmp/sysroot)       # as bibliotecas do Ubuntu 22.04
-SEIVA_SYSROOT=$root BLOOD_CC=$PWD/pack/clang ./build.sh
+SEIVA_SYSROOT=$root ./build.sh
 (cd ../.. && BLOOD_SYSROOT=$root GLIBC_CLANG=clang-19 BLOOD_CC=$PWD/packaging/glibc/clang ./install.sh build --prefix /tmp/motor)
 pack/linux.sh x64 $(cat VERSION) /tmp/motor/bin/blood-browser out/seiva "$root" /tmp/pacotes
 pack/abre.sh /tmp/pacotes/*.AppImage /tmp/foto.png    # abre em uma tela de mentira e confere

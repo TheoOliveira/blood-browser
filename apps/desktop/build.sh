@@ -70,6 +70,8 @@ packages() {
 need() {
     PATH=$HOME/.blood/bin:$PATH
     command -v blood >/dev/null || { echo "falta o Blood: rode ./install.sh toolchain na raiz do repositório" >&2; exit 1; }
+    # Para os pacotes: pack/clang liga contra o sysroot. Sem BLOOD_DIRECT_LD=0 o Blood chamaria o ligador sem passar por ele.
+    if test -n "${SEIVA_SYSROOT:-}"; then BLOOD_CC=$PWD/pack/clang BLOOD_DIRECT_LD=0; export BLOOD_CC BLOOD_DIRECT_LD; fi
     if test -z "${BLOOD_CC:-}"; then
         for c in clang-19 clang-20 clang-18 clang; do if command -v $c >/dev/null; then BLOOD_CC=$c; export BLOOD_CC; break; fi; done
     fi

@@ -25,10 +25,13 @@ needed=$(objdump -p "$window" | sed -n 's/^ *NEEDED *//p')
 for lib in libwayland-client.so.0 libxkbcommon.so.0 libxcb.so.1 libwgpu_native.so libharfbuzz.so.0 libfontconfig.so.1 libfreetype.so.6; do
     grep -qx "$lib" <<<"$needed" || { echo "$window foi compilado sem $lib" >&2; exit 1; }
 done
+grep -q 'RUNPATH.*\[$ORIGIN/../lib\]' <<<"$(readelf -d "$window")" || { echo "$window não procura as bibliotecas ao lado dele: compile-o com SEIVA_SYSROOT" >&2; exit 1; }
 for program in "$engine" "$window"; do
     newest=$(objdump -T "$program" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
     test "$(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -1)" = GLIBC_2.35 ||
         { echo "$program pede $newest: ligue-o com o sysroot" >&2; exit 1; }
+    versions=$(readelf -V "$program")
+    [[ $versions != *GLIBC_ABI_DT_RELR* ]] || { echo "$program tem relocações compactas, que pedem a glibc 2.36" >&2; exit 1; }
 done
 
 work=$(mktemp -d)

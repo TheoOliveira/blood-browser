@@ -52,6 +52,7 @@ pub fn App.shortcut(mut a: App, key: i32, mods: u32) -> bool {
         if a.current() is .Some(i) {
             if a.tabs[i].dialog is .Some(_) { a.answer_dialog(i, false); return true }
             if !a.tabs[i].prompts.is_empty() { let id = a.tabs[i].id; a.permit(id, .None); return true }
+            if a.tabs[i].full != 0 { a.leave_full(i); return true }
             if a.tabs[i].offer is .Some(_) { let id = a.tabs[i].id; a.answer_offer(id, .Later); return true }
             if a.tabs[i].loading { a.stop(); return true }
         }

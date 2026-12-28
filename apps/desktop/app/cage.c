@@ -25,8 +25,9 @@ enum { LL_CREATE = 444, LL_ADD = 445, LL_RESTRICT = 446 };
 enum { FS_EXECUTE = 1, FS_READ_FILE = 4, FS_READ_DIR = 8 };
 struct ruleset { uint64_t fs, net, scoped; };
 struct __attribute__((packed)) beneath { uint64_t access; int32_t fd; };
+struct to_port { uint64_t access, port; };
 
-static int allow_files(char *paths, size_t len) {
+static int allow(char *paths, size_t len, uint32_t port) {
     long abi = syscall(LL_CREATE, NULL, 0, 1);
     if (abi < 1) return -1;
     // Every right the kernel knows is refused, unless a rule below gives it back.
@@ -34,7 +35,7 @@ static int allow_files(char *paths, size_t len) {
     if (abi >= 2) r.fs |= 1ull << 13;            // moving files between folders
     if (abi >= 3) r.fs |= 1ull << 14;            // cutting files short
     if (abi >= 5) r.fs |= 1ull << 15;            // device controls
-    if (abi >= 4) r.net = 1;                     // waiting for connections
+    if (abi >= 4) r.net = 3;                     // waiting for connections, and making them
     if (abi >= 6) r.scoped = 3;                  // abstract sockets and signals
     size_t size = abi >= 6 ? 24 : abi >= 4 ? 16 : 8;
     int rules = (int)syscall(LL_CREATE, &r, size, 0);
@@ -54,6 +55,8 @@ static int allow_files(char *paths, size_t len) {
         close(fd);
         if (bad) { close(rules); return -1; }
     }
+    struct to_port ours = { 2, port };
+    if (port && abi >= 4 && syscall(LL_ADD, rules, 2, &ours, 0)) { close(rules); return -1; }
     int bad = (int)syscall(LL_RESTRICT, rules, 0);
     close(rules);
     return bad;
@@ -62,7 +65,7 @@ static int allow_files(char *paths, size_t len) {
 #define AT(field) (uint32_t)offsetof(struct seccomp_data, field)
 #define DENY(call) BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_##call, 0, 1), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM)
 
-static int filter_calls(void) {
+static int filter_calls(int network) {
     struct sock_filter f[] = {
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, AT(arch)),
 #ifdef __x86_64__
@@ -90,8 +93,11 @@ static int filter_calls(void) {
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)getpid(), 0, 1),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
-        // The internet, and no local socket: PulseAudio, D-Bus and X11 are reached by those.
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_socket, 0, 5),
+        // Only connections over IP, or none: PulseAudio, D-Bus and X11 are reached by local sockets.
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_socket, 0, 8),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, AT(args[1])),
+        BPF_STMT(BPF_ALU | BPF_AND | BPF_K, 0xf),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, network ? SOCK_STREAM : 0xff, 0, 3),
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, AT(args[0])),
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_INET, 2, 0),
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_INET6, 1, 0),
@@ -108,14 +114,15 @@ static int limit(int what, rlim_t most) {
     return setrlimit(what, &r);
 }
 
-// `paths` may be read, each ending in a line break. 0 when shut in; anything else must not go on.
-int32_t seiva_cage(uint8_t *paths, size_t len) {
+// `paths` may be read, each ending in a line break. `port` is the one it may connect to, or 0 for none.
+// Before Linux 6.7 that cannot be told apart from others, and it may connect anywhere. 0 when shut in; anything else must not go on.
+int32_t seiva_cage(uint8_t *paths, size_t len, uint32_t port) {
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) return -1;
     // A picture bomb ends FFmpeg, not the computer's memory.
     if (limit(RLIMIT_DATA, 2ull << 30) || limit(RLIMIT_CORE, 0) || limit(RLIMIT_FSIZE, 0)) return -1;
-    if (allow_files((char *)paths, len)) return -1;
-    return filter_calls();
+    if (allow((char *)paths, len, port)) return -1;
+    return filter_calls(port != 0);
 }
 #else
-int32_t seiva_cage(uint8_t *paths, size_t len) { (void)paths; (void)len; return -1; }
+int32_t seiva_cage(uint8_t *paths, size_t len, uint32_t port) { (void)paths; (void)len; (void)port; return -1; }
 #endif

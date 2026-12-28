@@ -248,10 +248,11 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let p = PALETTES[a.spaces[a.space].color % THEMES]
     let bg = v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(p.from, 1.0), to: ui.Color.from_rgb(p.to, 1.0), vertical: true }), bg: .Some(ui.Color.from_rgb(p.to, 1.0)) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: bg }) { mut v =>
-        v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if a.full() is .Some(k) { filling(a, k, mut v, p) }
+        else { v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if a.sidebar { sidebar(a, mut v); edge(a, mut v) } else { v.spacer("edge", .Fixed { pt: a.margin() }, .Fixed { pt: 1.0 }) }
             pages(a, mut v, p)
-        }
+        } }
         if a.drag is .Some(d) { if d.moving { drag_view(a, d, mut v, p) } }
         if a.menu is .Some(m) { menu_view(m, mut v) }
         if a.explaining() is .Some(i) { sheet_view(a.tabs[i], mut v, p) }
@@ -477,9 +478,15 @@ priv fn pages(a: App, mut v: ui.View<Msg>, p: Palette) {
     }
 }
 
+/// The one page that has the whole window.
+priv fn filling(a: App, k: u64, mut v: ui.View<Msg>, p: Palette) {
+    let .Some(i) = a.at(a.spaces[a.space].panes[k]) else { return }
+    page(a, a.tabs[i], a.areas()[k], false, mut v, p)
+}
+
 priv fn page(a: App, t: Tab, r: Area, ring: bool, mut v: ui.View<Msg>, p: Palette) {
     let blank = t.shot is .None || !t.error.is_empty()
-    let round: f32 = if a.margin() > 0.0 { 10.0 } else { 0.0 }
+    let round: f32 = if a.margin() > 0.0 && a.full() is .None { 10.0 } else { 0.0 }
     let st = v.style(ui.Style {
         radius: round
         clip_children: true
@@ -508,9 +515,10 @@ priv fn page(a: App, t: Tab, r: Area, ring: bool, mut v: ui.View<Msg>, p: Palett
 
 /// The videos lie under the page, which is transparent where they are.
 priv fn videos(a: App, t: Tab, r: Area, mut v: ui.View<Msg>) {
-    let z = match a.at(t.id) { .Some(i) => a.zoom_of(i), .None => 1.0 }
+    let .Some(i) = a.at(t.id) else { return }
+    let z = a.zoom_of(i)
     for x in a.videos {
-        if x.tab != t.id || x.image.is_none() { continue }
+        if x.tab != t.id || x.image.is_none() || a.behind(i, x.world) { continue }
         let .Some(c) = x.cut(z, r) else { continue }
         let b = x.box(z, r)
         let black = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 1.0)) })

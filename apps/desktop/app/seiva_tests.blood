@@ -1383,10 +1383,23 @@ test "entering a site offers to keep the password, once and not where the user s
     a.asked(0, enter)
     let _ = a.tick(a.now_ns + 121_000_000_000)
     assert a.tabs[0].offer is .None
+    // A wrong try, and then the one from the vault: only that one counts.
+    a.asked(0, enter.replace("x9", "wrong"))
     a.vault_took(tab, "https://a.test", "ana", "x9")
+    assert a.tabs[0].offer is .None
+    a.asked(0, enter.replace("x9", "wrong"))
     a.asked(0, enter)
     assert a.tabs[0].offer is .None
-    a.tabs[0].filled = ""
+    // The same password for another name, or on another site, is news.
+    a.asked(0, enter.replace("ana", "bia"))
+    assert a.tabs[0].offer is .Some(_)
+    a.answer_offer(tab, .Later)
+    a.tabs[0].url = "https://b.test/"
+    a.asked(0, enter.replace("a.test", "b.test"))
+    assert a.tabs[0].offer is .Some(_)
+    a.answer_offer(tab, .Later)
+    a.tabs[0].url = "https://a.test/"
+    a.tabs[0].filled = .None
     a.asked(0, enter)
     a.answer_offer(tab, .Never)
     assert a.errands.len() == 1

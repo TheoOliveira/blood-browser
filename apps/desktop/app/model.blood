@@ -78,8 +78,8 @@ pub struct Tab {
     hushed: Vec<str> = []
     /// A password just sent to a site, for the user to keep or not.
     offer: Option<Offer> = .None
-    /// The password the vault gave this page.
-    filled: str = ""
+    /// The last one the vault gave to a page here.
+    filled: Option<Given> = .None
     /// A terminal, not a page: it has no address, and the engine does not know it. See `terminal.blood`.
     term: bool = false
     /// The folder its shell is in.

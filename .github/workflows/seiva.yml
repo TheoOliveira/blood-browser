@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, claude/project-thread-uo50id] # o segundo é TEMPORÁRIO
-    paths: [apps/desktop/VERSION]
+    paths: [apps/desktop/VERSION, .github/workflows/seiva.yml] # o segundo é TEMPORÁRIO
     tags: ['v[0-9]*']
 
 # Uma versão de cada vez.

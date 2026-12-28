@@ -65,7 +65,11 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 ## 4. Chegar às pessoas
 
 - [ ] Testar em Wayland, macOS e Windows (botões direito e do meio só existem no Linux por enquanto)
-- [ ] Binários prontos: AppImage, `.deb`, Flatpak
+- [x] Pacotes prontos para Linux: AppImage e `.tar.gz`, x64 e arm64 ([como se fazem](apps/desktop/README.md#pacotes))
+- [ ] `.deb` e Flatpak
+- [ ] macOS: assinatura da Apple, para abrir sem confirmação, e links de outros programas
+- [ ] Windows: a janela conversa com o motor e com os ajudantes por FIFOs e pelo `/bin/sh`, que lá não existem. Falta refazer essa
+      parte com os pipes do Windows; o motor e o pacote `ui` já têm versão para ele
 - [ ] Integração contínua própria, no lugar dos fluxos herdados que publicam o projeto original
 - [ ] Acessibilidade: leitor de tela dentro das páginas
 - [ ] Interface em outros idiomas

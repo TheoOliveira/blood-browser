@@ -120,7 +120,19 @@ Medido em Linux, com placa de vídeo emulada por software. A linha da página an
 <a id="plantar"></a>
 ## Plantar: como instalar
 
-Por enquanto o Seiva é compilado na sua máquina: **Linux x86-64**, com um driver Vulkan. No Ubuntu 24.04:
+Baixe o pacote do seu sistema em [Releases](https://github.com/TheoOliveira/blood-browser/releases). O motor já vai dentro:
+
+| Sistema | Pacote | |
+| --- | --- | --- |
+| Linux, x86-64 ou ARM | `Seiva-…AppImage` | um arquivo só: `chmod +x` nele e abra |
+| Linux, x86-64 ou ARM | `seiva-…-linux-….tar.gz` | descompacte e rode `bin/seiva`, ou `./instalar.sh` para tê-lo no menu |
+| macOS 15 ou mais novo, Apple Silicon | `Seiva-…-macos-arm64.dmg` | experimental, e o macOS barra a primeira abertura: libere em Ajustes do Sistema, Privacidade e Segurança |
+
+No Linux é preciso um driver Vulkan e um sistema do Ubuntu 22.04 ou do Debian 12 para cá. Para Windows ainda não há pacote.
+
+### Compilar
+
+No Ubuntu 24.04, **x86-64**:
 
 ```sh
 sudo apt-get install clang-19 lld-19 git curl unzip libwayland-dev libxkbcommon-dev \

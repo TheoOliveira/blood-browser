@@ -3,7 +3,7 @@
 #
 #   pack/abre.sh PROGRAMA FOTO.png [ARGUMENTO...]
 #
-# Pede xvfb, xdotool, imagemagick e mesa-vulkan-drivers. Os argumentos vão antes do endereço.
+# Pede xvfb, imagemagick, python3 e mesa-vulkan-drivers. Os argumentos vão antes do endereço.
 set -euo pipefail
 test $# -ge 2 || { sed -n '4p' "$0" >&2; exit 2; }
 program=$1 photo=$2

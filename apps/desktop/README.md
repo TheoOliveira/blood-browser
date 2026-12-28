@@ -15,6 +15,28 @@ Instale antes os pacotes, o motor e o compilador, como no README da raiz.
 
 Na primeira vez, `build.sh` baixa em `pkg/` os pacotes `ui`, `image`, `abi`, `pty`, `vt` e `verify` do Blood, no mesmo commit do compilador, e aplica dois remendos. `buttons.patch` faz a janela receber os botões direito e do meio do mouse, que o `ui` ignora, e o F11, que o `ui` guarda para si. `terminal.patch` traduz o terminal e lhe tira a parte que fala com servidores. `pkg/` não vai para o git.
 
+## Pacotes
+
+O fluxo **Pacotes do Seiva** (`.github/workflows/seiva.yml`) compila tudo e faz os pacotes. Pelo botão Run workflow, na aba
+Actions, eles ficam na página da execução e nada é publicado.
+
+Para lançar uma versão, mude o número em `VERSION` no próprio PR. Quando ele chega à `main`, o fluxo cria a tag (`v0.2.0`) e
+publica os pacotes em [Releases](https://github.com/TheoOliveira/blood-browser/releases). O último número sobe em correções; o do meio, em
+novidades.
+
+Aqui, para Linux x86-64 (precisa de `squashfs-tools` e `binutils`, além do que está acima):
+
+```sh
+root=$(pack/sysroot.sh x64 /tmp/sysroot)       # as bibliotecas do Ubuntu 22.04
+SEIVA_SYSROOT=$root BLOOD_CC=$PWD/pack/clang ./build.sh
+(cd ../.. && BLOOD_SYSROOT=$root GLIBC_CLANG=clang-19 BLOOD_CC=$PWD/packaging/glibc/clang ./install.sh build --prefix /tmp/motor)
+pack/linux.sh x64 $(cat VERSION) /tmp/motor/bin/blood-browser out/seiva "$root" /tmp/pacotes
+pack/abre.sh /tmp/pacotes/*.AppImage /tmp/foto.png    # abre em uma tela de mentira e confere
+```
+
+Os programas são ligados contra o Ubuntu 22.04 (`pack/clang`), e abrem dele em diante. Vão junto o motor, o `wgpu-native`, o
+`xkbcommon` e o `xcb-randr`; as outras bibliotecas são as do sistema. `pack/macos.sh` faz o `.dmg`, só em um Mac.
+
 ## Variáveis
 
 | | |

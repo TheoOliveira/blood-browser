@@ -1,19 +1,55 @@
 name: Pacotes do Seiva
 # Compila o Seiva e faz os pacotes prontos: .tar.gz e AppImage para Linux (x64 e arm64) e .dmg para macOS.
 #
-# À mão (Actions > Pacotes do Seiva > Run workflow), os pacotes ficam 30 dias na página da execução.
-# Com uma tag seiva-v1.2.3, viram também o rascunho de uma versão, que só aparece para os outros quando alguém o publica.
+# Cada versão tem um número em apps/desktop/VERSION, uma tag v1.2.3 e uma página em Releases. Quando um número novo
+# chega à main, este fluxo faz os pacotes, cria a tag e publica a versão. Enviar a tag à mão dá no mesmo.
+# Pelo botão Run workflow, nada é publicado: os pacotes ficam 30 dias na página da execução.
 on:
   workflow_dispatch:
   push:
-    tags: ['seiva-v*']
-    branches: [claude/project-thread-uo50id] # TEMPORÁRIO
+    branches: [main]
+    paths: [apps/desktop/VERSION]
+    tags: ['v[0-9]*']
+
+# Uma versão de cada vez.
+concurrency:
+  group: pacotes-do-seiva
 
 permissions:
   contents: read
 
 jobs:
+  versao:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.numero.outputs.version }}
+      publicar: ${{ steps.numero.outputs.publicar }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: numero
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat apps/desktop/VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::VERSION estranha: $version"; exit 1; }
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::a tag é $GITHUB_REF_NAME, mas apps/desktop/VERSION diz $version"; exit 1
+          fi
+          publicar=true
+          if [[ "$GITHUB_EVENT_NAME" != push ]]; then
+            publicar=false version=${version%%-*}-${GITHUB_SHA:0:7}
+          elif gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice::a versão v$version já está publicada"
+            publicar=ja
+          fi
+          { echo "version=$version"; echo "publicar=$publicar"; } | tee -a "$GITHUB_OUTPUT"
+
   pacotes:
+    needs: versao
+    if: needs.versao.outputs.publicar != 'ja'
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -29,16 +65,11 @@ jobs:
     timeout-minutes: 90
     env:
       SYSTEM: ${{ matrix.system }}
+      VERSION: ${{ needs.versao.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Versão
-        shell: bash
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/seiva-v* ]]; then version=${GITHUB_REF#refs/tags/seiva-v}; else version=0.0.0-${GITHUB_SHA:0:7}; fi
-          echo "VERSION=$version" >>"$GITHUB_ENV"
-          echo "$HOME/.blood/bin" >>"$GITHUB_PATH"
       - name: Memória para o compilador
         if: runner.os == 'Linux'
         run: packaging/ci/provision-compiler-memory.sh
@@ -47,8 +78,7 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
             sudo apt-get update -qq
-            sudo apt-get install -y -qq clang-19 lld-19 binutils squashfs-tools unzip desktop-file-utils \
-              xvfb xdotool imagemagick mesa-vulkan-drivers fonts-liberation libwayland-client0 libharfbuzz0b libfontconfig1 libfreetype6 >/dev/null
+            sudo apt-get install -y -qq clang-19 lld-19 binutils squashfs-tools unzip desktop-file-utils >/dev/null
             apps/desktop/build.sh deps
             apps/desktop/pack/sysroot.sh "${SYSTEM#linux-}" "$RUNNER_TEMP/sysroot"
             {
@@ -57,6 +87,7 @@ jobs:
               echo GLIBC_CLANG=clang-19
             } >>"$GITHUB_ENV"
           fi
+          echo "$HOME/.blood/bin" >>"$GITHUB_PATH"
           ./install.sh toolchain
       - name: Janela
         shell: bash
@@ -77,15 +108,22 @@ jobs:
           else
             apps/desktop/pack/macos.sh "$VERSION" "$engine" "$window" "$RUNNER_TEMP/pacotes"
           fi
-      - name: Os pacotes abrem (Linux)
+      - name: Os pacotes abrem no sistema mais antigo que prometemos (Linux)
         if: runner.os == 'Linux'
         shell: bash
         run: |
+          desktop-file-validate apps/desktop/assets/seiva.desktop
           mkdir "$RUNNER_TEMP/aberto" "$RUNNER_TEMP/fotos"
           tar -xzf "$RUNNER_TEMP"/pacotes/*.tar.gz -C "$RUNNER_TEMP/aberto" --strip-components 1
-          apps/desktop/pack/abre.sh "$RUNNER_TEMP/aberto/bin/seiva" "$RUNNER_TEMP/fotos/tar.png"
-          # Os runners não têm FUSE: o AppImage se extrai em vez de se montar.
-          APPIMAGE_EXTRACT_AND_RUN=1 apps/desktop/pack/abre.sh "$RUNNER_TEMP"/pacotes/*.AppImage "$RUNNER_TEMP/fotos/appimage.png"
+          # O contêiner não tem FUSE: nele o AppImage se extrai em vez de se montar.
+          docker run --rm --init -e DEBIAN_FRONTEND=noninteractive -e APPIMAGE_EXTRACT_AND_RUN=1 \
+            -v "$PWD/apps/desktop/pack:/pack:ro" -v "$RUNNER_TEMP/aberto:/aberto:ro" \
+            -v "$RUNNER_TEMP/pacotes:/pacotes:ro" -v "$RUNNER_TEMP/fotos:/fotos" ubuntu:22.04 bash -euc '
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends xvfb imagemagick python3 mesa-vulkan-drivers \
+                libwayland-client0 libxcb1 libharfbuzz0b libfontconfig1 libfreetype6 fonts-dejavu-core >/dev/null
+              /pack/abre.sh /aberto/bin/seiva /fotos/tar.png
+              /pack/abre.sh /pacotes/*.AppImage /fotos/appimage.png'
       - name: O pacote abre (macOS)
         if: runner.os == 'macOS'
         shell: bash
@@ -116,9 +154,9 @@ jobs:
           path: ${{ runner.temp }}/pacotes/
           retention-days: 30
 
-  rascunho:
-    if: startsWith(github.ref, 'refs/tags/seiva-v')
-    needs: pacotes
+  publicar:
+    if: needs.versao.outputs.publicar == 'true'
+    needs: [versao, pacotes]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -129,11 +167,25 @@ jobs:
           pattern: seiva-*
           merge-multiple: true
           path: pacotes
-      - name: Rascunho da versão
+      - name: Tag e versão em Releases
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.versao.outputs.version }}
         run: |
           cd pacotes
           sha256sum -- * >SHA256SUMS
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Seiva ${TAG#seiva-v}" --generate-notes -- *
+          cat >../notas.md <<'N'
+          | Sistema | Arquivo |
+          | --- | --- |
+          | Linux, um arquivo só | `.AppImage`: dê permissão com `chmod +x` e abra |
+          | Linux, pasta | `.tar.gz`: rode `bin/seiva`, ou `./instalar.sh` para tê-lo no menu |
+          | macOS 15+, Apple Silicon (experimental) | `.dmg`: na primeira vez, libere em Ajustes do Sistema, Privacidade e Segurança |
+
+          `x86_64` e `x64` são os PCs comuns; `aarch64` e `arm64`, os ARM. No Linux: Ubuntu 22.04, Debian 12 ou mais novos, com um driver Vulkan.
+
+          O Seiva é jovem e o motor nunca passou por uma auditoria de segurança. Não o use para banco.
+          N
+          # As versões com hífen, como 0.2.0-beta.1, são prévias.
+          pre=; [[ "$VERSION" != *-* ]] || pre=--prerelease
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Seiva $VERSION" \
+            --notes-file ../notas.md --generate-notes $pre -- *

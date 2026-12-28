@@ -50,7 +50,11 @@ SEIVA_DATA=$(mktemp -d) out/seiva exemplo.com
 | `shield.blood` | o bloqueio de anúncios e rastreadores |
 | `lists.blood` | a leitura das listas EasyList e EasyPrivacy, e o que elas recusam |
 | `video.blood` | os vídeos da página: o que ela pede e onde aparecem ([estudo](docs/video.md)) |
+| `mse.blood` | os vídeos que a página monta por JavaScript (MSE) |
 | `player.blood` | os processos `ffprobe` e `ffmpeg` por trás dos vídeos |
+| `pull.blood` | busca os vídeos pelo motor, porque esses processos não têm rede |
+| `frames.blood` | os `<iframe>` de uma página, e a página em tela cheia |
+| `voice.c` | o som dos vídeos, no compasso da imagem |
 | `cage.blood`, `cage.c` | o isolamento desses processos |
 | `terminal.blood` | as abas de terminal: a tela de cada shell e o que se faz nela |
 | `shell.blood` | os shells por trás dos terminais |

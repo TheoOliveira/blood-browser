@@ -4,8 +4,8 @@ Package {
     name: "seiva"
     entry: "seiva.main"
     ffi: Ffi {
-        symbols: ["seiva_cage"]
-        common: Link { c_sources: ["cage.c"] }
+        symbols: ["seiva_cage", "seiva_voice"]
+        common: Link { c_sources: ["cage.c", "voice.c"] }
     }
     deps: [
         Dep { name: "ui", allow_ffi: true }

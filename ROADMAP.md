@@ -26,7 +26,7 @@ quando foi visto funcionando.
 - [x] Escolher arquivos para enviar em formulários (com `zenity` ou `kdialog`)
 - [x] Arrastar abas: reordenar, fixar, favoritar e levar para outro espaço
 - [x] Pastas de abas; largura da barra ajustável
-- [ ] Pastas: arrastar a pasta inteira, para outra posição ou outro espaço
+- [x] Pastas: arrastar a pasta inteira, para outra posição ou outro espaço
 - [x] Abas de terminal, com o shell do computador
 - [ ] Terminal: imagens, emojis e escrita chinesa, que a letra da janela ainda não tem; perguntar antes de sair do
       Seiva com algo rodando
@@ -47,7 +47,7 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 
 - [ ] **Áudio e vídeo.** Hoje a mídia nem é baixada. Precisa de demultiplexação (MP4, WebM), decodificação (Opus,
       AAC, VP9, AV1, H.264), saída de som, sincronia e MSE, sem o qual o YouTube não toca. É a maior obra da lista.
-      Um protótipo já toca MP4, WebM e HLS pelo FFmpeg do sistema, sem mudar o motor:
+      O Seiva já toca MP4, WebM, HLS e MSE pelo FFmpeg do sistema, sem mudar o motor:
       [o que funciona e o que falta](apps/desktop/docs/video.md)
 - [ ] **Segurança.** Auditoria do TLS e das bibliotecas de imagem e fonte; isolar cada página do sistema
       (seccomp, namespaces); atualização automática. Sem isso, não serve para banco
@@ -77,5 +77,5 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 
 ## A seguir
 
-1. Vídeo: experimentar o MSE, o próximo passo do [estudo](apps/desktop/docs/video.md)
+1. Vídeo: testar o YouTube em um computador comum, e os próximos passos do [estudo](apps/desktop/docs/video.md)
 2. Senhas no Keychain do macOS

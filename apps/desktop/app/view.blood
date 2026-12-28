@@ -28,6 +28,7 @@ pub enum Msg {
     OpenDownload { at: u64 }
     DropDownload { at: u64 }
     Drag { tab: u64, kind: ui.DragKind, x: f32, y: f32 }
+    DragFolder { folder: u64, kind: ui.DragKind, x: f32, y: f32 }
     /// The answer to what a page asked; `.None` for none.
     Permit { tab: u64, allow: Option<bool> }
     Offered { tab: u64, reply: Reply }
@@ -248,10 +249,11 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let p = PALETTES[a.spaces[a.space].color % THEMES]
     let bg = v.style(ui.Style { gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(p.from, 1.0), to: ui.Color.from_rgb(p.to, 1.0), vertical: true }), bg: .Some(ui.Color.from_rgb(p.to, 1.0)) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: bg }) { mut v =>
-        v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if a.full() is .Some(k) { filling(a, k, mut v, p) }
+        else { v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if a.sidebar { sidebar(a, mut v); edge(a, mut v) } else { v.spacer("edge", .Fixed { pt: a.margin() }, .Fixed { pt: 1.0 }) }
             pages(a, mut v, p)
-        }
+        } }
         if a.drag is .Some(d) { if d.moving { drag_view(a, d, mut v, p) } }
         if a.menu is .Some(m) { menu_view(m, mut v) }
         if a.explaining() is .Some(i) { sheet_view(a.tabs[i], mut v, p) }
@@ -339,9 +341,11 @@ pub fn App.on_edge(a: App, h: Hand) -> bool {
 
 priv fn folder_view(a: App, mut v: ui.View<Msg>, f: Folder) {
     let aimed = match a.drag { .Some(d) => d.spot == Spot.Folder { id: f.id }, .None => false }
-    let st = v.style(ui.Style { radius: 9.0, pad: ui.Insets { left: 9.0, top: 0.0, right: 9.0, bottom: 0.0 }, bg: .Some(ink(if aimed { 0.3 } else { 0.0 })), hover_bg: .Some(ink(0.09)), clip_children: true })
+    let lifted = match a.drag { .Some(d) => d.moving && d.folder == f.id, .None => false }
+    let st = v.style(ui.Style { radius: 9.0, pad: ui.Insets { left: 9.0, top: 0.0, right: 9.0, bottom: 0.0 }, bg: .Some(ink(if aimed { 0.3 } else { 0.0 })), hover_bg: .Some(ink(0.09)), clip_children: true, opacity: if lifted { 0.35 } else { 1.0 } })
     v.row_at("folder", f.id, ui.Box { h: .Fixed { pt: 34.0 }, gap: 9.0, align: .Center, style: st }) { mut v =>
-        v.on_click(.Fold { folder: f.id })
+        // Letting go of it in place opens or closes it.
+        if a.naming != f.id { v.on_drag { ev => .Some(.DragFolder { folder: f.id, kind: ev.kind, x: ev.x, y: ev.y }) } }
         glyph(mut v, "g", if f.open { Glyph.Unfolded } else { Glyph.Folder }, 16.0, ink(0.75))
         let s = v.style(type_of(13.0, ui.FACE_MEDIUM, ink(0.85)))
         if a.naming == f.id {
@@ -477,9 +481,15 @@ priv fn pages(a: App, mut v: ui.View<Msg>, p: Palette) {
     }
 }
 
+/// The one page that has the whole window.
+priv fn filling(a: App, k: u64, mut v: ui.View<Msg>, p: Palette) {
+    let .Some(i) = a.at(a.spaces[a.space].panes[k]) else { return }
+    page(a, a.tabs[i], a.areas()[k], false, mut v, p)
+}
+
 priv fn page(a: App, t: Tab, r: Area, ring: bool, mut v: ui.View<Msg>, p: Palette) {
     let blank = t.shot is .None || !t.error.is_empty()
-    let round: f32 = if a.margin() > 0.0 { 10.0 } else { 0.0 }
+    let round: f32 = if a.margin() > 0.0 && a.full() is .None { 10.0 } else { 0.0 }
     let st = v.style(ui.Style {
         radius: round
         clip_children: true
@@ -508,9 +518,10 @@ priv fn page(a: App, t: Tab, r: Area, ring: bool, mut v: ui.View<Msg>, p: Palett
 
 /// The videos lie under the page, which is transparent where they are.
 priv fn videos(a: App, t: Tab, r: Area, mut v: ui.View<Msg>) {
-    let z = match a.at(t.id) { .Some(i) => a.zoom_of(i), .None => 1.0 }
+    let .Some(i) = a.at(t.id) else { return }
+    let z = a.zoom_of(i)
     for x in a.videos {
-        if x.tab != t.id || x.image.is_none() { continue }
+        if x.tab != t.id || x.image.is_none() || a.behind(i, x.world) { continue }
         let .Some(c) = x.cut(z, r) else { continue }
         let b = x.box(z, r)
         let black = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 1.0)) })
@@ -614,9 +625,8 @@ priv fn menu_view(m: Menu, mut v: ui.View<Msg>) {
 
 priv fn is_dragged(a: App, id: u64) -> bool { match a.drag { .Some(d) => d.moving && d.tab == id, .None => false } }
 
-/// The dragged tab under the pointer, and the line where it would land.
+/// The dragged tab or folder under the pointer, and the line where it would land.
 priv fn drag_view(a: App, d: Drag, mut v: ui.View<Msg>, p: Palette) {
-    let .Some(i) = a.at(d.tab) else { return }
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     if d.zone.w > 0.0 {
         let on = match d.spot { .Shelf { shelf, .. } => shelf is .Favorite, _ => false }
@@ -637,9 +647,16 @@ priv fn drag_view(a: App, d: Drag, mut v: ui.View<Msg>, p: Palette) {
     v.col("ghost", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: std.f32.max(d.x + 10.0, 0.0), top: std.f32.max(d.y + 6.0, 0.0), right: 0.0, bottom: 0.0 }, style: over }) { mut v =>
         let st = v.style(ui.Style { radius: 9.0, pad: ui.Insets.xy(9.0, 0.0), bg: .Some(ui.Color.from_rgb(0x2b2b31, 0.96)), border_w: 1.0, border: .Some(ink(0.16)), shadow_blur: 18.0, shadow_dy: 5.0, shadow_alpha: 0.4 })
         v.row("tab", ui.Box { w: .Hug, h: .Fixed { pt: 32.0 }, gap: 8.0, align: .Center, style: st }) { mut v =>
-            badge(a, mut v, a.tabs[i], 16.0)
             let f = v.style(type_of(13.0, ui.FACE_REGULAR, ink(0.95)))
-            v.text("name", fit(mut v, a.tabs[i].name(), 150.0, 13.0), f)
+            if a.at(d.tab) is .Some(i) {
+                badge(a, mut v, a.tabs[i], 16.0)
+                v.text("name", fit(mut v, a.tabs[i].name(), 150.0, 13.0), f)
+            }
+            for x in a.folders {
+                if x.id != d.folder { continue }
+                glyph(mut v, "g", Glyph.Folder, 16.0, ink(0.8))
+                v.text("name", fit(mut v, x.name, 150.0, 13.0), f)
+            }
         }
     }
 }
@@ -889,6 +906,7 @@ pub fn on(mut a: App, move m: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .OpenDownload { at } => if at < a.fetching.len() { if !a.fetching[at].path.is_empty() { let path = a.fetching[at].path.clone(); a.errands.push(.OpenFile { path }) } }
         .DropDownload { at } => a.drop_download(at)
         .Drag { tab, kind, x, y } => a.dragged(tab, kind, x, y)
+        .DragFolder { folder, kind, x, y } => a.dragged(0, kind, x, y, folder)
         .Offered { tab, reply } => a.answer_offer(tab, reply)
         .Permit { tab, allow } => a.permit(tab, allow)
         .Sought { text } => {

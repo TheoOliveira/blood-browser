@@ -2,7 +2,7 @@
 /// process gives up its rights and becomes the program. See `cage.c` for what is left to it.
 namespace seiva
 
-extern service Cage { fn enter(mut paths: [u8]) -> i32 = "seiva_cage" }
+extern service Cage { fn enter(mut paths: [u8], port: u32) -> i32 = "seiva_cage" }
 
 pub const CAGE: str = "--cage"
 /// The program is not installed, as `sh` says it.
@@ -10,18 +10,16 @@ pub const MISSING: u8 = 127
 /// This system cannot shut a program in, so it was not run.
 pub const NO_CAGE: u8 = 126
 
-/// Libraries, certificates and how to find a host. Nothing of the user's.
-priv const READABLE: [str; 21] = [
+/// Libraries. Nothing of the user's.
+priv const READABLE: [str; 10] = [
     "/usr", "/lib", "/lib64", "/bin", "/etc/ld.so.cache", "/etc/alternatives", "/etc/localtime"
-    "/etc/ssl", "/etc/pki", "/etc/ca-certificates", "/etc/crypto-policies", "/etc/gnutls"
-    "/etc/resolv.conf", "/etc/hosts", "/etc/host.conf", "/etc/nsswitch.conf", "/etc/gai.conf", "/etc/services"
     "/dev/null", "/dev/urandom", "/dev/random"
 ]
 /// The session's addresses and keys stay out of its sight.
-priv const VARIABLES: [str; 8] = ["PATH", "LANG", "http_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR", "LD_LIBRARY_PATH", "MALLOC_ARENA_MAX"]
+priv const VARIABLES: [str; 4] = ["PATH", "LANG", "LD_LIBRARY_PATH", "MALLOC_ARENA_MAX"]
 
 /// Becomes `args[0]`. Comes back only when that fails, with the status to end with.
-pub fn enter_cage(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.ProcSys, std.os.Libc, Cage } {
+pub fn enter_cage(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.ProcSys, Cage } {
     if args.is_empty() { return MISSING }
     let program = ""
     for dir in env("PATH").split(":") {
@@ -31,8 +29,6 @@ pub fn enter_cage(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys
     let paths = std.bytes.Bytes.new()
     for p in READABLE { paths.push_str("$p\n") }
     paths.push_str("$program\n")
-    let certificates = env("SSL_CERT_FILE")
-    if certificates.starts_with("/") && !certificates.contains("\n") { paths.push_str("$certificates\n") }
     // A page on disk may show the video it names, and only that one.
     for x in args {
         if !x.starts_with("file:/") { continue }
@@ -44,9 +40,14 @@ pub fn enter_cage(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys
         let value = env(name)
         if !value.is_empty() { vars = (move vars).set(name, value) catch { _ => return NO_CAGE } }
     }
-    // Sound waiting in a full pipe is sound that comes late: this one holds 20 ms.
-    if args.contains("pipe:4") { let _ = std.os.Libc.fcntl(4, F_SETPIPE_SZ, 4096) catch { _ => 0 } }
-    if Cage.enter(mut paths.slice_mut(0, paths.len())) != 0 { return NO_CAGE }
+    // The one address it may speak to is ours (see `pull.blood`). Without it, it gets no network at all.
+    let way = env("SEIVA_WAY")
+    let port: u32 = 0
+    if !way.is_empty() {
+        port = std.num.parse_u32(way[(way.rfind(":") catch { _ => return NO_CAGE }) + 1..way.len()]) catch { _ => return NO_CAGE }
+        vars = (move vars).set("http_proxy", way) catch { _ => return NO_CAGE }
+    }
+    if Cage.enter(mut paths.slice_mut(0, paths.len()), port) != 0 { return NO_CAGE }
     std.sys.exec_replace(program, args, vars) catch { _ => return MISSING }
     MISSING
 }

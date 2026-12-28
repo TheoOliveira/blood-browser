@@ -1,0 +1,542 @@
+/// Media Source Extensions: the page fetches a video in parts and hands them over, as YouTube and most
+/// large players do. This half of the script cuts what it gets into units that decode on their own
+/// and knows when each plays. The window keeps the bytes and feeds the decoders (see `player.blood`).
+/// It goes on where `PLAYERS` in `video.blood` stops, inside the same function.
+namespace seiva
+
+pub const SOURCES: str = r#"
+const AHEAD = 1, GAP = 0.3, ROOM = 150e6;
+const made = new Map(), inside = new WeakMap();
+const u16 = (b, i) => b[i] << 8 | b[i + 1], u32 = (b, i) => (b[i] << 24 | b[i + 1] << 16 | b[i + 2] << 8 | b[i + 3]) >>> 0;
+const u64 = (b, i) => u32(b, i) * 4294967296 + u32(b, i + 4);
+const put32 = (b, i, v) => { b[i] = v >>> 24; b[i + 1] = v >>> 16; b[i + 2] = v >>> 8; b[i + 3] = v };
+
+// MP4: a file is boxes, some of which hold more boxes.
+const box = (b, at, stop) => {
+  if (at + 8 > stop) return null;
+  let size = u32(b, at), head = 8;
+  if (size === 1) { if (at + 16 > stop) return null; size = u64(b, at + 8); head = 16 }
+  if (size < head) throw new Error('bad box');
+  return { type: String.fromCharCode(b[at + 4], b[at + 5], b[at + 6], b[at + 7]), at, from: at + head, end: at + size };
+};
+const boxes = (b, at, stop, type) => {
+  const out = [];
+  for (let x; at < stop && (x = box(b, at, stop)); at = x.end) if (x.end <= stop && (!type || x.type === type)) out.push(x);
+  return out;
+};
+const deep = (b, x, ...path) => { for (const t of path) { x = x && boxes(b, x.from, x.end, t)[0] } return x };
+const mp4 = {
+  form: 'mp4',
+  init(b, moov) {
+    const info = { tracks: new Map(), w: 0, h: 0, video: false, sound: false, length: 0 };
+    for (const t of boxes(b, moov.from, moov.end, 'trak')) {
+      const id = deep(b, t, 'tkhd'), clock = deep(b, t, 'mdia', 'mdhd'), kind = deep(b, t, 'mdia', 'hdlr'), list = deep(b, t, 'mdia', 'minf', 'stbl', 'stsd');
+      if (!id || !clock || !kind) continue;
+      const name = String.fromCharCode(...b.subarray(kind.from + 8, kind.from + 12)), video = name === 'vide';
+      info.tracks.set(u32(b, id.from + (b[id.from] ? 20 : 12)), { video, scale: u32(b, clock.from + (b[clock.from] ? 20 : 12)) || 1, each: 0, flags: 0 });
+      if (name === 'soun') info.sound = true;
+      if (video) {
+        info.video = true;
+        const e = list && box(b, list.from + 8, list.end);
+        if (e) { info.w = u16(b, e.from + 24); info.h = u16(b, e.from + 26) }
+      }
+    }
+    const more = deep(b, moov, 'mvex');
+    for (const x of more ? boxes(b, more.from, more.end, 'trex') : []) {
+      const t = info.tracks.get(u32(b, x.from + 4));
+      if (t) { t.each = u32(b, x.from + 12); t.flags = u32(b, x.from + 20) }
+    }
+    const all = deep(b, moov, 'mvhd'), whole = more && deep(b, more, 'mehd');
+    if (all) {
+      const v = b[all.from], scale = u32(b, all.from + (v ? 20 : 12)) || 1;
+      const n = whole ? b[whole.from] ? u64(b, whole.from + 4) : u32(b, whole.from + 4) : v ? u64(b, all.from + 24) : u32(b, all.from + 16);
+      if (n < 4294967295) info.length = n / scale;
+    }
+    return info;
+  },
+  /// When a `moof` plays. Moves it by `shift(start)` seconds, in its own bytes.
+  time(b, moof, info, shift) {
+    let best = null;
+    const clocks = [];
+    for (const f of boxes(b, moof.from, moof.end, 'traf')) {
+      const h = deep(b, f, 'tfhd'), d = deep(b, f, 'tfdt');
+      const t = h && info.tracks.get(u32(b, h.from + 4));
+      if (!t) continue;
+      const hf = u32(b, h.from) & 0xffffff;
+      let i = h.from + 8, each = t.each, flags = t.flags;
+      if (hf & 1) i += 8;
+      if (hf & 2) i += 4;
+      if (hf & 8) { each = u32(b, i); i += 4 }
+      if (hf & 16) i += 4;
+      if (hf & 32) flags = u32(b, i);
+      let at = d ? b[d.from] ? u64(b, d.from + 4) : u32(b, d.from + 4) : 0, low = Infinity, high = -Infinity, count = 0, key = null;
+      for (const r of boxes(b, f.from, f.end, 'trun')) {
+        const rf = u32(b, r.from) & 0xffffff, n = u32(b, r.from + 4), v = b[r.from];
+        let p = r.from + 8, first = null;
+        if (rf & 1) p += 4;
+        if (rf & 4) { first = u32(b, p); p += 4 }
+        for (let k = 0; k < n && p <= r.end; k++) {
+          let long = each, fl = k === 0 && first !== null ? first : flags, late = 0;
+          if (rf & 256) { long = u32(b, p); p += 4 }
+          if (rf & 512) p += 4;
+          if (rf & 1024) { fl = u32(b, p); p += 4 }
+          if (rf & 2048) { late = v ? u32(b, p) | 0 : u32(b, p); p += 4 }
+          if (key === null) key = !(fl & 0x10000);
+          low = Math.min(low, at + late); high = Math.max(high, at + late + long); at += long; count++;
+        }
+      }
+      if (d) clocks.push([d, t]);
+      if (count && (!best || t.video)) best = { start: low / t.scale, end: high / t.scale, count, key: !t.video || key };
+    }
+    if (!best) return null;
+    const by = shift(best.start);
+    if (by) for (const [d, t] of clocks) {
+      const v = b[d.from], old = v ? u64(b, d.from + 4) : u32(b, d.from + 4), to = Math.max(0, Math.round(old + by * t.scale));
+      if (v) { put32(b, d.from + 4, Math.floor(to / 4294967296)); put32(b, d.from + 8, to % 4294967296) } else put32(b, d.from + 4, to);
+    }
+    best.start += by; best.end += by;
+    return best;
+  },
+  /// Takes the whole units off the front of `b`: hands them to `on` and returns how much that was.
+  cut(b, state, on) {
+    let at = 0;
+    for (let x; (x = box(b, at, b.length)) && x.end <= b.length;) {
+      if (x.type === 'moov') { state.info = this.init(b, x); on.init(b.slice(state.head === undefined ? x.at : state.head, x.end), state.info); state.head = undefined }
+      else if (x.type === 'ftyp') { const m = box(b, x.end, b.length); if (!m || m.type === 'moov' && m.end > b.length) return at; if (m.type === 'moov') state.head = x.at }
+      else if (x.type === 'moof') {
+        let end = x.end, m;
+        do { m = box(b, end, b.length); if (!m || m.end > b.length) return at; end = m.end } while (m.type !== 'mdat');
+        if (!state.info) throw new Error('no init');
+        const bytes = b.slice(x.at, end), t = this.time(bytes, box(bytes, 0, bytes.length), state.info, on.shift);
+        if (t) on.unit(bytes, t);
+        at = end; continue;
+      }
+      at = x.end;
+    }
+    return at;
+  },
+};
+
+// WebM: elements, each an id, a size and a body. A size of all ones means "until the next".
+const element = (b, at, stop) => {
+  if (at >= stop) return null;
+  let n = 1; while (n < 5 && !(b[at] & 128 >> n - 1)) n++;
+  if (n > 4) throw new Error('bad element');
+  if (at + n >= stop) return null;
+  let id = 0; for (let i = 0; i < n; i++) id = id * 256 + b[at + i];
+  let p = at + n, m = 1; while (m < 9 && !(b[p] & 128 >> m - 1)) m++;
+  if (m > 8) throw new Error('bad element');
+  if (p + m > stop) return null;
+  let size = b[p] & 255 >> m, open = size === 255 >> m;
+  for (let i = 1; i < m; i++) { size = size * 256 + b[p + i]; if (b[p + i] !== 255) open = false }
+  return { id, at, from: p + m, end: open ? Infinity : p + m + size };
+};
+const elements = (b, from, end) => { const out = []; for (let x; from < end && (x = element(b, from, end)) && x.end <= end; from = x.end) out.push(x); return out };
+const whole = (b, x) => { let v = 0; for (let i = x.from; i < x.end; i++) v = v * 256 + b[i]; return v };
+const real = (b, x) => { const d = new DataView(b.buffer, b.byteOffset + x.from, x.end - x.from); return x.end - x.from === 4 ? d.getFloat32(0) : x.end - x.from === 8 ? d.getFloat64(0) : 0 };
+const CLUSTER = 0x1F43B675, TOP = new Set([CLUSTER, 0x1C53BB6B, 0x1549A966, 0x1654AE6B, 0x114D9B74, 0x1254C367, 0x1941A469, 0x1043A770, 0x1A45DFA3, 0x18538067]);
+const webm = {
+  form: 'webm',
+  init(b, state) {
+    const info = { w: 0, h: 0, video: false, sound: false, length: 0, scale: 1e-3, main: 0, each: 0 };
+    let long = 0;
+    for (const x of state.parts) {
+      if (x.id === 0x1549A966) for (const e of elements(b, x.from, x.end)) { if (e.id === 0x2AD7B1) info.scale = whole(b, e) / 1e9; if (e.id === 0x4489) long = real(b, e) }
+      if (x.id === 0x1654AE6B) for (const t of elements(b, x.from, x.end)) if (t.id === 0xAE) {
+        const e = elements(b, t.from, t.end), get = id => e.find(y => y.id === id), kind = get(0x83) ? whole(b, get(0x83)) : 0, no = get(0xD7) ? whole(b, get(0xD7)) : 1;
+        if (kind === 2) info.sound = true;
+        if (kind === 1 || !info.main) { info.main = no; info.each = get(0x23E383) ? whole(b, get(0x23E383)) / 1e9 : 0 }
+        if (kind === 1) { info.video = true; for (const v of get(0xE0) ? elements(b, get(0xE0).from, get(0xE0).end) : []) { if (v.id === 0xB0) info.w = whole(b, v); if (v.id === 0xBA) info.h = whole(b, v) } }
+      }
+    }
+    info.length = long * info.scale;
+    return info;
+  },
+  cluster(b, x, end, info, shift) {
+    let base = 0, stamp = null, low = Infinity, high = -Infinity, count = 0, key = null;
+    const block = (p, flagged) => {
+      if ((b[p] & 127) !== info.main) return;
+      const t = (base + (u16(b, p + 1) << 16 >> 16)) * info.scale;
+      if (key === null) key = flagged === undefined ? !!(b[p + 3] & 128) : flagged;
+      low = Math.min(low, t); high = Math.max(high, t); count++;
+    };
+    for (const e of elements(b, x.from, end)) {
+      if (e.id === 0xE7) { base = whole(b, e); stamp = e }
+      else if (e.id === 0xA3) block(e.from);
+      else if (e.id === 0xA0) { const l = elements(b, e.from, e.end), k = l.find(y => y.id === 0xA1); if (k) block(k.from, !l.some(y => y.id === 0xFB)) }
+    }
+    if (!count || !stamp) return null;
+    const by = shift(low), to = Math.max(0, Math.round(base + by / info.scale)), last = info.each || (count > 1 ? (high - low) / (count - 1) : 0.02);
+    // Written anew: open ended, with the time in a fixed eight bytes.
+    const bytes = new Uint8Array(22 + end - x.from - (stamp.end - stamp.at));
+    bytes.set([0x1F, 0x43, 0xB6, 0x75, 1, 255, 255, 255, 255, 255, 255, 255, 0xE7, 0x88]);
+    put32(bytes, 14, Math.floor(to / 4294967296)); put32(bytes, 18, to % 4294967296);
+    bytes.set(b.subarray(x.from, stamp.at), 22); bytes.set(b.subarray(stamp.end, end), 22 + stamp.at - x.from);
+    return [bytes, { start: low + by, end: high + last + by, count, key: !info.video || key }];
+  },
+  cut(b, state, on) {
+    let at = 0;
+    for (let x; x = element(b, at, b.length);) {
+      if (x.id === 0x1A45DFA3) { if (x.end > b.length) return at; state.parts = []; state.head = [b.slice(at, x.end)]; at = x.end; continue }
+      // What follows is one after another in it, as if it had no end.
+      if (x.id === 0x18538067) { if (state.head) state.head.push(new Uint8Array([0x18, 0x53, 0x80, 0x67, 1, 255, 255, 255, 255, 255, 255, 255])); at = x.from; continue }
+      let end = x.end;
+      if (end === Infinity) {
+        if (x.id !== CLUSTER) throw new Error('open element');
+        end = x.from;
+        for (let e; e = element(b, end, b.length); end = e.end) if (TOP.has(e.id)) { x.end = end; break } else if (e.end > b.length) return at;
+        if (x.end === Infinity) return at;
+      }
+      if (end > b.length) return at;
+      if (x.id === CLUSTER) {
+        if (!state.info) throw new Error('no init');
+        const u = this.cluster(b, x, end, state.info, on.shift);
+        if (u) on.unit(...u);
+      } else if (state.head && (x.id === 0x1549A966 || x.id === 0x1654AE6B)) {
+        state.head.push(b.slice(at, end));
+        state.parts.push(x);
+        if (x.id === 0x1549A966) state.early = this.init(b, state);
+        else {
+          state.info = this.init(b, state);
+          if (state.early) state.info.scale = state.early.scale, state.info.length = state.early.length;
+          on.init(join(state.head), state.info); state.head = state.early = null;
+        }
+        state.parts = [];
+      }
+      at = end;
+    }
+    return at;
+  },
+};
+const join = list => { const out = new Uint8Array(list.reduce((n, x) => n + x.length, 0)); let at = 0; for (const x of list) { out.set(x, at); at += x.length } return out };
+const text64 = u => { if (u.toBase64) return u.toBase64(); let s = ''; for (let i = 0; i < u.length; i += 8190) s += btoa(String.fromCharCode.apply(null, u.subarray(i, i + 8190))); return s };
+
+const CODECS = /^(avc1|avc3|hvc1|hev1|vp0?8|vp0?9|av01|mp4a\.40|mp4a\.67|opus|flac|vorbis)(\.|$)/i;
+const form = type => {
+  const m = /^\s*(video|audio)\/(mp4|webm)\s*(?:;(.*))?$/i.exec(String(type));
+  if (!m) return null;
+  const c = /codecs\s*=\s*(?:"([^"]*)"|([^;\s]*))/i.exec(m[3] || '');
+  if (c && !(c[1] || c[2] || '').split(',').every(x => CODECS.test(x.trim()))) return null;
+  return m[2].toLowerCase() === 'mp4' ? mp4 : webm;
+};
+const ranges = list => ({ length: list.length, start: i => spot(list, i)[0], end: i => spot(list, i)[1] });
+const spot = (list, i) => { if (!(i >= 0 && i < list.length)) throw oops('IndexSizeError', 'No such range'); return list[i] };
+const spans = units => { const out = []; for (const u of units) { const l = out[out.length - 1]; if (l && u.start <= l[1] + 0.1) l[1] = Math.max(l[1], u.end); else out.push([u.start, u.end]) } return out };
+/// Handlers set as `onupdateend = ...`.
+const handlers = (on, names) => { for (const n of names) { const kept = new WeakMap(); Object.defineProperty(on, 'on' + n, { configurable: true, enumerable: true,
+  get() { return kept.get(this)?.f || null },
+  set(f) { const old = kept.get(this); if (old) this.removeEventListener(n, old.go); kept.delete(this); if (typeof f === 'function') { const go = e => f.call(this, e); kept.set(this, { f, go }); this.addEventListener(n, go) } } }) } };
+const inner = x => { const i = inside.get(x); if (!i) throw new TypeError('Illegal constructor or receiver'); return i };
+let key = null, serial = 1;
+
+class SourceBufferList extends EventTarget {
+  constructor() { super(); if (!key) throw new TypeError('Illegal constructor'); inside.set(this, []) }
+  get length() { return inner(this).length }
+  item(i) { return inner(this)[i] }
+  [Symbol.iterator]() { return inner(this)[Symbol.iterator]() }
+}
+const listed = l => { const a = inner(l); for (let i = 0; i < Math.max(a.length, 4); i++) { if (i < a.length) l[i] = a[i]; else delete l[i] } };
+class SourceBuffer extends EventTarget {
+  constructor() { super(); if (!key) throw new TypeError('Illegal constructor'); inside.set(this, key) }
+  get updating() { return inner(this).updating }
+  get buffered() { const b = inner(this); open(b); return ranges(spans(b.units)) }
+  get mode() { return inner(this).mode }
+  set mode(v) { const b = inner(this); idle(b); if (v === 'segments' || v === 'sequence') { b.mode = v; b.follow = v === 'sequence' } }
+  get timestampOffset() { return inner(this).offset }
+  set timestampOffset(v) { const b = inner(this); idle(b); if (!Number.isFinite(+v)) throw new TypeError('Not a number'); b.offset = +v; b.follow = b.mode === 'sequence'; b.next = b.offset }
+  get appendWindowStart() { return inner(this).low }
+  set appendWindowStart(v) { const b = inner(this); idle(b); b.low = +v }
+  get appendWindowEnd() { return inner(this).high }
+  set appendWindowEnd(v) { const b = inner(this); idle(b); b.high = +v }
+  appendBuffer(data) {
+    const b = inner(this); idle(b);
+    const view = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : data instanceof ArrayBuffer ? new Uint8Array(data) : null;
+    if (!view) throw new TypeError('Not a buffer');
+    if (b.ms.state === 'ended') { b.ms.state = 'open'; soonFire(b.ms.self, 'sourceopen') }
+    room(b.ms, view.length);
+    b.rest = b.rest.length ? join([b.rest, view]) : view.slice();
+    work(b, () => { append(b) });
+  }
+  remove(start, end) {
+    const b = inner(this); idle(b);
+    if (!(start >= 0) || !(end > start)) throw new TypeError('Bad range');
+    work(b, () => cutOut(b, start, end));
+  }
+  abort() {
+    const b = inner(this); open(b);
+    if (b.updating) { clearTimeout(b.job); b.updating = false; fire({ el: this }, 'abort', 'updateend') }
+    b.rest = new Uint8Array(0); b.low = 0; b.high = Infinity;
+    // A new address for the parser, but what the last init said still holds.
+    b.state = { info: b.state.info, parts: [] };
+  }
+  changeType(type) { const b = inner(this); idle(b); const f = form(type); if (!f) throw oops('NotSupportedError', 'Unknown type'); if (f !== b.form) { b.form = f; b.state = { parts: [] } } b.rest = new Uint8Array(0) }
+}
+handlers(SourceBuffer.prototype, ['updatestart', 'update', 'updateend', 'error', 'abort']);
+handlers(SourceBufferList.prototype, ['addsourcebuffer', 'removesourcebuffer']);
+const open = b => { if (!b.ms || !b.ms.list.includes(b)) throw oops('InvalidStateError', 'The buffer was removed') };
+const idle = b => { open(b); if (b.updating) throw oops('InvalidStateError', 'The buffer is still updating') };
+const soonFire = (el, ...names) => setTimeout(() => fire({ el }, ...names));
+const work = (b, job) => {
+  b.updating = true;
+  soonFire(b.self, 'updatestart');
+  b.job = setTimeout(() => {
+    let bad = null;
+    try { job() } catch (e) { bad = e }
+    b.updating = false;
+    if (bad) { fire({ el: b.self }, 'error', 'updateend'); if (b.ms.state === 'open') { b.ms.state = 'ended'; soonFire(b.ms.self, 'sourceended') } if (b.ms.s) hear.fail(b.ms.s, 3); return }
+    if (b.ms.s) grown(b.ms.s);
+    fire({ el: b.self }, 'update', 'updateend');
+  });
+};
+const append = b => {
+  const at = b.form.cut(b.rest, b.state, {
+    shift: start => { if (b.follow) { b.offset = (b.next || 0) - start; b.follow = false } return b.offset },
+    init: (bytes, info) => {
+      if (!info.video && !info.sound) throw new Error('nothing to play');
+      b.info = info; b.init = keep(b, bytes);
+      const ms = b.ms;
+      if (Number.isNaN(ms.duration)) long(ms, info.length || Infinity);
+    },
+    unit: (bytes, t) => {
+      b.next = t.end;
+      if (t.start >= b.high || t.end <= b.low || t.end <= 0) return;
+      for (const u of b.units.slice()) {
+        if (u.end <= t.start + 0.01 || u.start >= t.end - 0.01) continue;
+        if (u.start < t.start - 0.05) u.end = t.start; else forget(b, u);
+      }
+      const u = { ...t, n: keep(b, bytes), size: bytes.length, init: b.init, info: b.info };
+      let i = b.units.length; while (i && b.units[i - 1].start > u.start) i--;
+      b.units.splice(i, 0, u); b.ms.size += u.size;
+    },
+  });
+  b.rest = b.rest.slice(at);
+};
+/// The bytes go to the window, under a number.
+const keep = (b, bytes) => { const n = serial++; if (b.ms.s) tell('put', b.ms.s, { n, data: text64(bytes) }); return n };
+const forget = (b, u) => { b.units.splice(b.units.indexOf(u), 1); b.ms.size -= u.size; if (b.ms.s) tell('drop', b.ms.s, { n: u.n }) };
+const cutOut = (b, start, end) => {
+  let cut = false;
+  for (const u of b.units.slice()) {
+    // Without its first picture the rest of a unit cannot be decoded.
+    if (u.start >= start - 0.05 && u.start < end) { forget(b, u); cut = true }
+    else if (cut && !u.key && u.start < end + 10 && !b.units.some(p => p.end > u.start - 0.1 && p.start < u.start)) forget(b, u);
+    else cut = false;
+  }
+};
+const room = (ms, more) => {
+  if (ms.size + more <= ROOM) return;
+  const t = ms.s ? now(ms.s) : 0;
+  for (const b of ms.list) if (!b.updating) for (const u of b.units.slice()) if (u.end < t - 15) forget(b, u);
+  if (ms.size + more > ROOM) throw oops('QuotaExceededError', 'The buffer is full');
+};
+const long = (ms, v) => { if (Object.is(ms.duration, v)) return; ms.duration = v; if (ms.s) { ms.s.length = v; if (ms.s.ready) fire(ms.s, 'durationchange') } };
+
+class MediaSource extends EventTarget {
+  constructor() {
+    super();
+    const ms = { self: this, state: 'closed', duration: NaN, list: [], size: 0, s: null };
+    key = {}; ms.all = new SourceBufferList(); ms.active = new SourceBufferList(); key = null;
+    inside.set(this, ms);
+  }
+  static isTypeSupported(type) { return !!form(type) && /codecs/i.test(type) || /^(video|audio)\/(mp4|webm)$/i.test(type) }
+  static get canConstructInDedicatedWorker() { return false }
+  get readyState() { return inner(this).state }
+  get sourceBuffers() { return inner(this).all }
+  get activeSourceBuffers() { return inner(this).active }
+  get duration() { const ms = inner(this); return ms.state === 'closed' ? NaN : ms.duration }
+  set duration(v) {
+    const ms = inner(this); v = +v;
+    if (Number.isNaN(v) || v < 0) throw new TypeError('Bad duration');
+    if (ms.state !== 'open' || ms.list.some(b => b.updating)) throw oops('InvalidStateError', 'The source is busy or not open');
+    long(ms, v);
+  }
+  addSourceBuffer(type) {
+    const ms = inner(this), f = form(type);
+    if (!type) throw new TypeError('No type');
+    if (!f) throw oops('NotSupportedError', 'Unknown type');
+    if (ms.state !== 'open') throw oops('InvalidStateError', 'The source is not open');
+    if (ms.list.length >= 4) throw oops('QuotaExceededError', 'Too many buffers');
+    const b = key = { ms, form: f, state: { parts: [] }, rest: new Uint8Array(0), units: [], updating: false, mode: 'segments', offset: 0, low: 0, high: Infinity, next: 0, follow: false, info: null, init: 0 };
+    b.self = new SourceBuffer(); key = null;
+    ms.list.push(b);
+    for (const l of [ms.all, ms.active]) { inner(l).push(b.self); listed(l); soonFire(l, 'addsourcebuffer') }
+    return b.self;
+  }
+  removeSourceBuffer(x) {
+    const ms = inner(this), b = ms.list.find(y => y.self === x);
+    if (!b) throw oops('NotFoundError', 'Not of this source');
+    if (b.updating) x.abort();
+    for (const u of b.units.slice()) forget(b, u);
+    ms.list.splice(ms.list.indexOf(b), 1);
+    for (const l of [ms.all, ms.active]) { const a = inner(l); a.splice(a.indexOf(x), 1); listed(l); soonFire(l, 'removesourcebuffer') }
+    if (ms.s) ms.s.shape = '';
+  }
+  endOfStream(why) {
+    const ms = inner(this);
+    if (ms.state !== 'open' || ms.list.some(b => b.updating)) throw oops('InvalidStateError', 'The source is busy or not open');
+    ms.state = 'ended';
+    soonFire(this, 'sourceended');
+    if (why) { if (ms.s) hear.fail(ms.s, why === 'network' ? 2 : 3); return }
+    const end = Math.max(0, ...ms.list.map(b => b.units.length ? b.units[b.units.length - 1].end : 0));
+    if (end) long(ms, end);
+    if (ms.s) grown(ms.s);
+  }
+  setLiveSeekableRange(a, b) { inner(this).live = [a, b] }
+  clearLiveSeekableRange() { inner(this).live = null }
+}
+handlers(MediaSource.prototype, ['sourceopen', 'sourceended', 'sourceclose']);
+
+// How a video of this kind goes on: with what there is, and not beyond.
+
+const attach = (s, ms) => {
+  s.ms = ms; ms.s = s; s.length = NaN;
+  // A page may hand the same source to another player, and must then fill it again.
+  setTimeout(() => { if (s.ms === ms && ms.state === 'closed') { ms.state = 'open'; ms.duration = NaN; fire({ el: ms.self }, 'sourceopen') } });
+};
+const detach = s => {
+  const ms = s.ms;
+  if (!ms) return;
+  s.ms = null; ms.s = null; ms.state = 'closed'; ms.size = 0; ms.duration = NaN;
+  for (const b of ms.list) { clearTimeout(b.job); b.updating = false; b.units = [] }
+  ms.list = [];
+  for (const l of [ms.all, ms.active]) { inner(l).length = 0; listed(l) }
+  soonFire(ms.self, 'sourceclose');
+};
+const filled = s => {
+  const of = s.ms.list.filter(b => b.info), end = s.ms.state === 'ended' ? Infinity : 0;
+  if (!of.length || of.length < s.ms.list.length) return [];
+  let out = null;
+  for (const b of of) {
+    const mine = spans(b.units);
+    if (end && mine.length) mine[mine.length - 1][1] = Math.max(mine[mine.length - 1][1], s.length);
+    out = out ? out.flatMap(([a, z]) => mine.map(([c, d]) => [Math.max(a, c), Math.min(z, d)]).filter(([c, d]) => d > c)) : mine;
+  }
+  return out;
+};
+/// How many seconds are there from `t` on. Less than nothing when it has none.
+const ahead = (s, t) => { const r = filled(s).find(([a, z]) => a <= t + GAP && z > t); return r ? r[1] - Math.max(t, r[0]) : -1 };
+const enough = (s, t) => { const n = ahead(s, t); return n >= AHEAD || n >= 0 && s.ms.state === 'ended' };
+/// What one buffer has from `t` on that one decoder can take: up to a hole, or to another quality.
+const line = (b, t) => {
+  let i = -1;
+  b.units.forEach((u, k) => { if (u.key && u.start <= t + GAP) i = k });
+  if (i < 0) return null;
+  const f = { b, list: [b.units[i].init, b.units[i].n], given: [b.units[i]], last: b.units[i], done: false, turn: Infinity };
+  extend(f);
+  return f;
+};
+const extend = f => {
+  const from = f.list.length, u = f.b.units;
+  for (let i = u.indexOf(f.last) + 1; i > 0 && i < u.length && !f.done; i++) {
+    if (u[i].start > f.last.end + GAP) break;
+    if (u[i].init !== f.last.init) { if (!u[i].key) continue; f.done = true; f.turn = u[i].start; break }
+    f.list.push(u[i].n); f.given.push(u[i]); f.last = u[i];
+  }
+  if (!f.done && f.b.ms.state === 'ended' && f.last === u[u.length - 1]) f.done = true;
+  return f.list.slice(from);
+};
+const run = s => {
+  const t = s.time, ms = s.ms;
+  s.lines = [];
+  if (ms.state === 'ended' && !s.paused && t > s.length - 0.05) {
+    s.fed = null;
+    if (s.seeking) { s.seeking = false; fire(s, 'seeked') }
+    settle(s); hear.end(s, 1);
+    return;
+  }
+  if (!(s.paused ? ahead(s, t) >= 0 : enough(s, t))) { wait(s); return }
+  for (const b of ms.list) { const f = line(b, t); if (f) s.lines.push(f) }
+  const v = s.lines.find(f => s.bare || f.b.info.video);
+  if (!v) { wait(s); return }
+  s.stalled = false;
+  const i = v.last.info, rate = v.last.count / Math.max(v.last.end - v.last.start, 0.001);
+  if (!s.bare && (i.w !== s.w || i.h !== s.h)) { s.w = i.w; s.h = i.h; if (s.ready) fire(s, 'resize') }
+  if (s.paused) { const u = v.b.units, k = u.findIndex(x => x.end > t); v.list = v.list.slice(0, 2 + Math.max(0, v.list.indexOf((u[k] || v.last).n) - 1) + 1); v.done = true }
+  // One buffer may hold both, and then feeds both decoders.
+  const feeds = [];
+  for (const f of s.lines) for (const sound of s.bare ? [false] : [false, true]) if (sound ? f.b.info.sound && !s.paused : f === v) feeds.push({ sound, webm: f.b.form === webm, list: f.list, done: f.done });
+  s.fed = feeds.map(f => s.lines.find(l => l.list === f.list));
+  tell('play', s, { from: t, still: s.paused, ...how(s), unseen: s.bare, w: i.w, h: i.h, fps: Math.min(60, Math.max(1, Math.round(rate * 100) / 100)), until: Math.min(v.turn, 1e6), feeds });
+};
+const wait = s => {
+  s.time = now(s); s.running = s.busy = s.late = false; s.run++;
+  tell('pause', s);
+  if (!s.stalled) { s.stalled = true; if (!s.paused || s.seeking) fire(s, 'waiting') }
+};
+/// More came, or some went.
+const grown = s => {
+  const ms = s.ms;
+  if (s.error || !ms.list.length || ms.list.some(b => !b.info)) return;
+  if (!s.ready) {
+    const v = !s.unseen && ms.list.find(b => b.info.video);
+    s.bare = !v; s.w = v ? v.info.w : 0; s.h = v ? v.info.h : 0; s.length = ms.duration; s.ready = 1;
+    if (v) size(s);
+    fire(s, 'durationchange', 'loadedmetadata');
+  }
+  const t = now(s);
+  grade(s, t);
+  // The page took back what the decoder already has, to put another quality there.
+  if (s.running && s.fed && enough(s, t) && s.fed.some(f => f.given.some(u => u.end > t + AHEAD && !f.b.units.includes(u)))) { start(s); return }
+  if (s.fed && !s.stalled && !s.paused) for (const f of new Set(s.fed)) {
+    if (f.done) continue;
+    const more = extend(f);
+    if (more.length || f.done) s.fed.forEach((g, at) => { if (g === f) tell('feed', s, { at, list: more, done: f.done }) });
+  }
+  if (s.stalled && (s.paused ? ahead(s, t) >= 0 : enough(s, t)) || s.paused && !s.shown && !s.drawn && ahead(s, t) >= 0 && !s.el.poster) { s.drawn = true; s.stalled = false; start(s) }
+};
+const grade = (s, t) => {
+  const n = ahead(s, t), old = s.ready;
+  s.ready = n < 0 ? 1 : enough(s, t) ? 4 : n > 0.1 ? 3 : 2;
+  if (old < 2 && s.ready >= 2 && !s.loaded) { s.loaded = true; fire(s, 'loadeddata') }
+  if (old < 3 && s.ready >= 3) { fire(s, 'canplay'); if (s.el.autoplay && s.paused && !s.begun) s.el.play().catch(() => {}) }
+  if (old < 4 && s.ready === 4) fire(s, 'canplaythrough');
+};
+/// Now and then: is there still something to show, and has a turn to another quality come?
+const check = s => {
+  if (!s.ready || s.error) return;
+  const t = now(s);
+  grade(s, t);
+  if (s.paused || !s.running) return;
+  if (ahead(s, t) < 0.05 && !(s.ms.state === 'ended' && t > s.length - 0.5)) { wait(s); grown(s); return }
+  if (s.fed && s.fed.some(f => f !== lead(s) && f.turn <= t)) start(s);
+};
+/// The feed whose pictures tell the time.
+const lead = s => (s.fed || []).find(f => s.bare || f.b.info.video);
+const over = (s, pictures) => {
+  const t = now(s), v = lead(s);
+  // Nothing came of more than a second of video: it cannot be decoded.
+  if (!pictures && v && Math.min(v.turn, v.last.end) - s.time > 1) { hear.fail(s, 3); return false }
+  if (s.ms.state === 'ended' && !(v && v.turn < Infinity)) return true;
+  s.time = v && v.turn < Infinity ? Math.max(t, v.turn) : t;
+  s.running = false;
+  start(s);
+  return false;
+};
+
+const place64 = URL.createObjectURL, take = URL.revokeObjectURL;
+URL.createObjectURL = function (x) {
+  if (!(x instanceof MediaSource)) return place64.call(URL, x);
+  const url = 'blob:' + location.origin + '/' + (crypto.randomUUID ? crypto.randomUUID() : 'seiva-' + serial++);
+  made.set(url, inner(x));
+  return url;
+};
+URL.revokeObjectURL = function (url) { if (!made.delete(String(url))) take.call(URL, url) };
+const given = new WeakMap(), old = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'srcObject');
+Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', { configurable: true, enumerable: true,
+  get() { return given.get(this) || (old && old.get ? old.get.call(this) : null) },
+  set(v) {
+    if (v instanceof MediaSource && this instanceof HTMLMediaElement) { given.set(this, v); load(this); return }
+    const had = given.delete(this);
+    if (old && old.set) old.set.call(this, v);
+    if (had) load(this);
+  } });
+for (const c of [MediaSource, SourceBuffer, SourceBufferList]) Object.defineProperty(window, c.name, { configurable: true, writable: true, value: c });
+// Players ask here too. The engine says what it plays by itself, which is nothing.
+const asked = navigator.mediaCapabilities && Object.getPrototypeOf(navigator.mediaCapabilities), info = asked && asked.decodingInfo;
+if (info) asked.decodingInfo = function (c) {
+  const kinds = c && !c.keySystemConfiguration && (c.type === 'media-source' || c.type === 'file') ? [c.video, c.audio].filter(Boolean) : [];
+  if (!kinds.length || !kinds.every(k => form(k.contentType))) return info.call(this, c);
+  return Promise.resolve({ supported: true, smooth: !c.video || c.video.width * c.video.height <= 1920 * 1088, powerEfficient: false, keySystemAccess: null, configuration: c });
+};
+if (!HTMLVideoElement.prototype.getVideoPlaybackQuality) HTMLVideoElement.prototype.getVideoPlaybackQuality = function () { return { creationTime: performance.now(), totalVideoFrames: Math.round((this.currentTime || 0) * 30), droppedVideoFrames: 0, corruptedVideoFrames: 0 } };
+"#

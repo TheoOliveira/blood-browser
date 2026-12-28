@@ -292,10 +292,14 @@ priv fn show_frames(mut a: App, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool 
 pub fn main() -> u8 {
     let args = provide { std.sys.Host } { std.os.args() }
     if args.len() > 1 && args[0] == CAGE { return provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, Cage } { enter_cage(args[1..args.len()].to_vec()) } }
-    provide { std.sys.Host, ui.WindowHost, std.os.Libc, pty.PtySys } { run() }
+    if args.len() == 1 && args[0] == VOICE { return provide { Voice } { voice() } }
+    provide { std.sys.Host, std.sys.ProcSys, ui.WindowHost, std.os.Libc, pty.PtySys } { run() }
 }
 
-priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc, pty.PtySys } {
+priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui.WindowHost, std.os.Libc, pty.PtySys } {
+    // A decoder that ends while it is being written to must not end the window.
+    let quiet = std.sys.ignore_sigpipe_scoped() catch { _ => return 1 }
+    defer quiet.restore()
     let data = data_dir()
     std.sys.Fs.make_dir_all("$data/profile") catch { e => { std.sys.Stdio.eprintln("seiva: $e"); return 1 } }
     let path = "$data/session.json"
@@ -331,6 +335,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc, pty.PtySys } {
     let links = listen(data)
     let links_watch = if links >= 0 { sh.watch_fd(links, LINKS) } else { Option<ui.FdWake>.None }
     let players: Vec<Player> = []
+    let calls = open_exchange(mut a, sh)
     let keepers: Vec<Keeper> = []
     let shells: Vec<Running> = []
     let wrote = std.bytes.Bytes.new()
@@ -357,6 +362,8 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc, pty.PtySys } {
         show_icons(mut a, mut sh)
         if show_frames(mut a, mut sh, mut pixels) { dirty = true }
         a.run_players(mut players, sh, data)
+        let hungry = a.feed_players(mut players)
+        if a.exchange(mut calls, sh) && any_silent(players) { hungry = true }
         if a.show_videos(mut sh, mut pixels) { dirty = true }
         a.send(mut engine)
         if std.mem.replace(mut a.clipboard, Option<str>.None) is .Some(text) { let _ = sh.clipboard_write(text) }
@@ -379,7 +386,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc, pty.PtySys } {
             if typing is .Some(id) { scene.input_with(mut a, ui.Input.Focus { id }, draw, on); dirty = true }
             was_typing = typing
         }
-        if a.fullscreen != full { full = a.fullscreen; let _ = ui.WindowHost.toggle_fullscreen(sh.host_handle()) }
+        if a.wants_screen() != full { full = !full; dirty = true; let _ = ui.WindowHost.toggle_fullscreen(sh.host_handle()) }
         let name = match a.current() { .Some(i) => "${a.tabs[i].name()} — Seiva", .None => "Seiva" }
         if name != title { let _ = sh.set_title(name); title = name }
         let shape = if a.widening || a.on_edge(hand) { ui.PointerCursor.ResizeEW } else if a.link { ui.PointerCursor.Pointer } else { ui.PointerCursor.Default }
@@ -387,7 +394,8 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc, pty.PtySys } {
         if engine.heard && a.unsaved && a.now_ns > saved_ns + SAVE_GAP_NS { save(mut a, path); saved_ns = a.now_ns }
 
         // The vault's last words may come before its program ends, and the end wakes nobody.
-        let wait: u64 = if dirty || !a.errands.is_empty() { 0 } else if live || hand.pending { 8 } else if !keepers.is_empty() { 50 } else if !engine.heard && !a.lost { 100 } else if a.unsaved || !a.toast.is_empty() || a.veiled() { 250 } else { 30_000 }
+        let wait: u64 = if dirty || !a.errands.is_empty() { 0 } else if live || hand.pending || hungry { 8 } else if !keepers.is_empty() { 50 } else if !engine.heard && !a.lost { 100 } else if a.unsaved || !a.toast.is_empty() || a.veiled() { 250 } else { 30_000 }
+        if picture_wait(players, std.sys.Clock.now()) is .Some(ms) { wait = std.num.min(wait, ms) }
         wait = a.shell_wait(wait)
         // One that was closed is on its way out.
         if shells.len() > a.shells.len() { wait = std.num.min(wait, 50) }
@@ -398,14 +406,14 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc, pty.PtySys } {
         a.now_ns = std.sys.Clock.now()
         for k in 0..n {
             let ev = events.get(k)
-            if ev.kind == WAKE || ev.kind == PICTURES || ev.kind == SHELLS || ev.kind == VAULTS { continue }
+            if ev.kind == WAKE || ev.kind == PICTURES || ev.kind == CALLS || ev.kind == SHELLS || ev.kind == VAULTS { continue }
             if ev.kind == LINKS {
                 read_links(mut a, links, data, mut scratch)
                 if links_watch is .Some(w) { let _ = w.rearm() }
                 dirty = true
                 continue
             }
-            if ev.kind == EV_FULL { full = ev.a == 1; a.set_fullscreen(full); dirty = true; continue }
+            if ev.kind == EV_FULL { full = ev.a == 1; a.screen_given(full); dirty = true; continue }
             if ev.kind == EV_RIGHT || ev.kind == EV_MIDDLE {
                 hand.x = ev.a.to_f32() / 16.0
                 hand.y = ev.b.to_f32() / 16.0
@@ -496,6 +504,7 @@ priv fn run() -> u8 needs { Os, ui.WindowHost, std.os.Libc, pty.PtySys } {
     // An engine that never answered is most likely a second window: the session is the first one's.
     if engine.heard { save(mut a, path) }
     for p in move players { stop_player(move p) }
+    close_exchange(move calls)
     for k in move keepers { stop_keeper(move k) }
     end_shells(move shells)
     if watch is .Some(w) { w.close() }

@@ -710,33 +710,117 @@ test "a video is known, played, followed and ended" {
     assert a.videos[0].natural.seconds == 20.5
     page_says(mut a, "{\"op\":\"play\",\"id\":1,\"run\":2,\"from\":4.5,\"still\":false,\"volume\":0.5}")
     assert a.video_playing(a.tabs[0].id)
-    let args = std.text.join(decode_args(a, a.videos[0], 640, 360, true), " ")
-    assert args.contains("-ss 4500ms")
-    assert args.contains("-re -i https://v.test/a.mp4")
-    assert args.contains("volume=0.5")
-    assert args.contains("-tls_verify 1")
-    assert args.contains("-referer https://a.test/ ")
+    let args = std.text.join(decode_args(a.videos[0], 640, 360, true), " ")
+    // From the start of the video on, whatever number its first picture has.
+    assert args.contains("-copyts -start_at_zero -ss 4500ms") && args.contains("setpts=PTS-4500/1000/TB") && args.contains("asetpts=PTS-4500/1000/TB")
+    assert args.contains("-re -i http://v.test.https.seiva:443/a.mp4")
     a.video_frame(0, 4.5, true)
     assert said(mut a).contains("(1,2,'going')")
     a.video_over(0, 100)
-    assert said(mut a).contains("(1,2,'end')")
+    assert said(mut a).contains("(1,2,'end',100)")
     assert !a.video_playing(a.tabs[0].id)
+}
+
+priv fn asks(mut a: App, n: u64, line: str, range: str) {
+    a.pulls.push(Pull { n })
+    let pass = std.enc.base64_str("${a.tabs[0].id}-1:chave", .Standard)
+    a.pull_heard(n, std.bytes.of_str("GET $line HTTP/1.1\r\nRange: $range\r\n"))
+    a.pull_heard(n, std.bytes.of_str("Proxy-Authorization: Basic $pass\r\n\r\n"))
+}
+
+test "FFmpeg fetches through the page, a piece at a time" {
+    let a = with_video()
+    a.gate = "chave"
+    asks(mut a, 1, "http://v.test.https.seiva:443/a.mp4", "bytes=100-")
+    let out = said(mut a)
+    assert out.contains("Fetch.enable") && out.contains("\"urlPattern\":\"https://v.test/a.mp4\"")
+    assert out.contains("'fetch',\\\"https://v.test/a.mp4\\\",1,1")
+    let paused = "{\"method\":\"Fetch.requestPaused\",\"params\":{\"requestId\":\"J\",\"networkId\":\"N\",\"request\":{\"url\":\"https://v.test/a.mp4\",\"headers\":{\"Referer\":\"https://a.test/\"}}"
+    hear(mut a, "$paused},\"sessionId\":\"S\"}")
+    out = said(mut a)
+    assert out.contains("bytes=100-262243") && out.contains("Referer") && out.contains("\"interceptResponse\":true")
+    hear(mut a, "$paused,\"responseStatusCode\":206,\"responseHeaders\":[{\"name\":\"content-range\",\"value\":\"bytes 100-102/103\"}]},\"sessionId\":\"S\"}")
+    assert said(mut a).contains("Fetch.getResponseBody")
+    a.pull_body(1, std.json.Value.parse("{\"body\":\"AAEC\",\"base64Encoded\":true}")?)
+    // The page's own request ends there, and says so too late to matter.
+    assert said(mut a).contains("Fetch.failRequest")
+    let head = std.text.from_utf8_lossy(a.pulls[0].out.view_of())
+    assert head.contains("206 Partial") && head.contains("bytes 100-102/103") && a.pulls[0].state == .Over
+}
+
+test "only our FFmpeg gets through, and only to where the page may go" {
+    let a = with_video()
+    a.gate = "outra"
+    asks(mut a, 1, "http://v.test/a.mp4", "bytes=0-")
+    assert std.text.from_utf8_lossy(a.pulls[0].out.view_of()).contains("403")
+    a.gate = "chave"
+    asks(mut a, 2, "http://ads.doubleclick.net/a.mp4", "bytes=0-")
+    assert std.text.from_utf8_lossy(a.pulls[1].out.view_of()).contains("403")
+    a.pulls.push(Pull { n: 3 })
+    a.pull_heard(3, std.bytes.of_str("GET http://v.test/a.mp4 HTTP/1.1\r\n\r\n"))
+    assert std.text.from_utf8_lossy(a.pulls[2].out.view_of()).contains("407")
+    assert !said(mut a).contains("Fetch.enable")
+}
+
+test "a video that moved is asked for again, by FFmpeg" {
+    let a = with_video()
+    a.gate = "chave"
+    asks(mut a, 1, "http://v.test.https.seiva:443/a.mp4", "bytes=0-")
+    let paused = "{\"method\":\"Fetch.requestPaused\",\"params\":{\"requestId\":\"J\",\"networkId\":\"N\",\"request\":{\"url\":\"https://v.test/a.mp4\",\"headers\":{}}"
+    hear(mut a, "$paused},\"sessionId\":\"S\"}")
+    hear(mut a, "$paused,\"responseStatusCode\":302,\"responseHeaders\":[{\"name\":\"Location\",\"value\":\"https://cdn.test/b.mp4\"}]},\"sessionId\":\"S\"}")
+    assert said(mut a).contains("Fetch.failRequest")
+    assert std.text.from_utf8_lossy(a.pulls[0].out.view_of()).contains("Location: http://cdn.test.https.seiva:443/b.mp4\r\n")
+    assert moved_by_us("https://v.test/a", "//cdn.test/b") == "http://cdn.test.https.seiva:443/b"
+    assert moved_by_us("https://v.test/a", "/b") == "/b"
+}
+
+test "addresses lead here and back" {
+    assert by_us("https://a.test/x?y=1") == "http://a.test.https.seiva:443/x?y=1"
+    assert truly("http://a.test.https.seiva:443/x?y=1") == "https://a.test/x?y=1"
+    assert truly(by_us("https://a.test:8443/x")) == "https://a.test:8443/x"
+    assert truly("http://a.test:80/x") == "http://a.test/x"
+    let list = list_by_us("#EXT-X-KEY:METHOD=AES-128,URI=\"https://k.test/k\"\nhttps://v.test:444/1.ts\n2.ts\n")
+    assert list == "#EXT-X-KEY:METHOD=AES-128,URI=\"http://k.test.https.seiva:443/k\"\nhttp://v.test.https.seiva:444/1.ts\n2.ts\n"
+}
+
+test "a video in parts is kept, fed in order and forgotten" {
+    let a = live()
+    page_says(mut a, "{\"op\":\"load\",\"id\":1,\"run\":1,\"parts\":true}")
+    assert a.videos[0].known is .Yes
+    page_says(mut a, "{\"op\":\"put\",\"id\":1,\"run\":1,\"n\":7,\"data\":\"AAEC\"}")
+    page_says(mut a, "{\"op\":\"put\",\"id\":1,\"run\":1,\"n\":8,\"data\":\"AwQ=\"}")
+    page_says(mut a, "{\"op\":\"put\",\"id\":1,\"run\":1,\"n\":9,\"data\":\"?\"}")
+    assert a.videos[0].store.len() == 2 && a.videos[0].store[1].bytes.len() == 2
+    page_says(mut a, "{\"op\":\"play\",\"id\":1,\"run\":2,\"from\":4.5,\"still\":false,\"volume\":1,\"w\":640,\"h\":360,\"fps\":25,\"until\":9,\"feeds\":[{\"sound\":false,\"webm\":true,\"list\":[7],\"done\":false}]}")
+    assert a.video_playing(a.tabs[0].id)
+    // Meant for an older run, then for this one.
+    page_says(mut a, "{\"op\":\"feed\",\"id\":1,\"run\":1,\"at\":0,\"list\":[9],\"done\":true}")
+    page_says(mut a, "{\"op\":\"feed\",\"id\":1,\"run\":2,\"at\":0,\"list\":[8],\"done\":true}")
+    assert a.videos[0].feeds[0].list.len() == 2 && a.videos[0].feeds[0].list[1] == 8 && a.videos[0].feeds[0].done
+    let args = std.text.join(part_args(a.videos[0], a.videos[0].feeds[0], 640, 360), " ")
+    assert args.contains("-protocol_whitelist pipe ") && args.contains("-f matroska -i pipe:5")
+    assert args.contains("trim=start=4.5:end=9") && args.contains("fps=25")
+    page_says(mut a, "{\"op\":\"drop\",\"id\":1,\"run\":2,\"n\":7}")
+    assert a.videos[0].store.len() == 1 && a.videos[0].store[0].n == 8
 }
 
 test "a video on disk goes to FFmpeg by its path" {
     let a = with_video()
     a.videos[0].url = "file:///tmp/meu%20v%C3%ADdeo%20100%25.mp4"
-    let args = decode_args(a, a.videos[0], 640, 360, true)
+    let args = decode_args(a.videos[0], 640, 360, true)
     assert args.contains("file:/tmp/meu vídeo 100%.mp4")
     assert std.text.join(args, " ").contains("-protocol_whitelist file ")
 }
 
-test "a muted video has no sound, and a still is one picture" {
+test "loudness changes nothing else, and a still is one silent picture" {
     let a = with_video()
+    // Its sound is only turned down, by `voice.c`, so that it can come back at once.
     page_says(mut a, "{\"op\":\"play\",\"id\":1,\"run\":2,\"from\":0,\"still\":false,\"volume\":0}")
-    assert !std.text.join(decode_args(a, a.videos[0], 640, 360, true), " ").contains("pipe:4")
+    page_says(mut a, "{\"op\":\"loud\",\"id\":1,\"run\":2,\"volume\":0.5}")
+    assert a.videos[0].volume == 0.5 && a.videos[0].run == 2 && a.videos[0].wanted
     page_says(mut a, "{\"op\":\"play\",\"id\":1,\"run\":3,\"from\":0,\"still\":true,\"volume\":1}")
-    let args = std.text.join(decode_args(a, a.videos[0], 640, 360, true), " ")
+    let args = std.text.join(decode_args(a.videos[0], 640, 360, true), " ")
     assert args.contains("-frames:v 1") && !args.contains("pipe:4") && !args.contains("-re ")
     assert !a.video_playing(a.tabs[0].id)
 }
@@ -794,8 +878,106 @@ test "the key colour becomes transparent only where the video is" {
 test "a turned video swaps its sides, and a cover picture is no video" {
     let n = natural_of("{\"streams\":[{\"codec_type\":\"video\",\"width\":500,\"height\":500,\"disposition\":{\"attached_pic\":1}},{\"codec_type\":\"video\",\"width\":1920,\"height\":1080,\"avg_frame_rate\":\"0/0\",\"side_data_list\":[{\"rotation\":-90}]}],\"format\":{}}")
     assert n == .Some(Natural { w: 1080, h: 1920, fps: 30.0, seconds: 0.0, sound: false })
-    assert natural_of("{\"streams\":[{\"codec_type\":\"audio\"}]}") is .None
+    assert natural_of("{\"streams\":[{\"codec_type\":\"audio\"}]}") == .Some(Natural { sound: true })
+    assert natural_of("{\"streams\":[]}") is .None
     assert natural_of("") is .None
+}
+
+priv fn frame_says(mut a: App, world: u64, m: str) {
+    hear(mut a, "{\"method\":\"Runtime.bindingCalled\",\"params\":{\"name\":\"__seivaVideo\",\"payload\":${quoted(m)},\"executionContextId\":$world},\"sessionId\":\"S\"}")
+}
+
+/// A page with the frame F, whose scripts run in context 7, at (100, 50), 300 by 200.
+priv fn with_frame() -> App {
+    let a = live()
+    hear(mut a, "{\"method\":\"Page.frameAttached\",\"params\":{\"frameId\":\"F\",\"parentFrameId\":\"T\"},\"sessionId\":\"S\"}")
+    hear(mut a, "{\"method\":\"Runtime.executionContextCreated\",\"params\":{\"context\":{\"id\":7,\"origin\":\"https://b.test\",\"auxData\":{\"isDefault\":true,\"frameId\":\"F\"}}},\"sessionId\":\"S\"}")
+    frame_says(mut a, 7, "{\"op\":\"load\",\"id\":1,\"run\":1,\"url\":\"https://v.test/b.mp4\"}")
+    assert said(mut a).contains("DOM.getFrameOwner")
+    reply(mut a, "{\"backendNodeId\":42}")
+    assert said(mut a).contains("DOM.getBoxModel")
+    reply(mut a, "{\"model\":{\"content\":[100,50,400,50,400,250,100,250]}}")
+    a
+}
+
+test "a video in a frame is told from the page's own, and placed and cut by its frame" {
+    let a = with_frame()
+    page_says(mut a, "{\"op\":\"load\",\"id\":1,\"run\":1,\"url\":\"https://v.test/a.mp4\"}")
+    assert a.videos.len() == 2
+    frame_says(mut a, 7, "{\"op\":\"place\",\"id\":1,\"run\":1,\"x\":10,\"y\":20,\"w\":640,\"h\":360,\"fit\":\"contain\"}")
+    assert a.videos[0].box(1.0, Area { w: 1000.0, h: 800.0 }) == Area { x: 110.0, y: 70.0, w: 290.0, h: 180.0 }
+    let _ = said(mut a)
+    a.video_probed(0, PROBED)
+    let out = said(mut a)
+    assert out.contains("(1,1,'meta'") && out.contains("\"contextId\":7")
+    // The frame goes elsewhere, and its video with it.
+    hear(mut a, "{\"method\":\"Page.frameDetached\",\"params\":{\"frameId\":\"F\"},\"sessionId\":\"S\"}")
+    assert a.videos.len() == 1 && a.videos[0].world == 0
+}
+
+test "a page on disk may show files, but not a site framed in it" {
+    let a = with_frame()
+    a.tabs[0].url = "file:///home/a.html"
+    assert a.is_local(0, 0) && !a.is_local(0, 7)
+    frame_says(mut a, 7, "{\"op\":\"load\",\"id\":2,\"run\":1,\"url\":\"file:///etc/passwd\"}")
+    assert a.videos[a.videos.len() - 1].known is .Failed
+}
+
+test "a page fills the window while it is looked at, and Escape ends that" {
+    let a = with_frame()
+    frame_says(mut a, 7, "{\"op\":\"full\",\"on\":true}")
+    assert a.full() == .Some(0) && a.areas()[0] == Area { x: 0.0, y: 0.0, w: a.window.w.to_f32(), h: a.window.h.to_f32() }
+    // The frame must fill its page too.
+    assert said(mut a).contains("DOM.resolveNode") && a.behind(0, 0) && !a.behind(0, 7)
+    assert a.shortcut(ui.engine.HOST_KEY_ESCAPE, 0)
+    assert a.full() is .None && said(mut a).contains("exitFullscreen")
+    // The desktop takes the screen back from the page, and that never was the user's own full screen.
+    page_says(mut a, "{\"op\":\"full\",\"on\":true}")
+    a.screen_given(true)
+    assert a.wants_screen() && !a.fullscreen
+    a.screen_given(false)
+    assert !a.wants_screen() && a.full() is .None
+    page_says(mut a, "{\"op\":\"full\",\"on\":true}")
+    assert a.full() == .Some(0)
+    a.open("https://c.test/")
+    a.sync()
+    assert a.tabs[0].full == 0
+}
+
+test "sound alone tells the time by pictures of itself, and speed leaves its pitch" {
+    let a = live()
+    page_says(mut a, "{\"op\":\"load\",\"id\":1,\"run\":1,\"url\":\"https://v.test/a.mp3\",\"unseen\":true}")
+    a.video_probed(0, PROBED)
+    assert a.videos[0].bare()
+    page_says(mut a, "{\"op\":\"play\",\"id\":1,\"run\":2,\"from\":0,\"still\":false,\"volume\":1,\"rate\":0.25}")
+    let args = std.text.join(decode_args(a.videos[0], 2, 2, true), " ")
+    assert args.contains("showwaves") && args.contains("atempo=0.5,atempo=0.5") && args.contains("pipe:4") && !args.contains("-re ")
+    assert !std.text.join(decode_args(a.videos[0], 2, 2, false), " ").contains("pipe:4")
+    let b = with_video()
+    page_says(mut b, "{\"op\":\"play\",\"id\":1,\"run\":2,\"from\":0,\"still\":false,\"volume\":1,\"rate\":2}")
+    // As many pictures a second on the screen as before.
+    assert b.videos[0].fps() < 15.0 && std.text.join(decode_args(b.videos[0], 2, 2, true), " ").contains("atempo=2")
+}
+
+test "what was fetched is given again without asking, until its video is gone" {
+    let a = with_video()
+    a.gate = "chave"
+    asks(mut a, 1, "http://v.test.https.seiva:443/a.mp4", "bytes=0-")
+    let paused = "{\"method\":\"Fetch.requestPaused\",\"params\":{\"requestId\":\"J\",\"networkId\":\"N\",\"request\":{\"url\":\"https://v.test/a.mp4\",\"headers\":{}}"
+    hear(mut a, "$paused},\"sessionId\":\"S\"}")
+    hear(mut a, "$paused,\"responseStatusCode\":206,\"responseHeaders\":[{\"name\":\"content-range\",\"value\":\"bytes 0-2/9\"}]},\"sessionId\":\"S\"}")
+    a.pull_body(1, std.json.Value.parse("{\"body\":\"abc\"}")?)
+    let _ = said(mut a)
+    asks(mut a, 2, "http://v.test.https.seiva:443/a.mp4", "bytes=1-")
+    let text = std.text.from_utf8_lossy(a.pulls[1].out.view_of())
+    assert text.contains("bytes 1-8/9") && text.ends_with("\r\n\r\nbc") && a.pulls[1].at == 3
+    assert !said(mut a).contains("'fetch'")
+    // The rest is not there yet.
+    a.pulls[1].out.clear()
+    a.pull_more()
+    assert said(mut a).contains("'fetch'")
+    page_says(mut a, "{\"op\":\"gone\",\"id\":1,\"run\":1}")
+    assert a.pieces.is_empty()
 }
 
 /// One terminal on show, with its shell's screen ready.
@@ -1290,6 +1472,34 @@ test "every request that waits gets an answer, and the page itself is never refu
     assert said(mut a).contains("Fetch.disable")
 }
 
+test "a video is fetched while the long lists are asked too" {
+    let a = with_video()
+    a.gate = "chave"
+    a.use_lists(rules("||ads.test^"))
+    let _ = said(mut a)
+    asks(mut a, 1, "http://v.test.https.seiva:443/a.mp4", "bytes=0-")
+    // The lists keep seeing every request.
+    assert said(mut a).contains("\"urlPattern\":\"http*\"")
+    let paused = "{\"method\":\"Fetch.requestPaused\",\"params\":{\"requestId\":\"J\",\"networkId\":\"N\",\"request\":{\"url\":\"https://v.test/a.mp4\",\"headers\":{}}"
+    hear(mut a, "$paused},\"sessionId\":\"S\"}")
+    assert said(mut a).contains("\"interceptResponse\":true")
+    hear(mut a, wait("https://ads.test/x.js", "Script", "T", "S"))
+    assert said(mut a).contains("BlockedByClient")
+    hear(mut a, "$paused,\"responseStatusCode\":206,\"responseHeaders\":[{\"name\":\"content-range\",\"value\":\"bytes 0-2/3\"}]},\"sessionId\":\"S\"}")
+    assert said(mut a).contains("Fetch.getResponseBody")
+    // Without the lists, only the video's requests wait.
+    asks(mut a, 2, "http://v.test.https.seiva:443/a.mp4", "bytes=0-")
+    let _ = said(mut a)
+    a.toggle_blocking()
+    let out = said(mut a)
+    assert out.contains("Fetch.enable") && out.contains("https://v.test/a.mp4") && !out.contains("http*")
+    asks(mut a, 3, "http://ads.test/a.mp4", "bytes=0-")
+    assert !std.text.from_utf8_lossy(a.pulls[2].out.view_of()).contains("403")
+    a.toggle_blocking()
+    asks(mut a, 4, "http://ads.test/a.mp4", "bytes=0-")
+    assert std.text.from_utf8_lossy(a.pulls[3].out.view_of()).contains("403")
+}
+
 test "block lists are fetched when old, and a failure keeps the ones there are" {
     let a = App.new()
     let day: u64 = 86_400
@@ -1468,3 +1678,51 @@ test "passwords come from the file of another browser" {
     a.vault_brought("0 0\n", false)
     assert a.toast.contains("parou no meio")
 }
+
+test "a whole folder is dragged among the others and to another space" {
+    let a = three()
+    let (one, two, three) = (a.tabs[0].id, a.tabs[1].id, a.tabs[2].id)
+    a.new_folder(one)
+    a.new_folder(two)
+    a.named_folder()
+    let (f, g) = (a.folders[0].id, a.folders[1].id)
+    let l = Layout { line: Area { x: 10.0, y: 290.0, w: 224.0, h: 13.0 }, fresh: row_at(305.0) }
+    l.folders = [Slot { tab: 0, shelf: .Pinned, folder: f, r: row_at(140.0) }, Slot { tab: 0, shelf: .Pinned, folder: g, r: row_at(212.0) }]
+    l.slots = [Slot { tab: one, shelf: .Pinned, folder: f, r: row_at(176.0) }, Slot { tab: two, shelf: .Pinned, folder: g, r: row_at(248.0) }]
+    l.spaces = [Area { x: 90.0, y: 700.0, w: 20.0, h: 24.0 }, Area { x: 114.0, y: 700.0, w: 20.0, h: 24.0 }]
+    assert l.find_folder(50.0, 150.0).0 == Spot.Folders { near: f }
+    assert l.find_folder(50.0, 180.0).0 == Spot.Folders { near: g }
+    assert l.find_folder(50.0, 270.0).0 == Spot.Folders { near: 0 }
+    assert l.find_folder(50.0, 400.0).0 == Spot.Nowhere
+    // Without moving it is a click.
+    a.dragged(0, .Start, 50.0, 150.0, f)
+    a.dragged(0, .End, 50.0, 150.0, f)
+    assert !a.folders[0].open
+    a.fold(f)
+    a.dragged(0, .Start, 50.0, 150.0, f)
+    a.dragged(0, .Move, 50.0, 270.0, f)
+    a.aim(l)
+    a.dragged(0, .End, 50.0, 270.0, f)
+    assert [x.id for x in a.folders] == [g, f]
+    assert a.order() == [two, one, three]
+    a.add_space()
+    a.go_space(0)
+    a.select(three)
+    a.dragged(0, .Start, 50.0, 150.0, g)
+    a.dragged(0, .Move, 120.0, 710.0, g)
+    a.aim(l)
+    a.dragged(0, .End, 120.0, 710.0, g)
+    assert a.space == 0
+    assert a.order() == [one, three]
+    a.go_space(1)
+    assert a.order() == [two]
+    // The tab in front takes the user along.
+    a.go_space(0)
+    a.select(one)
+    a.send_folder(f, 1)
+    assert a.space == 1
+    assert a.current() == a.at(one)
+    assert a.order() == [two, one]
+}
+
+priv fn row_at(y: f32) -> Area { Area { x: 10.0, y, w: 224.0, h: 34.0 } }

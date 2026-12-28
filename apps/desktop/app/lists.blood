@@ -1,8 +1,8 @@
-/// Block lists in the format of Adblock Plus, such as EasyList: which requests of a page they refuse.
-/// What a list hides in the page, instead of refusing, is left out.
+/// Block lists in the format of Adblock Plus, such as EasyList: which requests of a page they refuse, and
+/// what they hide in it, like the empty box around an advertisement.
 namespace seiva
 
-/// The lists as they came, in small letters, and where to look for the rules that may fit an address.
+/// The lists as they came, with addresses in small letters, and where to look for the rules that may fit an address.
 /// Rules are read again when they are needed: keeping a hundred thousand of them apart would weigh more.
 pub struct Lists {
     text: Vec<u8> = []
@@ -24,6 +24,9 @@ pub const PING: u32 = 512
 pub const OTHER: u32 = 1024
 /// The page itself. Only exceptions are asked about it.
 pub const PAGE: u32 = 2048
+/// What the lists hide everywhere, and anything they hide. Only exceptions are asked about these too.
+priv const HIDE_COMMON: u32 = 4096
+priv const HIDE_ANY: u32 = 8192
 /// What a rule that names no kind is about.
 priv const USUAL: u32 = 2047
 
@@ -62,10 +65,21 @@ priv fn hash_of(seed: u64, b: [u8], from: u64, to: u64) -> u64 {
 priv const WORD: u64 = 1
 priv const HOST: u64 = 2
 priv const DOMAIN: u64 = 3
+/// What is hidden: on a site, not on a site, by a class or id anywhere, and by anything else anywhere.
+priv const HIDDEN: u64 = 4
+priv const SPARED: u64 = 5
+priv const NAMED: u64 = 6
+priv const COMMON: u64 = 7
 
 /// Reads the lists in `text`, one after the other.
 pub fn lists_from(move text: Vec<u8>) -> Lists {
-    for i in 0..text.len() { if text[i] >= 'A' && text[i] <= 'Z' { text[i] += 32 } }
+    // The names of a page's classes are left as they are.
+    let selector = false
+    for i in 0..text.len() {
+        if text[i] == 10 { selector = false }
+        else if text[i] == '#' && i + 1 < text.len() && (text[i + 1] == '#' || text[i + 1] == '@') { selector = true }
+        else if !selector && text[i] >= 'A' && text[i] <= 'Z' { text[i] += 32 }
+    }
     let keys: Vec<u64> = []
     let rules: u64 = 0
     {
@@ -78,7 +92,7 @@ pub fn lists_from(move text: Vec<u8>) -> Lists {
             if filter_at(b, at, end) is .Some(f) {
                 rules += 1
                 keys_of(b, f, at, mut keys)
-            }
+            } else if hiding_at(b, at, end) is .Some(h) { h.keys(b, at, mut keys) }
             at = end + 1
         }
     }
@@ -147,7 +161,9 @@ priv fn Filter.options(mut f: Filter, b: [u8], from: u64, to: u64) -> bool {
         else if word == "third-party" || word == "3p" { f.party = if no { 2 } else { 1 } }
         else if word == "first-party" || word == "1p" { f.party = if no { 1 } else { 2 } }
         // New windows, and what exceptions keep from being hidden: other kinds may still be named.
-        else if word == "popup" || word == "generichide" || word == "elemhide" || word == "specifichide" || word == "ghide" || word == "ehide" || word == "genericblock" { if !no { named = true } }
+        else if word == "generichide" || word == "ghide" { if !no { only |= HIDE_COMMON; named = true } }
+        else if word == "elemhide" || word == "ehide" { if !no { only |= HIDE_ANY; named = true } }
+        else if word == "popup" || word == "specifichide" || word == "genericblock" { if !no { named = true } }
         else if word != "important" { return false }
         at = end + 1
     }
@@ -213,13 +229,15 @@ priv fn under(host: str, name: str) -> bool {
     host == name || host.ends_with(".$name")
 }
 
-/// Whether the rule is about pages of `page`: the longest name that fits decides.
-priv fn about(b: [u8], f: Filter, page: str) -> bool {
-    if f.domains == 0 { return true }
+/// Whether the rule is about pages of `page`.
+priv fn about(b: [u8], f: Filter, page: str) -> bool { f.domains == 0 || of_pages(b, f.domains, f.domains_end, '|', page) }
+
+/// Whether a list of sites has `page`: the longest name that fits decides.
+priv fn of_pages(b: [u8], from: u64, to: u64, between: u8, page: str) -> bool {
     let (best, yes, any) = (0u64, false, false)
-    let at = f.domains
-    while at < f.domains_end {
-        let end = std.bytes.find_byte(b, at, f.domains_end, '|')
+    let at = from
+    while at < to {
+        let end = std.bytes.find_byte(b, at, to, between)
         let no = b[at] == '~'
         let name = std.text.from_utf8_lossy(b[if no { at + 1 } else { at }..end])
         if !no { any = true }
@@ -238,10 +256,16 @@ pub fn site_of(host: str) -> str {
     if wide { "${names[n - 3]}.${names[n - 2]}.${names[n - 1]}" } else { "${names[n - 2]}.${names[n - 1]}" }
 }
 
-/// Goes through the rules filed under `key`. True when one of them is an exception.
-priv fn Lists.look(l: Lists, key: u64, q: Query, mut blocked: bool) -> bool {
+/// Where the lines filed under `key` begin, if there are any.
+priv fn Lists.first(l: Lists, key: u64) -> u64 {
     let (low, high) = (0u64, l.keys.len())
     while low < high { let m = (low + high) / 2; if l.keys[m] < key << 32 { low = m + 1 } else { high = m } }
+    low
+}
+
+/// Goes through the rules filed under `key`. True when one of them is an exception.
+priv fn Lists.look(l: Lists, key: u64, q: Query, mut blocked: bool) -> bool {
+    let low = l.first(key)
     let b = l.text.view_of()
     let u = std.bytes.of_str(q.url)
     while low < l.keys.len() && l.keys[low] >> 32 == key {
@@ -290,4 +314,99 @@ pub fn Lists.refuses(l: Lists, url: str, page: str, kind: u32) -> bool {
     if l.rules == 0 { return false }
     let host = host_of(page).split(":")[0].clone()
     l.judge(url, host, kind).0 && !l.judge(page, host, PAGE).1
+}
+
+/// A line about the page's looks: `a.com,b.com##.ad` hides, and `a.com#@#.ad` does not after all.
+@derive(Copy)
+priv struct Hiding { sites: u64, sites_end: u64, from: u64, to: u64, spare: bool }
+
+priv fn hiding_at(b: [u8], from: u64, line_end: u64) -> Option<Hiding> {
+    let to = line_end
+    while to > from && b[to - 1] <= 32 { to -= 1 }
+    if to == from || b[from] == '!' || b[from] == '[' { return .None }
+    let cut = std.bytes.find_byte(b, from, to, '#')
+    let spare = cut + 2 < to && b[cut + 1] == '@' && b[cut + 2] == '#'
+    let start = if spare { cut + 3 } else { cut + 2 }
+    if start >= to || (!spare && b[cut + 1] != '#') { return .None }
+    // It goes into a style sheet, and is to stay a selector there.
+    for i in start..to { if b[i] == '{' || b[i] == '}' || b[i] == '<' || b[i] == ';' || b[i] == 92 || b[i] < 32 || (b[i] == '/' && i + 1 < to && b[i + 1] == '*') { return .None } }
+    .Some(Hiding { sites: from, sites_end: cut, from: start, to, spare })
+}
+
+priv fn Hiding.keys(h: Hiding, b: [u8], line: u64, mut into: Vec<u64>) {
+    // On some sites, unless it only names those it is not for.
+    let some = false
+    let at = h.sites
+    while at < h.sites_end {
+        let end = std.bytes.find_byte(b, at, h.sites_end, ',')
+        if end > at && b[at] != '~' { some = true; into.push(hash_of(if h.spare { SPARED } else { HIDDEN }, b, at, end) << 32 | line) }
+        at = end + 1
+    }
+    if !some {
+        if h.spare { into.push(hash_of(SPARED, b, 0, 0) << 32 | line); return }
+        // By the class or id it begins with, unless it is one of several selectors.
+        let end = h.from + 1
+        while end < h.to && in_name(b[end]) { end += 1 }
+        let simple = (b[h.from] == '.' || b[h.from] == '#') && end > h.from + 1 && std.bytes.find_byte(b, h.from, h.to, ',') == h.to
+        // Nearly half of the rest are links to one address each. They leave no empty box, and every link of
+        // every page would be held against all of them.
+        if !simple && std.bytes.starts_with(b[h.from..h.to], std.bytes.of_str("a[href")) { return }
+        into.push((if simple { hash_of(NAMED, b, h.from, end) } else { hash_of(COMMON, b, 0, 0) }) << 32 | line)
+    }
+}
+
+/// The selectors of the lines filed under `key` that are about `page`.
+priv fn Lists.selectors(l: Lists, key: u64, page: str, spare: bool, mut into: Vec<str>) {
+    let b = l.text.view_of()
+    let at = l.first(key)
+    while at < l.keys.len() && l.keys[at] >> 32 == key {
+        let line = l.keys[at] & 0xffff_ffff
+        at += 1
+        let .Some(h) = hiding_at(b, line, std.bytes.find_byte(b, line, b.len, 10)) else { continue }
+        if h.spare == spare && of_pages(b, h.sites, h.sites_end, ',', page) { into.push(std.text.from_utf8_lossy(b[h.from..h.to])) }
+    }
+}
+
+priv fn Lists.of_site(l: Lists, seed: u64, page: str, mut into: Vec<str>) {
+    let p = std.bytes.of_str(page)
+    for i in 0..p.len() { if i == 0 || p[i - 1] == '.' { l.selectors(hash_of(seed, p, i, p.len()), page, seed == SPARED, mut into) } }
+    if seed == SPARED { l.selectors(hash_of(seed, p, 0, 0), page, true, mut into) }
+}
+
+priv fn sheet(all: Vec<str>, spared: Vec<str>) -> str {
+    let out = std.bytes.Bytes.new()
+    // Each on its own: one the engine does not know takes only itself down.
+    for s in all { if !spared.contains(s) { out.push_str(s); out.push_str("{display:none!important}\n") } }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn in_name(c: u8) -> bool { (wordy(c) && c != '%') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_' || c >= 128 }
+
+/// The style that hides what the lists name on the page at `url`, and whether `hides_named` has more to say.
+pub fn Lists.hides(l: Lists, url: str) -> (str, bool) {
+    if l.rules == 0 { return ("", false) }
+    let host = lower(host_of(url)).split(":")[0].clone()
+    if l.judge(url, host, PAGE | HIDE_ANY).1 { return ("", false) }
+    let common = !l.judge(url, host, HIDE_COMMON).1
+    let (all, spared): (Vec<str>, Vec<str>) = ([], [])
+    l.of_site(HIDDEN, host, mut all)
+    l.of_site(SPARED, host, mut spared)
+    if common { l.selectors(hash_of(COMMON, l.text.view_of(), 0, 0), host, false, mut all) }
+    (sheet(all, spared), common)
+}
+
+/// The same for the classes and ids a page has, written `.a #b`. There are too many in the lists to send all.
+pub fn Lists.hides_named(l: Lists, names: str, url: str) -> str {
+    let host = lower(host_of(url)).split(":")[0].clone()
+    let (all, spared): (Vec<str>, Vec<str>) = ([], [])
+    for n in names.split(" ") {
+        if n.len() < 2 { continue }
+        let found: Vec<str> = []
+        l.selectors(hash_of(NAMED, std.bytes.of_str(n), 0, n.len()), host, false, mut found)
+        // Another name may have the same hash.
+        for s in found { if s.starts_with(n) && (s.len() == n.len() || !in_name(s.byte(n.len()))) { all.push(s.clone()) } }
+    }
+    if all.is_empty() { return "" }
+    l.of_site(SPARED, host, mut spared)
+    sheet(all, spared)
 }

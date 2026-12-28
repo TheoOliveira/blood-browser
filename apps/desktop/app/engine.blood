@@ -534,6 +534,7 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
             a.keep_cert(i)
             if field(f, "url") != "about:blank" { a.veil(i) }
             a.attend(i)
+            a.hide_boxes(i)
             a.tabs[i].touched = false
         }
         "Network.requestWillBeSent" => {

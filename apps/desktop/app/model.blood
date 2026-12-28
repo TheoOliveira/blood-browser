@@ -79,6 +79,10 @@ pub struct Tab {
     placed: bool = false
     /// What the user would not answer this page.
     hushed: Vec<str> = []
+    /// A password just sent to a site, for the user to keep or not.
+    offer: Option<Offer> = .None
+    /// The last one the vault gave to a page here.
+    filled: Option<Given> = .None
     /// A terminal, not a page: it has no address, and the engine does not know it. See `terminal.blood`.
     term: bool = false
     /// The folder its shell is in.
@@ -284,6 +288,8 @@ pub struct App {
     /// Sites whose advertising is let through.
     trusted: Vec<str> = []
     lists: Lists = Lists {}
+    /// Sites whose passwords the user does not want kept.
+    unkept: Vec<str> = []
     /// When they came, and when they were last looked for, in seconds since 1970.
     lists_at: u64 = 0
     lists_tried: u64 = 0
@@ -540,6 +546,7 @@ pub fn App.tick(mut a: App, now_ns: u64) -> bool {
     let changed = false
     if !a.toast.is_empty() && now_ns >= a.toast_ns { a.toast = ""; changed = true }
     for i in 0..a.tabs.len() {
+        if a.tabs[i].offer is .Some(o) { if now_ns >= o.until_ns { a.tabs[i].offer = .None; changed = true } }
         if a.tabs[i].veil_ns > 0 && now_ns >= a.tabs[i].veil_ns { a.unveil(i) }
         if a.shows(a.tabs[i].id) { a.tabs[i].seen_ns = now_ns; continue }
         if a.tabs[i].life is .Live && !a.tabs[i].term && !a.tabs[i].touched && !a.tabs[i].loading && !a.video_playing(a.tabs[i].id) && now_ns > a.tabs[i].seen_ns + SLEEP_NS {

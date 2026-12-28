@@ -1575,3 +1575,50 @@ test "what is typed is kept for the site it was typed in, and never from a priva
     assert found.len() == 2
     assert found[0] == "ana@x.com"
 }
+
+test "entering a site offers to keep the password, once and not where the user said never" {
+    let a = at_a()
+    let enter = "{\"k\":\"login\",\"u\":\"ana\",\"p\":\"x9\",\"o\":\"https://a.test\"}"
+    let tab = a.tabs[0].id
+    a.asked(0, "{\"k\":\"login\",\"u\":\"ana\",\"p\":\"x9\",\"o\":\"https://b.test\"}")
+    assert a.tabs[0].offer is .None
+    a.asked(0, enter)
+    assert a.tabs[0].offer is .Some(_)
+    // The site goes to its next page, and the question stays.
+    arrived(mut a)
+    assert a.tabs[0].offer is .Some(_)
+    a.answer_offer(tab, .Keep)
+    assert a.errands.len() == 1
+    assert a.tabs[0].offer is .None
+    a.asked(0, enter)
+    let _ = a.tick(a.now_ns + 121_000_000_000)
+    assert a.tabs[0].offer is .None
+    // A wrong try, and then the one from the vault: only that one counts.
+    a.asked(0, enter.replace("x9", "wrong"))
+    a.vault_took(tab, "https://a.test", "ana", "x9")
+    assert a.tabs[0].offer is .None
+    a.asked(0, enter.replace("x9", "wrong"))
+    a.asked(0, enter)
+    assert a.tabs[0].offer is .None
+    // The same password for another name, or on another site, is news.
+    a.asked(0, enter.replace("ana", "bia"))
+    assert a.tabs[0].offer is .Some(_)
+    a.answer_offer(tab, .Later)
+    a.tabs[0].url = "https://b.test/"
+    a.asked(0, enter.replace("a.test", "b.test"))
+    assert a.tabs[0].offer is .Some(_)
+    a.answer_offer(tab, .Later)
+    a.tabs[0].url = "https://a.test/"
+    a.tabs[0].filled = .None
+    a.asked(0, enter)
+    a.answer_offer(tab, .Never)
+    assert a.errands.len() == 1
+    a.asked(0, enter)
+    assert a.tabs[0].offer is .None
+    let .Some(b) = App.load_from(a.save()) else { assert false; return }
+    assert b.unkept.len() == 1
+    a.unkept.clear()
+    a.tabs[0].secret = true
+    a.asked(0, enter)
+    assert a.tabs[0].offer is .None
+}

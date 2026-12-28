@@ -332,6 +332,7 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
             let marks = quoted(SELECTION)
             a.tell(i, .Nothing, "Page.addScriptToEvaluateOnNewDocument", "{\"source\":$marks}")
             a.guard(i)
+            a.watch_logins(i)
             a.tell(i, .Nothing, "Network.enable", "{\"maxTotalBufferSize\":0,\"maxResourceBufferSize\":0}")
             a.watch_videos(i)
             a.shield(i)

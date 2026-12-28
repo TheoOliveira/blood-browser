@@ -36,7 +36,8 @@ quando foi visto funcionando.
 - [x] Listas de bloqueio atualizáveis (EasyList e EasyPrivacy)
 - [ ] Esconder os espaços que os anúncios deixam (as regras `##` das listas)
 - [x] Senhas: guardar e preencher pelo cofre do sistema, no Linux (Secret Service)
-- [ ] Senhas: oferecer para guardar ao entrar em um site, importar do Chrome e do Firefox, e o Keychain do macOS
+- [x] Senhas: oferecer para guardar ao entrar em um site
+- [ ] Senhas: importar do Chrome e do Firefox, e o Keychain do macOS
 - [x] Tela de ajustes, atalhos configuráveis e tela cheia da janela
 
 ## 2. O motor
@@ -72,4 +73,4 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 ## A seguir
 
 1. Vídeo: testar o YouTube em um computador comum, e os próximos passos do [estudo](apps/desktop/docs/video.md)
-2. Senhas: oferecer para guardar ao entrar em um site
+2. Esconder os espaços que os anúncios deixam

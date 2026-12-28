@@ -131,16 +131,8 @@ jobs:
           mkdir "$RUNNER_TEMP/fotos"
           hdiutil attach -quiet -mountpoint "$RUNNER_TEMP/dmg" "$RUNNER_TEMP"/pacotes/*.dmg
           cp -R "$RUNNER_TEMP/dmg/Seiva.app" "$RUNNER_TEMP/"
-          export SEIVA_DATA="$RUNNER_TEMP/dados"
-          "$RUNNER_TEMP/Seiva.app/Contents/MacOS/seiva" 'https://example.com' >"$RUNNER_TEMP/fotos/saida.txt" 2>&1 &
-          pid=$!
-          sleep 25
-          screencapture -x "$RUNNER_TEMP/fotos/macos.png" || true
-          ps -axo pid,ppid,rss,command | grep -E '[s]eiva|[b]lood-browser' | tee "$RUNNER_TEMP/fotos/processos.txt"
-          cat "$RUNNER_TEMP/fotos/saida.txt"
-          kill -0 "$pid"
-          grep -q blood-browser "$RUNNER_TEMP/fotos/processos.txt"
-          kill "$pid"
+          apps/desktop/pack/abre.sh "$RUNNER_TEMP/Seiva.app/Contents/MacOS/seiva" "$RUNNER_TEMP/fotos/macos.png" | tee "$RUNNER_TEMP/abriu"
+          echo "::notice title=macOS::$(cat "$RUNNER_TEMP/abriu")"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

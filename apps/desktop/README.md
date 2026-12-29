@@ -13,7 +13,7 @@ Instale antes os pacotes, o motor e o compilador, como no README da raiz.
 ./build.sh install    # compila e instala em ~/.local (ou em --prefix DIR)
 ```
 
-Na primeira vez, `build.sh` baixa em `pkg/` os pacotes `ui`, `image`, `abi`, `pty`, `vt` e `verify` do Blood, no mesmo commit do compilador, e aplica dois remendos. `buttons.patch` faz a janela receber os botões direito e do meio do mouse, que o `ui` ignora, e o F11, que o `ui` guarda para si. `terminal.patch` traduz o terminal e lhe tira a parte que fala com servidores. `pkg/` não vai para o git.
+Na primeira vez, `build.sh` baixa em `pkg/` os pacotes `ui`, `image`, `abi`, `pty`, `vt` e `verify` do Blood, no mesmo commit do compilador, e aplica três remendos. `buttons.patch` faz a janela receber os botões direito e do meio do mouse, que o `ui` ignora, e o F11, que o `ui` guarda para si. `terminal.patch` traduz o terminal e lhe tira a parte que fala com servidores. `letters.patch` busca em outras fontes do sistema as letras que faltam na da janela, e desenha os emojis em cores, no Linux. `pkg/` não vai para o git.
 
 ## Pacotes
 

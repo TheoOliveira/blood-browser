@@ -1,0 +1,18 @@
+#!/bin/bash
+# O Clang da janela nos pacotes do Linux: compila e liga com o SEIVA_SYSROOT de sysroot.sh, e faz o programa
+# procurar as bibliotecas em ../lib, ao lado dele, em vez de em /usr/local/lib. O motor usa packaging/glibc/clang.
+real=${SEIVA_CLANG:-clang-19}
+root=${SEIVA_SYSROOT:?rode pack/sysroot.sh}
+args=() link=1
+for a; do
+    case $a in
+        --version|-print*|--print*|-dump*) exec "$real" "$@" ;;
+        -c|-S|-E|-fsyntax-only) link= ;;
+        -I/usr/include/*) a=-I$root${a#-I} ;;
+        -Wl,-rpath,/usr/local/lib) a='-Wl,-rpath,$ORIGIN/../lib' ;;
+    esac
+    args+=("$a")
+done
+if test -z "$link"; then exec "$real" --sysroot="$root" "${args[@]}"; fi
+# Relocações compactas (DT_RELR) pediriam a glibc 2.36. O Blood as pede: a nossa opção vem depois da dele, e vale.
+exec "$real" --sysroot="$root" "${args[@]}" -Wl,-z,nopack-relative-relocs -Wl,--pack-dyn-relocs=none

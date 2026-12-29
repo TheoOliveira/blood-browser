@@ -132,8 +132,8 @@
 +    FcConfigSubstitute(NULL, pat, FcMatchPattern);
 +    FcDefaultSubstitute(pat);
 +    FcResult res = FcResultNoMatch;
-+    // Trimmed: only faces that have letters those before them lack.
-+    FcFontSet *set = FcFontSort(NULL, pat, FcTrue, NULL, &res);
++    // Trimmed, but for colour, to the faces that add letters: a colour face may yet turn out not to draw.
++    FcFontSet *set = FcFontSort(NULL, pat, color ? FcFalse : FcTrue, NULL, &res);
 +    FcPatternDestroy(pat);
 +    if (!set) return;
 +    for (int i = 0; i < set->nfont && g_fill.n < UI_FILL_FACES; i++) {

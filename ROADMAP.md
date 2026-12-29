@@ -53,7 +53,8 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
       (seccomp, namespaces); atualização automática. Sem isso, não serve para banco
 - [ ] **JavaScript mais rápido.** Hoje é interpretado: aplicativos pesados ficam lentos. Um JIT básico é o próximo degrau
 - [ ] **Compatibilidade.** Medir os sites mais usados no Brasil contra o Chrome e corrigir o que diverge
-- [ ] **Seleção de texto.** O motor não a pinta; a janela o faz por cima. Falta dentro de campos de formulário
+- [x] **Seleção de texto.** O motor não a pinta; a janela o faz por cima, também em campos de formulário, com o
+      cursor de digitação e a rolagem do campo até onde se escreve
 - [ ] **CSS Highlight, notificações, WebRTC** e demais APIs que faltam
 - [ ] WebGL na placa de vídeo, hoje por software e com limite de tempo
 

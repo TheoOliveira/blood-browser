@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Seiva
+Comment=Navegador leve com barra lateral
+Exec=seiva %U
+Icon=seiva
+Categories=Network;WebBrowser;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=seiva

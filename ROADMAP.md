@@ -74,7 +74,8 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
       parte com os pipes do Windows; o motor e o pacote `ui` já têm versão para ele
 - [ ] Integração contínua própria, no lugar dos fluxos herdados que publicam o projeto original
 - [ ] Acessibilidade: leitor de tela dentro das páginas
-- [ ] Interface em outros idiomas
+- [x] Interface em inglês, conforme o idioma do sistema ou a escolha nos ajustes. As traduções estão em `app/lang.blood`
+- [ ] Interface em mais idiomas
 
 ## A seguir
 

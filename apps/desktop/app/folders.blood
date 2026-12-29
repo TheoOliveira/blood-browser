@@ -36,7 +36,8 @@ pub fn App.name_folder(mut a: App, name: str) {
 /// The name is written. A folder has to be called something.
 pub fn App.named_folder(mut a: App) {
     a.naming = 0
-    for f in mut a.folders { if f.name.trim().is_empty() { f.name = "Pasta" } }
+    let name = a.tr("Pasta")
+    for f in mut a.folders { if f.name.trim().is_empty() { f.name = name.clone() } }
 }
 
 /// Whatever name was being written is done: its field is going away, and the keyboard goes back to the page.

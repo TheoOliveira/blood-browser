@@ -37,6 +37,7 @@ struct Saved {
     folders: Vec<SavedFolder> = []
     side: u64 = 0
     keys: Vec<SavedKey> = []
+    lang: str = ""
 }
 
 /// The session as text. Panes name tabs by their place in the list. Private tabs are left out.
@@ -59,7 +60,7 @@ pub fn App.save(a: App) -> str {
     let rules = [SavedRule { origin: r.origin.clone(), name: r.name.clone(), allow: r.allow } for r in a.rules]
     let folders = [SavedFolder { name: f.name.clone(), space: f.space, open: f.open } for f in a.folders]
     let keys = [SavedKey { act: b.name.clone(), key: b.key.to_i64(), mods: b.mods.to_u64() } for b in a.keys]
-    std.json.encode(Saved { keys, folders, side: a.side_w.to_u64(), zooms, rules, blocking: a.blocking, trusted: a.trusted.clone(), lists_at: a.lists_at, unkept: a.unkept.clone(), space: a.space, sidebar: if a.fullscreen { a.had_sidebar } else { a.sidebar }, search: a.search.clone(), spaces, tabs, history })
+    std.json.encode(Saved { keys, lang: a.tongue.clone(), folders, side: a.side_w.to_u64(), zooms, rules, blocking: a.blocking, trusted: a.trusted.clone(), lists_at: a.lists_at, unkept: a.unkept.clone(), space: a.space, sidebar: if a.fullscreen { a.had_sidebar } else { a.sidebar }, search: a.search.clone(), spaces, tabs, history })
 }
 
 /// The app `text` describes. Its tabs are all asleep, and wake when shown.
@@ -68,6 +69,7 @@ pub fn App.load_from(text: str) -> Option<App> {
     if s.spaces.is_empty() { return .None }
     let a = App { spaces: [], sidebar: s.sidebar, blocking: s.blocking, trusted: s.trusted.clone(), lists_at: s.lists_at, unkept: s.unkept.clone() }
     if s.search.starts_with("http") { a.search = s.search.clone() }
+    if (LANGS.any { l => l.0 == s.lang }) { a.tongue = s.lang.clone() }
     if s.side > 0 { a.widen(std.num.min(s.side, 10_000).to_f32()) }
     for f in s.folders {
         a.folders.push(Folder { id: a.next, name: if f.name.trim().is_empty() { "Pasta" } else { f.name.clone() }, space: std.num.min(f.space, s.spaces.len() - 1), open: f.open })

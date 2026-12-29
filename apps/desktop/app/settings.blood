@@ -12,38 +12,42 @@ pub fn settings_view(a: App, mut v: ui.View<Msg>, p: Palette) {
         v.col("card", ui.Box { w: .Fixed { pt: SETTINGS_W }, h: .Fixed { pt: h }, gap: 14.0, style: card }) { mut v =>
             v.row("head", ui.Box { align: .Center }) { mut v =>
                 let f = v.style(type_of(18.0, ui.FACE_SEMIBOLD, ink(0.96)))
-                v.text("title", "Ajustes", f)
+                v.text("title", a.tr("Ajustes"), f)
                 v.space()
                 tool(mut v, "x", .Cross, true, .Do { act: .CloseSettings })
             }
             v.scroll("list", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
-                heading(mut v, "search", "Buscador")
+                heading(mut v, "search", a.tr("Buscador"))
                 // Two lines: the names are of any length.
                 for r in 0..2 {
                     v.row_at("engines", r, ui.Box { gap: 8.0 }) { mut v =>
                         for i in r * 3..std.num.min((r + 1) * 3, ENGINES.len()) { push(mut v, "engine$i", ENGINES[i].0, a.search == ENGINES[i].1, p.accent, .Do { act: .Engine { at: i } }) }
                     }
                 }
-                heading(mut v, "window", "Janela e páginas")
-                setting(mut v, "ads", "Bloquear anúncios e rastreadores", if a.blocking { "Ligado" } else { "Desligado" }, a.blocking, p, .Do { act: .Blocking })
-                setting(mut v, "lists", if a.lists.rules > 0 { "EasyList e EasyPrivacy (${a.lists.rules} regras)" } else { "EasyList e EasyPrivacy" }, if a.renewing { "Baixando…" } else if a.lists.rules > 0 { "Atualizar" } else { "Baixar" }, a.renewing, p, .Do { act: .FetchLists })
-                setting(mut v, "side", "Barra lateral", if a.sidebar { "À mostra" } else { "Escondida" }, a.sidebar, p, .Do { act: .Sidebar })
-                setting(mut v, "wide", "Largura da barra lateral", "Voltar à inicial", false, p, .Do { act: .Narrow })
-                setting(mut v, "full", "Tela cheia", if a.fullscreen { "Ligada" } else { "Desligada" }, a.fullscreen, p, .Do { act: .Fullscreen })
-                heading(mut v, "data", "Seus dados")
-                setting(mut v, "marks", "Favoritos de outros navegadores", "Importar", false, p, .Do { act: .ImportMarks })
-                setting(mut v, "past", "Histórico de outros navegadores", "Importar", false, p, .Do { act: .ImportPast })
-                setting(mut v, "history", "Histórico e abas fechadas", if a.unsure == .Some(.ClearHistory) { "Limpar mesmo?" } else { "Limpar" }, a.unsure == .Some(.ClearHistory), p, .Sure { act: .ClearHistory })
-                setting(mut v, "cookies", "Cookies (você sai dos sites)", if a.unsure == .Some(.ClearCookies) { "Limpar mesmo?" } else { "Limpar" }, a.unsure == .Some(.ClearCookies), p, .Sure { act: .ClearCookies })
-                heading(mut v, "keys", "Atalhos")
+                heading(mut v, "lang", a.tr("Idioma"))
+                v.row("langs", ui.Box { gap: 8.0 }) { mut v =>
+                    for i in 0..LANGS.len() { push(mut v, "lang$i", if i == 0 { a.tr(LANGS[i].1) } else { LANGS[i].1.clone() }, a.tongue == LANGS[i].0, p.accent, .Do { act: .Speak { at: i } }) }
+                }
+                heading(mut v, "window", a.tr("Janela e páginas"))
+                setting(a, mut v, "ads", "Bloquear anúncios e rastreadores", if a.blocking { "Ligado" } else { "Desligado" }, a.blocking, p, .Do { act: .Blocking })
+                setting(a, mut v, "lists", if a.lists.rules > 0 { "EasyList e EasyPrivacy (${a.lists.rules} regras)" } else { "EasyList e EasyPrivacy" }, if a.renewing { "Baixando…" } else if a.lists.rules > 0 { "Atualizar" } else { "Baixar" }, a.renewing, p, .Do { act: .FetchLists })
+                setting(a, mut v, "side", "Barra lateral", if a.sidebar { "À mostra" } else { "Escondida" }, a.sidebar, p, .Do { act: .Sidebar })
+                setting(a, mut v, "wide", "Largura da barra lateral", "Voltar à inicial", false, p, .Do { act: .Narrow })
+                setting(a, mut v, "full", "Tela cheia", if a.fullscreen { "Ligada" } else { "Desligada" }, a.fullscreen, p, .Do { act: .Fullscreen })
+                heading(mut v, "data", a.tr("Seus dados"))
+                setting(a, mut v, "marks", "Favoritos de outros navegadores", "Importar", false, p, .Do { act: .ImportMarks })
+                setting(a, mut v, "past", "Histórico de outros navegadores", "Importar", false, p, .Do { act: .ImportPast })
+                setting(a, mut v, "history", "Histórico e abas fechadas", if a.unsure == .Some(.ClearHistory) { "Limpar mesmo?" } else { "Limpar" }, a.unsure == .Some(.ClearHistory), p, .Sure { act: .ClearHistory })
+                setting(a, mut v, "cookies", "Cookies (você sai dos sites)", if a.unsure == .Some(.ClearCookies) { "Limpar mesmo?" } else { "Limpar" }, a.unsure == .Some(.ClearCookies), p, .Sure { act: .ClearCookies })
+                heading(mut v, "keys", a.tr("Atalhos"))
                 let note = v.style(type_of(12.0, ui.FACE_REGULAR, ink(0.55)))
-                v.text_box("note", "Clique em um atalho e aperte as teclas novas. Backspace volta ao original, Esc desiste.", .Fill, .Hug, note)
+                v.text_box("note", a.tr("Clique em um atalho e aperte as teclas novas. Backspace volta ao original, Esc desiste."), .Fill, .Hug, note)
                 for s in shortcuts() {
                     let waiting = a.catching == .Some(s.act)
-                    let text = if waiting { "Aperte as teclas…" } else if a.binding(s.act) is .Some(b) { b.show() } else { "" }
-                    setting(mut v, "key-${s.name}", s.label, text, waiting, p, .Catch { act: s.act })
+                    let text = if waiting { "Aperte as teclas…" } else if a.binding(s.act) is .Some(b) { b.show(a.lang()) } else { "" }
+                    setting(a, mut v, "key-${s.name}", s.label, text, waiting, p, .Catch { act: s.act })
                 }
-                if !a.keys.is_empty() { setting(mut v, "back", "Todos os atalhos", "Voltar aos originais", false, p, .Do { act: .KeysBack }) }
+                if !a.keys.is_empty() { setting(a, mut v, "back", "Todos os atalhos", "Voltar aos originais", false, p, .Do { act: .KeysBack }) }
             }
         }
     }
@@ -62,11 +66,11 @@ priv fn heading(mut v: ui.View<Msg>, key: str, text: str) {
 }
 
 /// A line with a button at its end.
-priv fn setting(mut v: ui.View<Msg>, key: str, label: str, value: str, on: bool, p: Palette, move msg: Msg) {
+priv fn setting(a: App, mut v: ui.View<Msg>, key: str, label: str, value: str, on: bool, p: Palette, move msg: Msg) {
     v.row(key, ui.Box { h: .Fixed { pt: 36.0 }, align: .Center }) { mut v =>
         let f = v.style(type_of(13.0, ui.FACE_REGULAR, ink(0.95)))
-        v.text("t", label, f)
+        v.text("t", a.tr(label), f)
         v.space()
-        push(mut v, "b", value, on, p.accent, move msg)
+        push(mut v, "b", a.tr(value), on, p.accent, move msg)
     }
 }

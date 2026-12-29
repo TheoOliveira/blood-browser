@@ -208,13 +208,13 @@ priv fn import_marks(mut a: App) needs { std.sys.Fs, std.sys.Env } {
             found.append_move(move some)
         }
     }
-    a.imported(found, listed(from))
+    a.imported(found, listed(from, a.lang()))
 }
 
 /// `Chrome, Brave e Firefox`.
-priv fn listed(from: Vec<str>) -> str {
+priv fn listed(from: Vec<str>, l: Lang) -> str {
     let names = ""
-    for i in 0..from.len() { names = if i == 0 { from[i].clone() } else if i + 1 == from.len() { "$names e ${from[i]}" } else { "$names, ${from[i]}" } }
+    for i in 0..from.len() { names = if i == 0 { from[i].clone() } else if i + 1 == from.len() { "$names${tr(l, " e ")}${from[i]}" } else { "$names, ${from[i]}" } }
     names
 }
 
@@ -238,7 +238,7 @@ priv fn import_past(mut a: App) needs { std.sys.Fs, std.sys.Env } {
         if !some.is_empty() && !from.contains(name) { from.push(name.clone()) }
         found.append_move(move some)
     }
-    a.past_imported(move found, listed(from))
+    a.past_imported(move found, listed(from, a.lang()))
 }
 
 priv const FOLDER: str = "command -v xdg-open >/dev/null 2>&1 || exit 1; setsid xdg-open \"$$1\" >/dev/null 2>&1 </dev/null &"
@@ -308,6 +308,10 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
     if hand_over(data, urls) { return 0 }
     let text = std.sys.Fs.read_text(path) catch { _ => "" }
     let a = App.load_from(text) ?? App.new()
+    let locale = ""
+    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] { if locale.is_empty() { locale = env(name) } }
+    a.system = lang_from(locale)
+    if text.is_empty() { a.spaces[0].name = a.tr(a.spaces[0].name) }
     a.now_ns = std.sys.Clock.now()
     for u in urls { a.open(u) }
     a.load_icons(std.sys.Fs.read_text("$data/icons.json") catch { _ => "" })
@@ -317,9 +321,9 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
     if a.tabs.is_empty() { a.open_bar(.NewTab) }
 
     let sh = ui.Window.open(a.window.w.to_f32(), a.window.h.to_f32(), "Seiva", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { min_w_pt: 560.0, min_h_pt: 380.0 })
-    if !sh.is_open() { std.sys.Stdio.eprintln("seiva: não consegui abrir uma janela (falta um driver Vulkan?)"); return 2 }
+    if !sh.is_open() { std.sys.Stdio.eprintln(a.tr("seiva: não consegui abrir uma janela (falta um driver Vulkan?)")); return 2 }
     let engine = start_engine(data) catch {
-        _ => { std.sys.Stdio.eprintln("seiva: não consegui iniciar o motor ${engine_path()}"); sh.close(); return 1 }
+        _ => { std.sys.Stdio.eprintln(a.tr("seiva: não consegui iniciar o motor ${engine_path()}")); sh.close(); return 1 }
     }
     a.hello()
     let downloads = "${env("HOME")}/Downloads"
@@ -387,7 +391,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
             was_typing = typing
         }
         if a.wants_screen() != full { full = !full; dirty = true; let _ = ui.WindowHost.toggle_fullscreen(sh.host_handle()) }
-        let name = match a.current() { .Some(i) => "${a.tabs[i].name()} — Seiva", .None => "Seiva" }
+        let name = match a.current() { .Some(i) => "${a.tabs[i].name(a.lang())} — Seiva", .None => "Seiva" }
         if name != title { let _ = sh.set_title(name); title = name }
         let shape = if a.widening || a.on_edge(hand) { ui.PointerCursor.ResizeEW } else if a.link { ui.PointerCursor.Pointer } else { ui.PointerCursor.Default }
         if shape != cursor { let _ = sh.set_cursor(shape); cursor = shape }

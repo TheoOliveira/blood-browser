@@ -82,24 +82,24 @@ priv fn covers(name: str, host: str) -> bool {
 }
 
 /// The certificate as labels and values.
-pub fn Cert.lines(c: Cert) -> Vec<(str, str)> {
+pub fn Cert.lines(c: Cert, l: Lang = .Pt) -> Vec<(str, str)> {
     // A certificate may name dozens of sites. The one on show comes first.
     let host = c.origin.replace("https://", "").split(":")[0].clone()
     let sorted = [n.clone() for n in c.names if covers(n, host)]
     for n in c.names { if !covers(n, host) { sorted.push(n.clone()) } }
     let names = ""
     for k in 0..std.num.min(sorted.len(), NAMES_SHOWN) { names = if k == 0 { sorted[k].clone() } else { "$names, ${sorted[k]}" } }
-    if c.names.len() > NAMES_SHOWN { names = "$names e mais ${c.names.len() - NAMES_SHOWN}" }
-    let cipher = if c.group.is_empty() { c.cipher.clone() } else { "${c.cipher}, com ${c.group}" }
+    if c.names.len() > NAMES_SHOWN { names = tr(l, "$names e mais ${c.names.len() - NAMES_SHOWN}") }
+    let cipher = if c.group.is_empty() { c.cipher.clone() } else { tr(l, "${c.cipher}, com ${c.group}") }
     let all: [(str, str); 6] = [
         ("Emitido para", c.subject.clone())
         ("Emitido por", c.issuer.clone())
-        ("Válido", "de ${date(c.from)} a ${date(c.until)}")
+        ("Válido", tr(l, "de ${date(c.from)} a ${date(c.until)}"))
         ("Vale para", names)
         ("Protocolo", c.protocol.clone())
         ("Criptografia", cipher)
     ]
-    [(l.clone(), v.clone()) for (l, v) in all if !v.is_empty()]
+    [(tr(l, k), v.clone()) for (k, v) in all if !v.is_empty()]
 }
 
 /// `7/3/2027`, in UTC.

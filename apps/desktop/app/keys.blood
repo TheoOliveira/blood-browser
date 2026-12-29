@@ -143,7 +143,7 @@ pub fn App.caught(mut a: App, act: Act, key: i32, mods: u32) {
 }
 
 /// `Ctrl+Shift+T`.
-pub fn Binding.show(b: Binding) -> str {
+pub fn Binding.show(b: Binding, l: Lang = .Pt) -> str {
     let s = ""
     if b.mods & CTRL != 0 { s = "Ctrl+" }
     if b.mods & ALT != 0 { s = "${s}Alt+" }
@@ -152,7 +152,7 @@ pub fn Binding.show(b: Binding) -> str {
     let key = match b.key {
         9 => "Tab"
         ui.engine.HOST_KEY_ENTER => "Enter"
-        32 => "Espaço"
+        32 => tr(l, "Espaço")
         63232 => "↑"
         63233 => "↓"
         63234 => "←"

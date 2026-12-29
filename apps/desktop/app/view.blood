@@ -4,7 +4,7 @@ namespace seiva
 @derive(Copy, Eq)
 pub enum Act { NewTab, Terminal, TerminalBeside, Address, Back, Forward, Reload, Stop, Sidebar, Split, AddSpace, Rename, Recolor, CloseBar, Accept, Refuse
     Find, FindNext, FindBack, CloseFind, CloseMenu, Pdf, Elsewhere, Downloads, Secret, RemoveSpace, ClearHistory, ClearCookies, Trust, Blocking, Site, Certificate, CloseSheet, NewFolder, Narrow, Settings, CloseSettings, Fullscreen, KeysBack,
-    CloseTab, Pin, Favorite, ZoomIn, ZoomOut, ZoomBack, NextTab, LastTab, Reopen, CopyUrl, Marks, ImportMarks, ImportPast, FetchLists, Fill, Keep, ChooseMarks, ChooseKeys, ClearMarks, Engine { at: u64 } }
+    CloseTab, Pin, Favorite, ZoomIn, ZoomOut, ZoomBack, NextTab, LastTab, Reopen, CopyUrl, Marks, ImportMarks, ImportPast, FetchLists, Fill, Keep, ChooseMarks, ChooseKeys, ClearMarks, Engine { at: u64 }, Speak { at: u64 } }
 
 pub enum Msg {
     Do { act: Act }
@@ -221,7 +221,7 @@ priv fn tab_row(a: App, mut v: ui.View<Msg>, t: Tab, current: bool, shown: bool)
         badge(a, mut v, t, 16.0)
         let room = a.side() - 20.0 - 16.0 - 14.0 - 9.0 - 9.0 - 22.0 - inset
         let f = v.style(ui.Style { clip_children: true, ..type_of(13.0, if current { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, ink(if t.life is .Asleep { 0.62 } else { 0.95 })) })
-        v.text_box("name", fit(mut v, t.name(), room, 13.0), .Fixed { pt: room }, .Hug, f)
+        v.text_box("name", fit(mut v, t.name(a.lang()), room, 13.0), .Fixed { pt: room }, .Hug, f)
         let x = v.style(ui.Style { radius: 6.0, opacity: if current { 0.8 } else { 0.35 }, hover_opacity: .Some(1.0), hover_bg: .Some(ink(0.16)) })
         v.row("x", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: x }) { mut v =>
             v.on_click(.Close { tab: t.id })
@@ -255,8 +255,8 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             pages(a, mut v, p)
         } }
         if a.drag is .Some(d) { if d.moving { drag_view(a, d, mut v, p) } }
-        if a.menu is .Some(m) { menu_view(m, mut v) }
-        if a.explaining() is .Some(i) { sheet_view(a.tabs[i], mut v, p) }
+        if a.menu is .Some(m) { menu_view(m, mut v, a.lang()) }
+        if a.explaining() is .Some(i) { sheet_view(a.tabs[i], mut v, p, a.lang()) }
         if a.settings { settings_view(a, mut v, p) }
         if a.bar is .Some(b) { bar_view(a, b, mut v, p) }
         if !a.toast.is_empty() { toast(a, mut v) }
@@ -290,7 +290,7 @@ priv fn sidebar(a: App, mut v: ui.View<Msg>) {
                     glyph(mut v, "find", g, 13.0, color)
                 }
             } else { glyph(mut v, "find", if a.in_terminal() { Glyph.Bolt } else { g }, 13.0, color) }
-            let text = match cur { .Some(i) => if a.tabs[i].term { "Terminal" } else if a.tabs[i].url == "about:blank" { "Nova aba" } else { host_of(a.tabs[i].url) }, .None => "Buscar ou digitar URL" }
+            let text = match cur { .Some(i) => if a.tabs[i].term { "Terminal" } else if a.tabs[i].url == "about:blank" { a.tr("Nova aba") } else { host_of(a.tabs[i].url) }, .None => a.tr("Buscar ou digitar URL") }
             let f = v.style(type_of(13.0, ui.FACE_REGULAR, ink(if cur is .Some(_) { 0.95 } else { 0.6 })))
             v.text("url", fit(mut v, text, a.side() - 74.0, 13.0), f)
         }
@@ -306,7 +306,7 @@ priv fn sidebar(a: App, mut v: ui.View<Msg>) {
                 v.on_click(.Do { act: .NewTab })
                 glyph(mut v, "plus", .Plus, 16.0, ink(0.6))
                 let f = v.style(type_of(13.0, ui.FACE_REGULAR, ink(0.6)))
-                v.text("t", "Nova aba", f)
+                v.text("t", a.tr("Nova aba"), f)
                 v.space()
                 let hit = v.style(ui.Style { radius: 6.0, opacity: 0.6, hover_opacity: .Some(1.0), hover_bg: .Some(ink(0.16)) })
                 v.row("terminal", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: hit }) { mut v =>
@@ -349,7 +349,7 @@ priv fn folder_view(a: App, mut v: ui.View<Msg>, f: Folder) {
         glyph(mut v, "g", if f.open { Glyph.Unfolded } else { Glyph.Folder }, 16.0, ink(0.75))
         let s = v.style(type_of(13.0, ui.FACE_MEDIUM, ink(0.85)))
         if a.naming == f.id {
-            v.field("name", "Nome da pasta", f.name, ui.FieldSpec { h: .Fixed { pt: 26.0 }, font: .Some(ui.Font.sized(13.0, ui.FACE_MEDIUM)), style: s }) { move name => Msg.FolderNamed { name } }
+            v.field("name", a.tr("Nome da pasta"), f.name, ui.FieldSpec { h: .Fixed { pt: 26.0 }, font: .Some(ui.Font.sized(13.0, ui.FACE_MEDIUM)), style: s }) { move name => Msg.FolderNamed { name } }
         } else {
             v.text("t", fit(mut v, f.name, a.side() - 100.0, 13.0), s)
             v.space()
@@ -390,7 +390,7 @@ priv fn downloads(a: App, mut v: ui.View<Msg>) {
                     let f = v.style(type_of(12.5, ui.FACE_REGULAR, ink(0.95)))
                     let n = v.style(type_of(11.0, ui.FACE_REGULAR, ink(0.55)))
                     v.text("name", fit(mut v, d.name, room, 12.5), f)
-                    v.text("note", d.note(), n)
+                    v.text("note", a.tr(d.note()), n)
                 }
                 let x = v.style(ui.Style { radius: 6.0, opacity: 0.6, hover_opacity: .Some(1.0), hover_bg: .Some(ink(0.16)) })
                 v.row("x", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: x }) { mut v =>
@@ -441,7 +441,7 @@ priv fn space_title(a: App, mut v: ui.View<Msg>) {
         }
         let f = v.style(type_of(12.0, ui.FACE_SEMIBOLD, ink(0.75)))
         if a.renaming {
-            v.field("name", "Nome do espaço", s.name, ui.FieldSpec { h: .Fixed { pt: 24.0 }, font: .Some(ui.Font.sized(12.0, ui.FACE_SEMIBOLD)), style: f }) { move name => Msg.Named { name } }
+            v.field("name", a.tr("Nome do espaço"), s.name, ui.FieldSpec { h: .Fixed { pt: 24.0 }, font: .Some(ui.Font.sized(12.0, ui.FACE_SEMIBOLD)), style: f }) { move name => Msg.Named { name } }
         } else {
             v.row("title", ui.Box { h: .Fixed { pt: 24.0 }, align: .Center }) { mut v =>
                 v.on_click(.Do { act: .Rename })
@@ -501,7 +501,7 @@ priv fn page(a: App, t: Tab, r: Area, ring: bool, mut v: ui.View<Msg>, p: Palett
         border: if ring { .Some(ui.Color.from_rgb(p.accent, 1.0)) } else { .None }
     })
     v.stack_at("page", t.id, ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style: st }) { mut v =>
-        if !t.error.is_empty() { broken(t, mut v) }
+        if !t.error.is_empty() { broken(t, mut v, a.lang()) }
         else if t.term { if a.shell_of(t.id) is .Some(k) { ui.terminal.view_pane(a.shells[k].pane, mut v) } }
         else if t.shot is .Some(s) {
             videos(a, t, r, mut v)
@@ -509,10 +509,10 @@ priv fn page(a: App, t: Tab, r: Area, ring: bool, mut v: ui.View<Msg>, p: Palett
             let img = v.style(ui.Style { radius: round })
             v.image_styled("shot", ui.Size { w: s.w.to_f32() / a.window.scale, h: s.h.to_f32() / a.window.scale }, s.image, img)
         } else if t.loading { opening(a, t, mut v) }
-        if a.find is .Some(f) { if f.tab == t.id { find_view(f, mut v, r) } }
-        if !t.prompts.is_empty() && t.error.is_empty() { permit_view(t, mut v, r, p) }
-        else if t.offer is .Some(o) { offer_view(t, o, mut v, r, p) }
-        if t.dialog is .Some(d) { dialog(t, d, mut v, p) }
+        if a.find is .Some(f) { if f.tab == t.id { find_view(f, mut v, r, a.lang()) } }
+        if !t.prompts.is_empty() && t.error.is_empty() { permit_view(t, mut v, r, p, a.lang()) }
+        else if t.offer is .Some(o) { offer_view(t, o, mut v, r, p, a.lang()) }
+        if t.dialog is .Some(d) { dialog(t, d, mut v, p, a.lang()) }
     }
 }
 
@@ -543,9 +543,9 @@ priv fn center(mut v: ui.View<Msg>, key: str, title: str, text: str) {
     }
 }
 
-priv fn nothing(_a: App, mut v: ui.View<Msg>, r: Area) {
+priv fn nothing(a: App, mut v: ui.View<Msg>, r: Area) {
     v.col("nothing", ui.Box { w: .Fixed { pt: r.w }, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-        center(mut v, "hint", "Nada aberto por aqui", "Ctrl+T abre uma aba · Ctrl+S esconde a barra lateral")
+        center(mut v, "hint", a.tr("Nada aberto por aqui"), a.tr("Ctrl+T abre uma aba · Ctrl+S esconde a barra lateral"))
     }
 }
 
@@ -559,16 +559,16 @@ priv fn opening(a: App, t: Tab, mut v: ui.View<Msg>) {
         let f = v.style(type_of(14.0, ui.FACE_REGULAR, ink(0.6)))
         v.row("line", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
             glyph(mut v, "spin", .Spin, 15.0, ink(0.6))
-            v.text("host", "Abrindo ${host_of(t.url)}", f)
+            v.text("host", a.tr("Abrindo ${host_of(t.url)}"), f)
         }
     }
 }
 
-priv fn broken(t: Tab, mut v: ui.View<Msg>) {
+priv fn broken(t: Tab, mut v: ui.View<Msg>, l: Lang) {
     v.col("broken", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 18.0 }) { mut v =>
         let title = if t.term { "Não deu para abrir o terminal" } else { "Não deu para abrir ${if t.failed.is_empty() { host_of(t.url) } else { t.failed.clone() }}" }
-        center(mut v, "why", title, if t.failed.is_empty() { t.error.clone() } else { "${host_of(t.url)} levou a este endereço. ${t.error}" })
-        push(mut v, "again", "Tentar de novo", true, 0x3a3a42, .Do { act: .Reload })
+        center(mut v, "why", tr(l, title), tr(l, if t.failed.is_empty() { t.error.clone() } else { "${host_of(t.url)} levou a este endereço. ${t.error}" }))
+        push(mut v, "again", tr(l, "Tentar de novo"), true, 0x3a3a42, .Do { act: .Reload })
     }
 }
 
@@ -585,12 +585,12 @@ priv fn push(mut v: ui.View<Msg>, key: str, label: str, strong: bool, color: u32
 }
 
 /// The search in the page, in its upper right corner.
-priv fn find_view(f: Find, mut v: ui.View<Msg>, r: Area) {
+priv fn find_view(f: Find, mut v: ui.View<Msg>, r: Area, l: Lang) {
     v.row("finding", ui.Box { w: .Fixed { pt: r.w }, h: .Hug, justify: .End, pad: ui.Insets.all(12.0) }) { mut v =>
         let card = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0x222226, 0.98)), radius: 11.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 6.0, bottom: 0.0 }, border_w: 1.0, border: .Some(ink(0.14)), shadow_blur: 20.0, shadow_dy: 6.0, shadow_alpha: 0.4 })
         v.row("find", ui.Box { w: .Fixed { pt: std.f32.min(FIND_W, r.w - 24.0) }, h: .Fixed { pt: 42.0 }, gap: 4.0, align: .Center, style: card }) { mut v =>
             let ft = v.style(ui.Style { color: .Some(ink(if f.text.is_empty() { 0.45 } else { 1.0 })) })
-            v.field("text", "Buscar na página", f.text, ui.FieldSpec { h: .Fixed { pt: 30.0 }, font: .Some(ui.Font.sized(14.0, ui.FACE_REGULAR)), style: ft }) { move text => Msg.Sought { text } }
+            v.field("text", tr(l, "Buscar na página"), f.text, ui.FieldSpec { h: .Fixed { pt: 30.0 }, font: .Some(ui.Font.sized(14.0, ui.FACE_REGULAR)), style: ft }) { move text => Msg.Sought { text } }
             let n = v.style(type_of(12.0, ui.FACE_REGULAR, if f.found == "0/0" { ui.Color.from_rgb(0xff8a8a, 1.0) } else { ink(0.55) }))
             v.text("found", f.found, n)
             tool(mut v, "up", .Up, true, .Do { act: .FindBack })
@@ -600,7 +600,7 @@ priv fn find_view(f: Find, mut v: ui.View<Msg>, r: Area) {
     }
 }
 
-priv fn menu_view(m: Menu, mut v: ui.View<Msg>) {
+priv fn menu_view(m: Menu, mut v: ui.View<Msg>, l: Lang) {
     let veil = v.style(ui.Style { overlay: true })
     v.col("menus", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: m.x, top: m.y, right: 0.0, bottom: 0.0 }, style: veil }) { mut v =>
         v.on_click(.Do { act: .CloseMenu })
@@ -611,11 +611,11 @@ priv fn menu_view(m: Menu, mut v: ui.View<Msg>) {
             for i in 0..m.items.len() {
                 v.row_at("item", i, ui.Box { h: .Fixed { pt: MENU_ROW }, align: .Center, style: row }) { mut v =>
                     v.on_click(.Pick { at: i })
-                    v.text("t", m.items[i].label, f)
+                    v.text("t", if m.items[i].does is .Take { .. } { m.items[i].label.clone() } else { tr(l, m.items[i].label) }, f)
                     if !m.items[i].note.is_empty() {
                         let n = v.style(type_of(12.0, ui.FACE_REGULAR, ink(0.55)))
                         v.space()
-                        v.text("note", m.items[i].note, n)
+                        v.text("note", tr(l, m.items[i].note), n)
                     }
                 }
             }
@@ -634,7 +634,7 @@ priv fn drag_view(a: App, d: Drag, mut v: ui.View<Msg>, p: Palette) {
             let st = v.style(ui.Style { radius: 9.0, bg: .Some(ui.Color.from_rgb(if on { p.accent } else { p.to }, 1.0)), border_w: 1.0, border: .Some(ink(if on { 0.6 } else { 0.25 })) })
             v.row("zone", ui.Box { w: .Fixed { pt: d.zone.w }, h: .Fixed { pt: d.zone.h }, align: .Center, justify: .Center, style: st }) { mut v =>
                 let f = v.style(type_of(12.0, ui.FACE_REGULAR, ink(0.9)))
-                v.text("t", "Solte aqui para favoritar", f)
+                v.text("t", a.tr("Solte aqui para favoritar"), f)
             }
         }
     }
@@ -650,7 +650,7 @@ priv fn drag_view(a: App, d: Drag, mut v: ui.View<Msg>, p: Palette) {
             let f = v.style(type_of(13.0, ui.FACE_REGULAR, ink(0.95)))
             if a.at(d.tab) is .Some(i) {
                 badge(a, mut v, a.tabs[i], 16.0)
-                v.text("name", fit(mut v, a.tabs[i].name(), 150.0, 13.0), f)
+                v.text("name", fit(mut v, a.tabs[i].name(a.lang()), 150.0, 13.0), f)
             }
             for x in a.folders {
                 if x.id != d.folder { continue }
@@ -694,12 +694,12 @@ priv fn area_of(w: ui.Scene<Msg>, id: ui.Id) -> Area {
 }
 
 /// What a page asks to be allowed, in its upper left corner.
-priv fn permit_view(t: Tab, mut v: ui.View<Msg>, r: Area, p: Palette) {
-    asking(host_of(t.url), if t.prompts[0].name == "geolocation" { "quer saber onde você está" } else { "quer mostrar notificações" }, .Permit { tab: t.id, allow: .None }, "Bloquear", .Permit { tab: t.id, allow: .Some(false) }, "Permitir", .Permit { tab: t.id, allow: .Some(true) }, mut v, r, p)
+priv fn permit_view(t: Tab, mut v: ui.View<Msg>, r: Area, p: Palette, l: Lang) {
+    asking(host_of(t.url), tr(l, if t.prompts[0].name == "geolocation" { "quer saber onde você está" } else { "quer mostrar notificações" }), .Permit { tab: t.id, allow: .None }, tr(l, "Bloquear"), .Permit { tab: t.id, allow: .Some(false) }, tr(l, "Permitir"), .Permit { tab: t.id, allow: .Some(true) }, mut v, r, p)
 }
 
-priv fn offer_view(t: Tab, o: Offer, mut v: ui.View<Msg>, r: Area, p: Palette) {
-    asking(host_of(o.origin), if o.user.is_empty() { "Guardar a senha no cofre do sistema?" } else { "Guardar a senha de ${short_name(o.user)}?" }, .Offered { tab: t.id, reply: .Later }, "Nunca aqui", .Offered { tab: t.id, reply: .Never }, "Guardar", .Offered { tab: t.id, reply: .Keep }, mut v, r, p)
+priv fn offer_view(t: Tab, o: Offer, mut v: ui.View<Msg>, r: Area, p: Palette, l: Lang) {
+    asking(host_of(o.origin), tr(l, if o.user.is_empty() { "Guardar a senha no cofre do sistema?" } else { "Guardar a senha de ${short_name(o.user)}?" }), .Offered { tab: t.id, reply: .Later }, tr(l, "Nunca aqui"), .Offered { tab: t.id, reply: .Never }, tr(l, "Guardar"), .Offered { tab: t.id, reply: .Keep }, mut v, r, p)
 }
 
 /// A question over a page, with its buttons.
@@ -758,7 +758,7 @@ pub fn App.tab_of(a: App, id: ui.Id) -> Option<u64> {
 }
 
 /// What is known of the connection to the site in `t`.
-priv fn sheet_view(t: Tab, mut v: ui.View<Msg>, p: Palette) {
+priv fn sheet_view(t: Tab, mut v: ui.View<Msg>, p: Palette, l: Lang) {
     let veil = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 0.45)), overlay: true })
     v.col("sheet", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: veil }) { mut v =>
         v.on_click(.Do { act: .CloseSheet })
@@ -771,39 +771,40 @@ priv fn sheet_view(t: Tab, mut v: ui.View<Msg>, p: Palette) {
                 v.text("host", fit_end(mut v, host_of(t.url), 380.0, 16.0), f)
             }
             let body = v.style(type_of(13.0, ui.FACE_REGULAR, ink(0.75)))
-            v.text_box("what", t.connection(), .Fill, .Hug, body)
+            v.text_box("what", tr(l, t.connection()), .Fill, .Hug, body)
             if t.cert() is .Some(c) {
-                let rows = c.lines()
+                let rows = c.lines(l)
                 for i in 0..rows.len() {
                     v.row_at("line", i, ui.Box { gap: 12.0 }) { mut v =>
-                        let l = v.style(type_of(13.0, ui.FACE_REGULAR, ink(0.55)))
+                        let dim = v.style(type_of(13.0, ui.FACE_REGULAR, ink(0.55)))
                         let f = v.style(type_of(13.0, ui.FACE_REGULAR, ink(0.95)))
-                        v.text_box("label", rows[i].0, .Fixed { pt: 104.0 }, .Hug, l)
+                        v.text_box("label", rows[i].0, .Fixed { pt: 104.0 }, .Hug, dim)
                         v.text_box("value", rows[i].1, .Fixed { pt: 300.0 }, .Hug, f)
                     }
                 }
             }
-            v.row("buttons", ui.Box { justify: .End }) { mut v => push(mut v, "ok", "Fechar", true, p.accent, .Do { act: .CloseSheet }) }
+            v.row("buttons", ui.Box { justify: .End }) { mut v => push(mut v, "ok", tr(l, "Fechar"), true, p.accent, .Do { act: .CloseSheet }) }
         }
     }
 }
 
-priv fn dialog(t: Tab, d: Dialog, mut v: ui.View<Msg>, p: Palette) {
+priv fn dialog(t: Tab, d: Dialog, mut v: ui.View<Msg>, p: Palette, l: Lang) {
     let veil = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 0.45)), overlay: true, radius: 10.0 })
     v.col("veil", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: veil }) { mut v =>
         let card = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x26262b, 1.0)), radius: 14.0, pad: ui.Insets.all(20.0), border_w: 1.0, border: .Some(ink(0.1)), overlay: true })
         v.col("dialog", ui.Box { w: .Fixed { pt: 380.0 }, gap: 14.0, style: card }) { mut v =>
             let head = v.style(type_of(12.0, ui.FACE_SEMIBOLD, ink(0.55)))
             let body = v.style(type_of(14.0, ui.FACE_REGULAR, ink(0.95)))
-            v.text("host", if t.term { "Terminal" } else { "${host_of(t.url)} diz" }, head)
-            v.text_box("text", d.text, .Fill, .Hug, body)
+            v.text("host", if t.term { "Terminal" } else { tr(l, "${host_of(t.url)} diz") }, head)
+            // Only the questions about terminals are Seiva's own: the others are the page's words.
+            v.text_box("text", if t.term || d.kind == "leave" { tr(l, d.text) } else { d.text.clone() }, .Fill, .Hug, body)
             if d.kind == "prompt" {
                 let f = v.style(ui.Style { bg: .Some(ink(0.08)), radius: 8.0, pad: ui.Insets.xy(10.0, 8.0), color: .Some(ink(0.95)) })
-                v.field("reply", "Resposta", d.reply, ui.FieldSpec { font: .Some(ui.Font.sized(14.0, ui.FACE_REGULAR)), style: f }) { move text => Msg.Replied { text } }
+                v.field("reply", tr(l, "Resposta"), d.reply, ui.FieldSpec { font: .Some(ui.Font.sized(14.0, ui.FACE_REGULAR)), style: f }) { move text => Msg.Replied { text } }
             }
             v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
-                if d.kind != "alert" { push(mut v, "no", "Cancelar", false, 0, .Do { act: .Refuse }) }
-                push(mut v, "yes", if d.kind == "leave" { "Sair" } else { "OK" }, true, p.accent, .Do { act: .Accept })
+                if d.kind != "alert" { push(mut v, "no", tr(l, "Cancelar"), false, 0, .Do { act: .Refuse }) }
+                push(mut v, "yes", if d.kind == "leave" { tr(l, "Sair") } else { "OK" }, true, p.accent, .Do { act: .Accept })
             }
         }
     }
@@ -841,27 +842,27 @@ priv fn bar_view(a: App, b: Bar, mut v: ui.View<Msg>, p: Palette) {
             v.row("query", ui.Box { h: .Fixed { pt: 48.0 }, gap: 10.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                 glyph(mut v, "find", if b.purpose is .Split { Glyph.Columns } else if b.purpose is .Secret { Glyph.Mask } else { Glyph.Search }, 17.0, ink(0.6))
                 let f = v.style(ui.Style { color: .Some(ink(if b.field.value.is_empty() { 0.45 } else { 1.0 })), caret_ink: .Some(ui.Color.from_rgb(p.accent, 1.0)) })
-                let label = if b.purpose is .Split { "Abrir ao lado…" } else if b.purpose is .Secret { "Nova aba privada…" } else { "Buscar ou digitar URL…" }
+                let label = a.tr(if b.purpose is .Split { "Abrir ao lado…" } else if b.purpose is .Secret { "Nova aba privada…" } else { "Buscar ou digitar URL…" })
                 v.text_field("field", label, b.field, ui.FieldSpec { h: .Fixed { pt: 36.0 }, font: .Some(ui.Font.sized(17.0, ui.FACE_REGULAR)), style: f }) { move change => Msg.Typed { change } }
             }
             // As many rows as the window has room for, around the picked one.
             let room = std.num.max(((a.window.h.to_f32() * 0.8 - 90.0) / 44.0).to_i64(), 3).to_u64()
             let from = if b.picked >= room { b.picked - room + 1 } else { 0 }
-            for i in from..std.num.min(b.rows.len(), from + room) { bar_row(mut v, b, i, width, p) }
+            for i in from..std.num.min(b.rows.len(), from + room) { bar_row(mut v, b, i, width, p, a.lang()) }
         }
     }
 }
 
-priv fn bar_row(mut v: ui.View<Msg>, b: Bar, i: u64, width: f32, p: Palette) {
+priv fn bar_row(mut v: ui.View<Msg>, b: Bar, i: u64, width: f32, p: Palette, l: Lang) {
     let on = b.picked == i
     let st = v.style(ui.Style { radius: 10.0, pad: ui.Insets.xy(12.0, 0.0), bg: .Some(if on { ui.Color.from_rgb(p.accent, 0.9) } else { ink(0.0) }), hover_bg: .Some(if on { ui.Color.from_rgb(p.accent, 0.9) } else { ink(0.07) }) })
     v.row_at("row", i, ui.Box { h: .Fixed { pt: 42.0 }, gap: 12.0, align: .Center, style: st }) { mut v =>
         v.on_click(.Choose { row: i })
         let (g, title, note): (Glyph, str, str) = match b.rows[i] {
-            .Go { url } => (.Right, url.clone(), "Abrir")
-            .Search { text } => (.Search, text.clone(), "Buscar na web")
-            .Switch { title, url, .. } => (.Columns, if title.is_empty() { host_of(url) } else { title.clone() }, if b.purpose is .Split { "Pôr ao lado" } else { "Ir para a aba" })
-            .Command { label, .. } => (.Bolt, label.clone(), "Comando")
+            .Go { url } => (.Right, url.clone(), tr(l, "Abrir"))
+            .Search { text } => (.Search, text.clone(), tr(l, "Buscar na web"))
+            .Switch { title, url, .. } => (.Columns, if title.is_empty() { host_of(url) } else { title.clone() }, tr(l, if b.purpose is .Split { "Pôr ao lado" } else { "Ir para a aba" }))
+            .Command { label, .. } => (.Bolt, label.clone(), tr(l, "Comando"))
             .Marked { url, title } => (.Star, if title.is_empty() { url.clone() } else { title.clone() }, host_of(url))
             .Visited { url, title } => (.Reload, if title.is_empty() { url.clone() } else { title.clone() }, host_of(url))
         }
@@ -879,7 +880,7 @@ priv fn toast(a: App, mut v: ui.View<Msg>) {
     v.col("toasts", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets.all(26.0) }) { mut v =>
         let st = v.style(ui.Style { overlay: true, blocks_input: false, fade_enter: true, bg: .Some(ui.Color.from_rgb(0x222226, 0.97)), radius: 10.0, pad: ui.Insets.xy(16.0, 10.0), border_w: 1.0, border: .Some(ink(0.12)) })
         let f = v.style(type_of(13.0, ui.FACE_MEDIUM, ink(0.95)))
-        v.row("toast", ui.Box { w: .Hug, style: st }) { mut v => v.text("t", a.toast, f) }
+        v.row("toast", ui.Box { w: .Hug, style: st }) { mut v => v.text("t", a.tr(a.toast), f) }
     }
 }
 
@@ -967,7 +968,7 @@ pub fn App.act(mut a: App, act: Act) {
         .KeysBack => { a.keys.clear(); a.unsaved = true }
         .Fullscreen => {
             a.set_fullscreen(!a.fullscreen)
-            if a.fullscreen { if a.binding(.Fullscreen) is .Some(b) { a.say("${b.show()} sai da tela cheia") } }
+            if a.fullscreen { if a.binding(.Fullscreen) is .Some(b) { a.say("${b.show(a.lang())} sai da tela cheia") } }
         }
         .CloseTab => if a.current() is .Some(i) { let id = a.tabs[i].id; a.close(id) }
         .Pin => if a.current() is .Some(i) { let id = a.tabs[i].id; a.shelve(id, .Pinned) }
@@ -996,6 +997,7 @@ pub fn App.act(mut a: App, act: Act) {
         .ClearHistory => { a.history.clear(); a.past.clear(); a.past_unsaved = true; a.closed.clear(); a.unsaved = true; a.say("Histórico apagado") }
         .ClearCookies => { a.ask(.Nothing, 0, "", "Storage.clearCookies", "{}"); a.say("Cookies apagados") }
         .Engine { at } => if at < ENGINES.len() { a.search = ENGINES[at].1.clone(); a.unsaved = true; a.say("Buscador: ${ENGINES[at].0}") }
+        .Speak { at } => if at < LANGS.len() { a.tongue = LANGS[at].0.clone(); a.unsaved = true }
         .Accept => if a.current() is .Some(i) { a.answer_dialog(i, true) }
         .Refuse => if a.current() is .Some(i) { a.answer_dialog(i, false) }
     }

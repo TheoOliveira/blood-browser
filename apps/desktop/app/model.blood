@@ -246,6 +246,10 @@ pub struct App {
     clipboard: Option<str> = .None
     /// The space's name is being edited.
     renaming: bool = false
+    /// When the user was asked whether to leave with something still running, or 0.
+    asked_ns: u64 = 0
+    /// They said yes.
+    leaving: bool = false
     folders: Vec<Folder> = []
     /// The folder whose name is being edited, or 0.
     naming: u64 = 0

@@ -66,7 +66,7 @@ Quer só a página? `Ctrl+S` e a barra lateral some.
 
 `Ctrl+Shift+Enter`, ou o `>_` ao lado de "Nova aba", abre um terminal do seu computador, com o seu shell. Ponha-o ao lado da página em que você trabalha, fixe-o no espaço, e na próxima vez ele volta na mesma pasta.
 
-Só você abre um terminal. Nenhuma página ou link consegue abrir, ler ou escrever em um.
+Só você abre um terminal. Nenhuma página ou link consegue abrir, ler ou escrever em um. Se algo ainda roda ali, o Seiva pergunta antes de fechar a aba ou a janela.
 
 <br clear="both">
 

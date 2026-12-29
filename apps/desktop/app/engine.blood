@@ -179,7 +179,9 @@ pub fn App.go(mut a: App, forward: bool) {
 pub fn App.answer_dialog(mut a: App, i: u64, accept: bool) {
     if a.tabs[i].dialog is .None { return }
     let reply = match a.tabs[i].dialog { .Some(d) => quoted(d.reply), .None => "\"\"" }
+    let leave = match a.tabs[i].dialog { .Some(d) => d.kind == "leave", .None => false }
     a.tabs[i].dialog = .None
+    if leave { a.leaving = accept; return }
     if a.tabs[i].term { if accept { let id = a.tabs[i].id; a.shut(id) }; return }
     a.tell(i, .Nothing, "Page.handleJavaScriptDialog", "{\"accept\":$accept,\"promptText\":$reply}")
 }

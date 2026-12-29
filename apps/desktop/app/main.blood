@@ -424,12 +424,18 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
                 else if tab is .Some(id) { a.close(id) } else if a.folder_of(scene.hovered()) is .Some(_) {} else { a.middle(hand) }
                 continue
             }
-            if ev.kind == ui.engine.EV_QUIT { open = false; break }
+            if ev.kind == ui.engine.EV_QUIT {
+                // It also comes when the screen's server is gone, and with it whom to ask: then no title takes.
+                if sh.set_title(title) && a.stays(shells) { dirty = true; continue }
+                open = false
+                break
+            }
             if ev.kind != ui.engine.EV_TICK && ev.kind != ui.engine.EV_MOVE { dirty = true }
             if !handle(mut a, mut hand, sh, ev) { continue }
             if !sh.route_event_with(ev, mut scene, mut a, draw, on) { open = false; break }
             if a.dragging() { a.aim_in(scene); dirty = true }
         }
+        if a.leaving { open = false }
         for e in move std.mem.replace(mut a.errands, []) {
             dirty = true
             match move e {

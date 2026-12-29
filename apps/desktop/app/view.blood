@@ -803,7 +803,7 @@ priv fn dialog(t: Tab, d: Dialog, mut v: ui.View<Msg>, p: Palette) {
             }
             v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
                 if d.kind != "alert" { push(mut v, "no", "Cancelar", false, 0, .Do { act: .Refuse }) }
-                push(mut v, "yes", "OK", true, p.accent, .Do { act: .Accept })
+                push(mut v, "yes", if d.kind == "leave" { "Sair" } else { "OK" }, true, p.accent, .Do { act: .Accept })
             }
         }
     }

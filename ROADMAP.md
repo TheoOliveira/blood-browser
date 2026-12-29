@@ -28,8 +28,8 @@ quando foi visto funcionando.
 - [x] Pastas de abas; largura da barra ajustável
 - [x] Pastas: arrastar a pasta inteira, para outra posição ou outro espaço
 - [x] Abas de terminal, com o shell do computador
-- [ ] Terminal: imagens, emojis e escrita chinesa, que a letra da janela ainda não tem; perguntar antes de sair do
-      Seiva com algo rodando
+- [x] Terminal: perguntar antes de sair do Seiva com algo rodando
+- [ ] Terminal: imagens, emojis e escrita chinesa, que a letra da janela ainda não tem
 - [x] Importar favoritos do Chrome (e parentes), do Firefox e de um arquivo HTML
 - [x] Importar o histórico do Chrome (e parentes) e do Firefox
 - [x] Bloqueio de anúncios e rastreadores conhecidos, com exceção por site

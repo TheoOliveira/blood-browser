@@ -174,6 +174,35 @@ pub fn App.ask_to_end(mut a: App, tab: u64, name: str) {
     a.tabs[i].dialog = .Some(Dialog { kind: "close", text: "${if name.is_empty() { "Um programa" } else { name }} ainda está rodando aqui. Fechar mesmo assim?" })
 }
 
+/// Asks before the window closes with these programs in its terminals. False when it may close at once.
+pub fn App.ask_to_leave(mut a: App, busy: Vec<(u64, str)>) -> bool {
+    if busy.is_empty() { return false }
+    // Closing again, with the question on show, is an answer. A double click is not.
+    let front = match a.current() { .Some(i) => a.tabs[i].id, .None => 0 }
+    let seen = false
+    for t in mut a.tabs {
+        let leave = match t.dialog { .Some(d) => d.kind == "leave", .None => false }
+        if !leave { continue }
+        if t.id == front && a.bar is .None && !a.settings { seen = true } else { t.dialog = .None }
+    }
+    if seen { return a.now_ns < a.asked_ns + AGAIN_NS }
+    let (tab, name) = (busy[0].0, busy[0].1.clone())
+    let .Some(i) = a.at(tab) else { return false }
+    a.bar = .None
+    a.menu = .None
+    a.settings = false
+    a.sheet = .None
+    a.unsure = .None
+    a.select(tab)
+    a.asked_ns = a.now_ns
+    let what = if name.is_empty() { "Um programa" } else { name }
+    let text = if busy.len() == 1 { "$what ainda está rodando aqui." } else if busy.len() == 2 { "$what e mais um programa ainda estão rodando em terminais." } else { "$what e mais ${busy.len() - 1} programas ainda estão rodando em terminais." }
+    a.tabs[i].dialog = .Some(Dialog { kind: "leave", text: "$text Sair do Seiva mesmo assim?" })
+    true
+}
+
+priv const AGAIN_NS: u64 = 700_000_000
+
 /// Takes a key or typed text, when a terminal has the keyboard. `words` is what an input method wrote.
 pub fn App.shell_key(mut a: App, ev: ui.engine.HostEvent, words: str) -> bool {
     if a.typing() { return false }

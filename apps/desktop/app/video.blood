@@ -237,6 +237,7 @@ for (const n of ['fullscreenchange', 'webkitfullscreenchange']) document.addEven
 });
 
 const hear = {
+  halt(s) { s.el.pause() },
   /// The window reads the answer in the engine, and cuts it off there. Nothing of it gets here.
   fetch(s, url, n, turn) { get.call(window, url, { mode: 'no-cors', credentials: 'include', cache: 'no-store' }).catch(() => tell('lost', s, { n, turn })) },
   meta(s, w, h, length) {
@@ -277,7 +278,7 @@ const hear = {
     fire(s, 'error');
   },
 };
-Object.defineProperty(window, Symbol.for('seiva.video'), { value: (id, run, what, ...rest) => { const s = all.get(id); if (s && (s.run === run || what === 'fetch')) hear[what](s, ...rest) } });
+Object.defineProperty(window, Symbol.for('seiva.video'), { value: (id, run, what, ...rest) => { const s = all.get(id); if (s && (s.run === run || what === 'fetch' || what === 'halt')) hear[what](s, ...rest) } });
 
 const P = HTMLMediaElement.prototype, V = HTMLVideoElement.prototype;
 const field = (on, name, get, set) => {
@@ -423,6 +424,8 @@ pub fn App.video_said(mut a: App, i: u64, text: str, context: u64) {
     a.videos[k].run = number(v, "run")
     if op == "pause" { a.videos[k].wanted = false; return }
     if op != "play" || !(a.videos[k].known is .Yes) { return }
+    // The page is beneath an error, where nobody sees or hears it.
+    if !a.tabs[i].error.is_empty() { a.videos[k].wanted = false; return }
     a.videos[k].wanted = true
     a.videos[k].still = flag(v, "still")
     a.videos[k].from = std.f64.max(real(v, "from"), 0.0)
@@ -494,6 +497,11 @@ pub fn App.drop_videos(mut a: App, tab: u64) {
     for v in a.videos { if v.tab == tab && !v.image.is_none() { a.stale.push(v.image) } }
     a.videos.retain { v => v.tab != tab }
     a.drop_pieces()
+}
+
+/// An error took the place of the page of `tab`, which stays beneath it for `Back`. Nobody sees its videos now.
+pub fn App.halt_videos(mut a: App, tab: u64) {
+    for k in 0..a.videos.len() { if a.videos[k].tab == tab && a.videos[k].wanted { a.tell_video(k, "'halt'") } }
 }
 
 pub fn App.has_videos(a: App, tab: u64) -> bool { (a.videos.find_index { v => v.tab == tab }) is .Some(_) }

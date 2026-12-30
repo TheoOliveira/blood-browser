@@ -1,8 +1,11 @@
-/// Runs FFmpeg shut in. The window starts itself again as `seiva --cage PROGRAM ARGS...`, and that
+/// Runs FFmpeg and the engine shut in. The window starts itself again as `seiva --cage PROGRAM ARGS...`, and that
 /// process gives up its rights and becomes the program. See `cage.c` for what is left to it.
 namespace seiva
 
-extern service Cage { fn enter(mut paths: [u8], port: u32) -> i32 = "seiva_cage" }
+extern service Cage {
+    fn enter(mut paths: [u8], port: u32) -> i32 = "seiva_cage"
+    fn enter_engine(mut paths: [u8]) -> i32 = "seiva_cage_engine"
+}
 
 pub const CAGE: str = "--cage"
 /// The program is not installed, as `sh` says it.
@@ -21,10 +24,7 @@ priv const VARIABLES: [str; 4] = ["PATH", "LANG", "LD_LIBRARY_PATH", "MALLOC_ARE
 /// Becomes `args[0]`. Comes back only when that fails, with the status to end with.
 pub fn enter_cage(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.ProcSys, Cage } {
     if args.is_empty() { return MISSING }
-    let program = ""
-    for dir in env("PATH").split(":") {
-        if dir.starts_with("/") && (std.sys.Fs.exists("$dir/${args[0]}") ?? false) { program = "$dir/${args[0]}"; break }
-    }
+    let program = on_path(args[0])
     if program.is_empty() { return MISSING }
     let paths = std.bytes.Bytes.new()
     for p in READABLE { paths.push_str("$p\n") }
@@ -48,6 +48,93 @@ pub fn enter_cage(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys
         vars = (move vars).set("http_proxy", way) catch { _ => return NO_CAGE }
     }
     if Cage.enter(mut paths.slice_mut(0, paths.len()), port) != 0 { return NO_CAGE }
+    std.sys.exec_replace(program, args, vars) catch { _ => return MISSING }
+    MISSING
+}
+
+priv fn on_path(name: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    if name.contains("/") { return name.clone() }
+    for dir in env("PATH").split(":") {
+        if dir.starts_with("/") && (std.sys.Fs.exists("$dir/$name") ?? false) { return "$dir/$name" }
+    }
+    ""
+}
+
+pub const CAGE_ENGINE: str = "--cage-engine"
+/// Where the engine may go, for `enter_engine_cage`. A line each, as `cage.c` takes them.
+pub const ROOMS: str = "SEIVA_ROOMS"
+
+/// What the engine reads besides its own files: libraries, fonts, certificates, where names are resolved.
+priv const ENGINE_READS: [str; 16] = [
+    "/usr", "/lib", "/lib64", "/bin", "/etc", "/proc", "/sys/devices/system/cpu", "/dev/urandom", "/dev/random"
+    "/run/systemd/resolve", "/run/NetworkManager", "/run/resolvconf", "/var/lib/ca-certificates", "/var/cache/fontconfig"
+    "/nix/store", "/gnu/store"
+]
+/// Where the pages on disk that the user opens may be, besides the home folder.
+priv const SHARED: [str; 6] = ["/tmp", "/media", "/mnt", "/run/media", "/srv", "/opt"]
+/// Tokens, and the addresses of the session, are not for it.
+priv const ENGINE_VARIABLES: [str; 25] = [
+    "PATH", "HOME", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "LC_TIME", "LC_NUMERIC", "TZ"
+    "XDG_DATA_HOME", "FONTCONFIG_FILE", "LD_LIBRARY_PATH", "MALLOC_ARENA_MAX", "SSL_CERT_FILE", "SSL_CERT_DIR"
+    "http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"
+    "BLOOD_JS_CACHE", "BLOOD_DATA_CAP", "BLOOD_LOAD_TRACE"
+]
+
+/// The home folder is open but for what is hidden, where keys, passwords and other browsers' data are, and what is ours.
+/// `entries` are the names in it. `data` is our folder, and `downloads` has a line of its own.
+pub fn home_rooms(home: str, entries: Vec<str>, data: str, downloads: str) -> Vec<str> {
+    ["-$home/$e" for e in entries if !e.starts_with(".") && e != "snap" && !e.contains("\n") && "$home/$e" != downloads && !"$data/".starts_with("$home/$e/")]
+}
+
+/// Whether the engine reaches `path`, by the lines of `ROOMS`.
+pub fn reaches(rooms: str, path: str) -> bool {
+    if path.contains("/../") || path.contains("/./") { return false }
+    rooms.split("\n").any { r =>
+        let room = if r.starts_with("+") || r.starts_with("-") { r[1..r.len()].clone() } else { r.clone() }
+        !room.is_empty() && (path == room || path.starts_with("$room/"))
+    }
+}
+
+/// Everything the engine may read and run, only read (after a `-`) or read and write (after a `+`).
+pub fn engine_rooms(program: str, data: str, pictures: str, downloads: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let home = env("HOME")
+    let xdg = env("XDG_DATA_HOME")
+    let own = if xdg.starts_with("/") { xdg } else { "$home/.local/share" }
+    let all = [p.clone() for p in ENGINE_READS]
+    for p in SHARED { all.push("-$p") }
+    for p in ["$home/.fonts", "$own/fonts", "$home/.config/fontconfig", env("FONTCONFIG_FILE"), env("SSL_CERT_FILE"), env("SSL_CERT_DIR")] { all.push(p.clone()) }
+    for p in env("LD_LIBRARY_PATH").split(":") { all.push(p.clone()) }
+    let dir = std.path.parent(on_path(program)) catch { _ => "" }
+    all.push(dir.clone())
+    all.push("$dir/../lib")
+    if home.starts_with("/") {
+        let found = std.sys.Fs.list(home) catch { _ => [] }
+        for p in home_rooms(home, [e.name.clone() for e in found], data, downloads) { all.push(p.clone()) }
+    }
+    for p in ["/dev/null", "$data/profile", pictures.clone(), downloads.clone()] { if !p.is_empty() { all.push("+$p") } }
+    let text = ""
+    for p in all { if (p.starts_with("/") || p.starts_with("+/") || p.starts_with("-/")) && !p.contains("\n") { text = "$text$p\n" } }
+    text
+}
+
+/// Becomes the engine, `args[0]`. It browses even where it cannot be shut in, and then says so.
+pub fn enter_engine_cage(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.ProcSys, Cage } {
+    if args.is_empty() { return MISSING }
+    let program = on_path(args[0])
+    if program.is_empty() { return MISSING }
+    let vars = std.sys.EnvMap.empty()
+    for name in ENGINE_VARIABLES {
+        let value = env(name)
+        if !value.is_empty() { vars = (move vars).set(name, value) catch { _ => return NO_CAGE } }
+    }
+    // The list of fonts it keeps goes with the rest of its files.
+    for x in args {
+        if x.starts_with("--user-data-dir=") { vars = (move vars).set("XDG_CACHE_HOME", x[16..x.len()].clone()) catch { _ => return NO_CAGE } }
+    }
+    let paths = std.bytes.of_str(env(ROOMS))
+    let end = paths.len()
+    let held = Cage.enter_engine(mut paths.slice_mut(0, end))
+    if held != 0 && std.os.target_os() == 0 { std.sys.Stdio.eprintln(tr(lang_from("${env("LC_ALL")}${env("LANG")}"), "seiva: este sistema não consegue isolar o motor (falta o Landlock no Linux?)")) }
     std.sys.exec_replace(program, args, vars) catch { _ => return MISSING }
     MISSING
 }

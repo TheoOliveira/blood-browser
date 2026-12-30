@@ -470,11 +470,12 @@ pub fn App.veiled(a: App) -> bool { a.tabs.any { t => t.veil_ns > 0 && t.veil_ns
 
 pub fn App.unveil(mut a: App, i: u64) { a.tabs[i].veil_ns = 0 }
 
-priv fn App.fail_with(mut a: App, i: u64, code: str) {
+pub fn App.fail_with(mut a: App, i: u64, code: str) {
     a.tabs[i].loading = false
     a.tabs[i].error = reason(code)
     let host = host_of(a.tabs[i].asked)
     a.tabs[i].failed = if a.tabs[i].asked.is_empty() || host == host_of(a.tabs[i].url) { "" } else { host }
+    a.halt_videos(a.tabs[i].id)
     a.unveil(i)
 }
 

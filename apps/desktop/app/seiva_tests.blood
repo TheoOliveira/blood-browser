@@ -1845,9 +1845,12 @@ test "the window speaks another language" {
     assert tr(.En, "vim e mais 2 programas ainda estão rodando em terminais. Sair do Seiva mesmo assim?") == "vim and 2 more programs are still running in terminals. Leave Seiva anyway?"
     assert tr(.En, "12% de 3,4 MB") == "12% of 3.4 MB" && tr(.En, "Concluído · 3,4 MB") == "Done · 3.4 MB"
     assert tr(.En, "de 7/3/2027 a 8/4/2028") == "2027-3-7 to 2028-4-8"
+    assert tr(.Es, "Nova aba") == "Nueva pestaña" && tr(.Es, "de 7/3/2027 a 8/4/2028") == "del 7/3/2027 al 8/4/2028"
+    assert tr(.Es, "4 senhas importadas (1 já estava no cofre)") == "4 contraseñas importadas (1 ya estaba en el llavero)"
 }
 
 test "every command and shortcut has a translation" {
+    // One line holds every language, and some words are the same in Spanish: English is enough to find what is missing.
     let (pt, en) = (commands(), commands(.En))
     for i in 0..pt.len() { assert pt[i].label != en[i].label }
     for s in shortcuts() { assert tr(.En, s.label) != s.label }
@@ -1856,6 +1859,7 @@ test "every command and shortcut has a translation" {
 test "the language is the system's until the user chooses one" {
     assert lang_from("pt_BR.UTF-8") == .Pt && lang_from("") == .Pt && lang_from("C.UTF-8") == .Pt
     assert lang_from("en_US.UTF-8") == .En && lang_from("de_DE") == .En
+    assert lang_from("es_MX.UTF-8") == .Es && lang_from("es") == .Es
     let a = App.new()
     a.system = .En
     assert a.lang() == .En
@@ -1864,6 +1868,8 @@ test "the language is the system's until the user chooses one" {
     a.act(.Speak { at: 2 })
     let b = App.load_from(a.save()) ?? App.new()
     assert b.tongue == "en" && b.lang() == .En
+    b.act(.Speak { at: 3 })
+    assert b.tongue == "es" && b.lang() == .Es
     b.open_bar(.NewTab)
     b.act(.Speak { at: 0 })
     assert b.lang() == .Pt

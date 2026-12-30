@@ -433,6 +433,12 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
                 if k.to_i64() == at { here = trail.len() }
                 trail.push(u)
             }
+            // A page that is new in the list, and not one gone back to, ends what came after, on other sites too.
+            let (was, stood) = (a.tabs[i].trail.len(), a.tabs[i].trail_at)
+            if was > 0 && !trail.is_empty() && here + 1 == trail.len() {
+                let moved_on = stood + 1 < was && (trail.len() != was || trail[here] != a.tabs[i].trail[was - 1])
+                if trail.len() > was || moved_on { a.tabs[i].newer = [] }
+            }
             a.tabs[i].trail = trail
             a.tabs[i].trail_at = here
         }

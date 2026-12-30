@@ -2015,6 +2015,31 @@ test "a page that leaves for another site stays until the next one shows" {
     assert said(mut a).contains("Page.navigate\"")
     arrive(mut a, "W", "X", "https://a.test/")
     assert !a.can_go(0, false) && a.can_go(0, true) && a.tabs[0].newer == ["https://b.test/x"]
+    // Hearing the same list again changes nothing. Another page of this site ends the way forward.
+    list_of(mut a, ["https://a.test/"], 0)
+    assert a.can_go(0, true)
+    list_of(mut a, ["https://a.test/", "https://a.test/more"], 1)
+    assert a.tabs[0].newer.is_empty() && !a.can_go(0, true)
+}
+
+test "going back and forth inside a site keeps the way forward to another" {
+    let a = settled_page()
+    list_of(mut a, ["https://a.test/", "https://a.test/2"], 1)
+    a.tabs[0].newer = ["https://b.test/x"]
+    list_of(mut a, ["https://a.test/", "https://a.test/2"], 0)
+    list_of(mut a, ["https://a.test/", "https://a.test/2"], 1)
+    assert a.tabs[0].newer.len() == 1
+    list_of(mut a, ["https://a.test/", "https://a.test/2"], 0)
+    list_of(mut a, ["https://a.test/", "https://a.test/3"], 1)
+    assert a.tabs[0].newer.is_empty()
+}
+
+fn list_of(mut a: App, urls: Vec<str>, at: u64) {
+    a.tell(0, .History, "Page.getNavigationHistory", "{}")
+    let q = a.asks[a.asks.len() - 1].clone()
+    let all = "{\"id\":1,\"url\":\"about:blank\"}"
+    for k in 0..urls.len() { all = "$all,{\"id\":${k + 2},\"url\":\"${urls[k]}\"}" }
+    hear(mut a, "{\"id\":${q.id},\"result\":{\"currentIndex\":${at + 1},\"entries\":[$all]},\"sessionId\":\"${q.session}\"}")
 }
 
 test "an address of another site typed by the user takes a new page" {

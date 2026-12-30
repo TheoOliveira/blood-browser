@@ -132,6 +132,10 @@ try {
     const a3 = await open({ replaces: a2.target })
     await go(a3, at('a.test', '/home'))
     check('sessionStorage follows the tab', await js(a3, 'sessionStorage.s') === 'tab-a')
+    const direct = await open({ replaces: a3.target, url: at('a.test', '/direct') })
+    await until(() => seen.some(x => x.path === '/direct'))
+    await wait(300)
+    check('also when the target is made with its address', await js(direct, 'sessionStorage.s') === 'tab-a')
     // The page goes elsewhere.
     events.length = 0
     await leave(a3, at('b.test', '/linked'))

@@ -35,7 +35,7 @@ priv fn open_target(mut f: Front, ctx: str, url: str, opener: str) -> Option<u32
     start_target(mut f,ctx,url,opener,AddonStart {})
 }
 
-priv fn start_target(mut f:Front, ctx:str, url:str, opener:str, addon:AddonStart, inspected:str = "", standalone:bool = false, arrival:Option<Arrival> = .None) -> Option<u32> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+priv fn start_target(mut f:Front, ctx:str, url:str, opener:str, addon:AddonStart, inspected:str = "", standalone:bool = false, arrival:Option<Arrival> = .None, before:Option<u32> = .None) -> Option<u32> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
     let c = find_context(f, ctx) ?? return .None
     if f.cfg.tool_policy.enabled {
         let tabs:u64 = 0
@@ -58,6 +58,7 @@ priv fn start_target(mut f:Front, ctx:str, url:str, opener:str, addon:AddonStart
     }
     if f.cfg.page.isolate && url != "" && url != "about:blank" { made.site = process_site(url) }
     if arrival is .Some(a) { made.replaces = f.targets[a.from].id.clone(); made.kept = f.targets[a.from].kept.clone() }
+    if before is .Some(b) && f.targets[b].ctx == made.ctx { made.kept = f.targets[b].kept.clone() }
     if addon.id != "" {
         made.background = addon.background
         made.addon = addon.id.clone()
@@ -514,8 +515,7 @@ priv fn front_command(mut f: Front, s: u32, method: str, params: std.json.Value)
             let home = f.peers[f.sessions[s].peer].home.clone()
             let separate = j_bool(params,"newWindow",false) || j_has(params,"width") || j_has(params,"height") || j_has(params,"windowState") || j_has(params,"left") || j_has(params,"top")
             let before = if j_str(params, "replaces") == "" { Option<u32>.None } else { find_target(f, j_str(params, "replaces")) }
-            let t = open_target(mut f, id, j_str(params, "url"), "") ?? fail cdp_fail("could not start a page process")
-            if before is .Some(b) && b != t && f.targets[b].ctx == f.targets[t].ctx { f.targets[t].kept = f.targets[b].kept.clone() }
+            let t = start_target(mut f, id, j_str(params, "url"), "", AddonStart {}, "", false, .None, before) ?? fail cdp_fail("could not start a page process")
             init_tab(mut f,t,home,win,separate,j_bool(params,"background",false))
             "{\"targetId\":\"${if j_bool(params, "forTab", false) { f.targets[t].tab } else { f.targets[t].id }}\"}"
         }

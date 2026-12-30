@@ -1,0 +1,20 @@
+name: Report de teste do Seiva
+description: O report que o seu agente escreveu seguindo apps/desktop/docs/testar-com-agente.md.
+title: "teste: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por testar! Esta página é pública: leia o report antes e tire nomes, caminhos pessoais, IP e fotos com dados seus. Problemas de segurança não vão aqui: conte só a quem convidou você.
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: Cole aqui o conteúdo de report-seiva.md.
+    validations:
+      required: true
+  - type: textarea
+    id: photos
+    attributes:
+      label: Fotos
+      description: Arraste as fotos citadas, da pasta fotos-report.

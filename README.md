@@ -228,6 +228,7 @@ São dois programas. O **motor** busca, interpreta e desenha as páginas. A **ja
 | Onde | O quê |
 | --- | --- |
 | [`apps/desktop`](apps/desktop/README.md) | o Seiva: a janela, os testes e como mexer nela |
+| [`apps/desktop/docs/testar-com-agente.md`](apps/desktop/docs/testar-com-agente.md) | quer ajudar? Entregue este guia ao seu agente de código: ele testa o Seiva e escreve um report |
 | [`pkg`](docs/ARCHITECTURE.md) | o motor |
 | [`docs/ENGINE.md`](docs/ENGINE.md) | o motor sozinho, na linha de comando: raspagem, automação, capturas |
 

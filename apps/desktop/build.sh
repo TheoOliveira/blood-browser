@@ -48,10 +48,10 @@ deps() {
 # membro deste workspace em vez de dependência externa.
 # `buttons.patch` lhe acrescenta os botões direito e do meio, e entrega o F11 à janela. `terminal.patch` traduz o terminal e
 # lhe tira a parte que fala com servidores: aqui ele só conversa com o shell deste computador. `letters.patch` busca em outras
-# fontes do sistema as letras que faltam na da janela, e desenha os emojis em cores, no Linux.
+# fontes do sistema as letras que faltam na da janela, e desenha os emojis em cores, no Linux. `parts.patch` troca só um pedaço de uma imagem que a placa de vídeo já tem, também só no Linux.
 # Os testes desses pacotes ficam de fora: pedem outros pacotes que não usamos.
 packages() {
-    want="$blood_commit $(cat build.sh buttons.patch letters.patch terminal.patch | sha256sum | cut -c1-16)"
+    want="$blood_commit $(cat build.sh buttons.patch letters.patch parts.patch terminal.patch | sha256sum | cut -c1-16)"
     test "$(cat pkg/.commit 2>/dev/null || :)" != "$want" || return 0
     test ! -e pkg || test -e pkg/.commit || { echo "pkg/ não foi feita por este script: mova a pasta e rode de novo" >&2; exit 1; }
     work=$(mktemp -d)
@@ -59,7 +59,7 @@ packages() {
     git -C "$work" fetch -q --depth 1 --filter=blob:none "$blood_repo" "$blood_commit"
     git -C "$work" sparse-checkout set pkg/abi pkg/image pkg/pty pkg/ui pkg/verify pkg/vt
     git -C "$work" -c advice.detachedHead=false checkout -q FETCH_HEAD
-    git -C "$work" apply "$PWD/buttons.patch" "$PWD/terminal.patch" "$PWD/letters.patch"
+    git -C "$work" apply "$PWD/buttons.patch" "$PWD/terminal.patch" "$PWD/letters.patch" "$PWD/parts.patch"
     rm "$work/pkg/ui/terminal/transport.blood" "$work"/pkg/ui/terminal/*_tests.blood "$work"/pkg/vt/*_tests.blood "$work"/pkg/pty/*_tests.blood
     mkdir "$work/ready"
     for p in abi image pty ui verify vt; do mv "$work/pkg/$p" "$work/ready/$p"; done

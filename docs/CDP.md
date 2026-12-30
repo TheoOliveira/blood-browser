@@ -58,6 +58,13 @@ fuzz seed. This also checks alternating existing contexts on one PID,
 replacement and the opt-out. For split headers, large commands and the
 dialog-to-retirement write barrier run `python3 tests/cdp/page-wire.py BIN` on Linux.
 
+## Beyond Chrome
+
+`Page.startScreencast` takes `changesOnly: true`. The first picture is whole. Each one after it holds only the box that
+changed, and `changed` in `Page.screencastFrame` says where the box goes (`x`, `y`) and how large the whole picture is
+(`width`, `height`), in pixels. In a JPEG the box is made of whole 8 by 8 blocks, so that it covers what the format smears. A change of nearly everything, or of the size, sends a whole picture again. `everyNthFrame`
+has no effect with it.
+
 ## Files
 
 All in `pkg/app` unless a path is given.

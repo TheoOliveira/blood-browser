@@ -61,7 +61,7 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 
 ## 3. Janela mais leve
 
-- [ ] Receber só a parte da página que mudou, em vez de uma imagem JPEG inteira por quadro
+- [x] Receber só a parte da página que mudou, em vez de uma imagem JPEG inteira por quadro
 - [ ] Memória compartilhada entre motor e janela, sem JPEG no caminho
 - [ ] Medir memória e bateria com placa de vídeo real
 

@@ -43,6 +43,8 @@ pub struct Tab {
     forward: Option<i64> = .None
     shot: Option<Shot> = .None
     casting: bool = false
+    /// The engine sends only what changed since the last picture.
+    parts: bool = false
     /// The viewport the page was last told about.
     size: Viewport = Viewport {}
     dialog: Option<Dialog> = .None
@@ -240,6 +242,8 @@ pub struct App {
     next: u64 = 1
     /// Encoded pictures waiting to be shown: at most the newest of each tab.
     frames: Vec<Frame> = []
+    /// This computer can draw over a part of a picture.
+    patches: bool = false
     /// Pictures nothing shows any more.
     stale: Vec<ui.ImageId> = []
     /// Text for the system's clipboard.
@@ -333,7 +337,8 @@ pub struct App {
     letters: Letters = Letters {}
 }
 
-pub struct Frame { tab: u64, jpeg: Vec<u8> }
+/// A picture of a page, or the part of it that goes at (`x`, `y`) when `whole` is the size of all of it.
+pub struct Frame { tab: u64, jpeg: Vec<u8>, x: u32 = 0, y: u32 = 0, whole: Option<(u32, u32)> = .None }
 
 pub const SEARCH: str = "https://html.duckduckgo.com/html/?q="
 /// How wide the sidebar starts, and how far it goes.

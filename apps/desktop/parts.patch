@@ -1,0 +1,220 @@
+diff --git a/pkg/ui/host/abi.blood b/pkg/ui/host/abi.blood
+index 139ab5d..992d025 100644
+--- a/pkg/ui/host/abi.blood
++++ b/pkg/ui/host/abi.blood
+@@ -468,6 +468,7 @@ pub extern service WindowHost {
+     /// slot `face` at `size_pt`; returns how many it wrote, zero when the host has no metrics.
+     fn font_metrics(host: u64, size_pt: f32, face: u64, mut out: [f32]) -> u64 = "blood_ui_font_metrics"
+     fn image(host: u64, id: u64, rgba: [u8], w: u64, h: u64) -> u64 = "blood_ui_image"
++    fn image_part(host: u64, id: u64, rgba: [u8], x: u64, y: u64, w: u64, h: u64) -> u64 = "blood_ui_image_part"
+     fn release_image(host: u64, id: u64) -> u64 = "blood_ui_image_release"
+     fn screenshot(host: u64, path: [u8]) -> u64 = "blood_ui_screenshot"
+     fn read_pixels(host: u64, mut dst: [u8]) -> u64 = "blood_ui_read_pixels"
+diff --git a/pkg/ui/linux/shell_linux.c b/pkg/ui/linux/shell_linux.c
+index 2e00836..53b83a9 100644
+--- a/pkg/ui/linux/shell_linux.c
++++ b/pkg/ui/linux/shell_linux.c
+@@ -1768,6 +1768,12 @@ uint64_t blood_linux_image(uint64_t host, uint64_t image, const uint8_t *rgba, u
+     return ui_gpu_upload_image(s->gpu, (uint32_t)image, rgba, rgba_len, (uint32_t)w, (uint32_t)h);
+ }
+ 
++uint64_t blood_linux_image_part(uint64_t host, uint64_t image, const uint8_t *rgba, uint64_t rgba_len, uint64_t x, uint64_t y, uint64_t w, uint64_t h) {
++    BORROW_SHELL(s, host);
++    if (!s || !s->gpu || image > UINT32_MAX || x > UINT32_MAX || y > UINT32_MAX || w > UINT32_MAX || h > UINT32_MAX) return 0;
++    return ui_gpu_upload_part(s->gpu, (uint32_t)image, rgba, rgba_len, (uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h) ? 1u : 0u;
++}
++
+ uint64_t blood_linux_image_release(uint64_t host, uint64_t image) {
+     BORROW_SHELL(s, host);
+     if (!s || !s->gpu || image == 0 || image > UINT32_MAX) return 0;
+@@ -2207,6 +2213,9 @@ uint64_t blood_ui_font_metrics(uint64_t host, float size_pt, uint64_t face, floa
+ uint64_t blood_ui_image(uint64_t host, uint64_t image, const uint8_t *rgba, uint64_t rgba_len, uint64_t w, uint64_t h) {
+     return blood_linux_image(host, image, rgba, rgba_len, w, h);
+ }
++uint64_t blood_ui_image_part(uint64_t host, uint64_t image, const uint8_t *rgba, uint64_t rgba_len, uint64_t x, uint64_t y, uint64_t w, uint64_t h) {
++    return blood_linux_image_part(host, image, rgba, rgba_len, x, y, w, h);
++}
+ uint64_t blood_ui_image_release(uint64_t host, uint64_t image) { return blood_linux_image_release(host, image); }
+ uint64_t blood_ui_screenshot(uint64_t host, const uint8_t *path, uint64_t path_len) {
+     return blood_linux_screenshot(host, path, path_len);
+@@ -2496,6 +2505,12 @@ uint64_t blood_linux_image(uint64_t host, uint64_t image, const uint8_t *rgba, u
+     return 0;
+ }
+ 
++uint64_t blood_linux_image_part(uint64_t host, uint64_t image, const uint8_t *rgba, uint64_t rgba_len, uint64_t x, uint64_t y, uint64_t w, uint64_t h) {
++    (void)host; (void)image; (void)rgba; (void)rgba_len; (void)x; (void)y; (void)w; (void)h;
++    errno = ENOSYS;
++    return 0;
++}
++
+ uint64_t blood_linux_image_release(uint64_t host, uint64_t image) {
+     (void)host; (void)image;
+     errno = ENOSYS;
+@@ -2611,6 +2626,9 @@ uint64_t blood_ui_font_metrics(uint64_t host, float size_pt, uint64_t face, floa
+ uint64_t blood_ui_image(uint64_t host, uint64_t image, const uint8_t *rgba, uint64_t rgba_len, uint64_t w, uint64_t h) {
+     return blood_linux_image(host, image, rgba, rgba_len, w, h);
+ }
++uint64_t blood_ui_image_part(uint64_t host, uint64_t image, const uint8_t *rgba, uint64_t rgba_len, uint64_t x, uint64_t y, uint64_t w, uint64_t h) {
++    return blood_linux_image_part(host, image, rgba, rgba_len, x, y, w, h);
++}
+ uint64_t blood_ui_image_release(uint64_t host, uint64_t image) { return blood_linux_image_release(host, image); }
+ uint64_t blood_ui_screenshot(uint64_t host, const uint8_t *path, uint64_t path_len) {
+     return blood_linux_screenshot(host, path, path_len);
+diff --git a/pkg/ui/linux/ui_linux.h b/pkg/ui/linux/ui_linux.h
+index dad4cd1..9e2869d 100644
+--- a/pkg/ui/linux/ui_linux.h
++++ b/pkg/ui/linux/ui_linux.h
+@@ -103,6 +103,7 @@ uint64_t blood_linux_close(uint64_t host);
+ uint64_t blood_linux_toggle_fullscreen(uint64_t host);
+ uint64_t blood_linux_font(uint64_t host, uint64_t face, const uint8_t *spec, uint64_t spec_len, uint64_t weight);
+ uint64_t blood_linux_image(uint64_t host, uint64_t image, const uint8_t *rgba, uint64_t rgba_len, uint64_t w, uint64_t h);
++uint64_t blood_linux_image_part(uint64_t host, uint64_t image, const uint8_t *rgba, uint64_t rgba_len, uint64_t x, uint64_t y, uint64_t w, uint64_t h);
+ uint64_t blood_linux_image_release(uint64_t host, uint64_t image);
+ uint64_t blood_linux_screenshot(uint64_t host, const uint8_t *path, uint64_t path_len);
+ uint64_t blood_linux_read_pixels(uint64_t host, uint8_t *dst, uint64_t dst_cap);
+@@ -252,6 +253,7 @@ uint64_t ui_gpu_render_scene(
+ void     ui_gpu_set_icon_run_prefix(UiGpu *g, uint32_t count);
+ bool     ui_gpu_register_face(UiGpu *g, uint32_t face, const uint8_t *spec, uint64_t spec_len, uint32_t weight);
+ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint64_t len, uint32_t w, uint32_t h);
++bool ui_gpu_upload_part(UiGpu *g, uint32_t image, const uint8_t *rgba, uint64_t len, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+ void     ui_gpu_release_image(UiGpu *g, uint32_t image);
+ // Headless only: the last frame as an 8-bit straight-alpha sRGB PNG.
+ UiText  *ui_gpu_text(UiGpu *g);
+diff --git a/pkg/ui/linux/wgpu_linux.c b/pkg/ui/linux/wgpu_linux.c
+index 776408c..0374163 100644
+--- a/pkg/ui/linux/wgpu_linux.c
++++ b/pkg/ui/linux/wgpu_linux.c
+@@ -58,6 +58,7 @@ typedef struct {
+     WGPUTexture     tex;
+     WGPUTextureView view;
+     WGPUBindGroup   group;
++    uint32_t        w, h;   // zero for a texture that is not ours
+ } Image;
+ 
+ // Refcounted device-lost latch shared by UiGpu and async wait states (DeviceWait, MapWait) whose
+@@ -911,9 +912,9 @@ static uint32_t image_index(uint32_t id) {
+     return id && id <= MAX_IMAGES ? id - 1 : UINT32_MAX;
+ }
+ 
+-// Copies tight RGBA rows into a w by h texture, through as many staging buffers as the device's
++// Copies tight RGBA rows into the w by h part of a texture that starts at (x0, y0), through as many staging buffers as the device's
+ // largest one calls for. False, with nothing submitted, when there is no memory for them.
+-static bool fill_texture(UiGpu *g, WGPUTexture tex, const uint8_t *rgba, uint32_t w, uint32_t h) {
++static bool fill_texture(UiGpu *g, WGPUTexture tex, const uint8_t *rgba, uint32_t x0, uint32_t y0, uint32_t w, uint32_t h) {
+     size_t row = (size_t)w * 4u;
+     uint32_t bpr = copy_row_bytes(w), step = copy_rows(g, bpr, h);
+     if (step == 0u) return false;
+@@ -934,7 +935,8 @@ static bool fill_texture(UiGpu *g, WGPUTexture tex, const uint8_t *rgba, uint32_
+         src.layout.rowsPerImage = rows;
+         WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+         dst.texture = tex;
+-        dst.origin.y = y;
++        dst.origin.x = x0;
++        dst.origin.y = y0 + y;
+         WGPUExtent3D ext = { w, rows, 1 };
+         wgpuCommandEncoderCopyBufferToTexture(enc, &src, &dst, &ext);
+         wgpuBufferRelease(staging);
+@@ -981,12 +983,24 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
+     bgd.layout = g->image_bgl; bgd.entryCount = 2; bgd.entries = be;
+     im.group = im.view ? wgpuDeviceCreateBindGroup(g->device, &bgd) : NULL;
+     pop_scopes(g, &failed);
+-    if (failed || !im.group || !fill_texture(g, im.tex, rgba, w, h)) { drop_image(&im); return 0; }
++    if (failed || !im.group || !fill_texture(g, im.tex, rgba, 0, 0, w, h)) { drop_image(&im); return 0; }
+     drop_image(&g->images[slot]);
++    im.w = w;
++    im.h = h;
+     g->images[slot] = im;
+     return image ? image : slot + 1;
+ }
+ 
++// Overwrites part of an uploaded image. The queue runs in order, so a frame already submitted reads
++// the texture as it was. False when there is no such image or the part does not fit in it.
++bool ui_gpu_upload_part(UiGpu *g, uint32_t image, const uint8_t *rgba, uint64_t len, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
++    if (!g || !g->device || is_device_lost(g) || !rgba || w == 0 || h == 0 || image == 0 || image > MAX_IMAGES) return false;
++    Image *im = &g->images[image - 1];
++    if (!im->tex || w > im->w || h > im->h || x > im->w - w || y > im->h - h) return false;
++    if ((uint64_t)w * (uint64_t)h * 4u > len) return false;
++    return fill_texture(g, im->tex, rgba, x, y, w, h);
++}
++
+ void ui_gpu_release_image(UiGpu *g, uint32_t image) {
+     uint32_t slot = image_index(image);
+     if (g && slot != UINT32_MAX) drop_image(&g->images[slot]);
+@@ -2025,6 +2039,12 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
+     return 0;
+ }
+ 
++bool ui_gpu_upload_part(UiGpu *g, uint32_t image, const uint8_t *rgba, uint64_t len, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
++    (void)g; (void)image; (void)rgba; (void)len; (void)x; (void)y; (void)w; (void)h;
++    errno = ENOSYS;
++    return false;
++}
++
+ void ui_gpu_release_image(UiGpu *g, uint32_t image) {
+     (void)g; (void)image;
+ }
+diff --git a/pkg/ui/mac/shell_mac.m b/pkg/ui/mac/shell_mac.m
+index 42c9c2e..133df35 100644
+--- a/pkg/ui/mac/shell_mac.m
++++ b/pkg/ui/mac/shell_mac.m
+@@ -3561,6 +3561,12 @@ uint64_t blood_ui_image(uint64_t host, uint64_t image, const uint8_t *rgba, uint
+     return got;
+ }
+ 
++// Only Linux replaces part of an image. Elsewhere the caller uploads the whole one.
++uint64_t blood_ui_image_part(uint64_t host, uint64_t image, const uint8_t *rgba, uint64_t rgba_len, uint64_t x, uint64_t y, uint64_t w, uint64_t h) {
++    (void)host; (void)image; (void)rgba; (void)rgba_len; (void)x; (void)y; (void)w; (void)h;
++    return 0;
++}
++
+ uint64_t blood_ui_image_release(uint64_t host, uint64_t image) {
+     BORROW_SHELL(s, host);
+     if (!s || !s->metal || image == 0 || image > UINT32_MAX) return 0;
+diff --git a/pkg/ui/ui_host_abi_gen.h b/pkg/ui/ui_host_abi_gen.h
+index 2f0447c..45e0bb0 100644
+--- a/pkg/ui/ui_host_abi_gen.h
++++ b/pkg/ui/ui_host_abi_gen.h
+@@ -139,6 +139,7 @@ extern uint64_t blood_ui_clipboard_write(uint64_t host, const uint8_t *text_ptr,
+ extern float blood_ui_measure_text(uint64_t host, const uint8_t *text_ptr, uint64_t text_len, float size_pt, uint64_t weight, const uint8_t *family_ptr, uint64_t family_len);
+ extern uint64_t blood_ui_font_metrics(uint64_t host, float size_pt, uint64_t face, float *out_ptr, uint64_t out_len);
+ extern uint64_t blood_ui_image(uint64_t host, uint64_t id, const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t w, uint64_t h);
++extern uint64_t blood_ui_image_part(uint64_t host, uint64_t id, const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t x, uint64_t y, uint64_t w, uint64_t h);
+ extern uint64_t blood_ui_image_release(uint64_t host, uint64_t id);
+ extern uint64_t blood_ui_screenshot(uint64_t host, const uint8_t *path_ptr, uint64_t path_len);
+ extern uint64_t blood_ui_read_pixels(uint64_t host, uint8_t *dst_ptr, uint64_t dst_len);
+diff --git a/pkg/ui/win/shell_win.c b/pkg/ui/win/shell_win.c
+index d1e0ae4..65b2dae 100644
+--- a/pkg/ui/win/shell_win.c
++++ b/pkg/ui/win/shell_win.c
+@@ -3252,6 +3252,12 @@ uint64_t blood_ui_image(uint64_t host, uint64_t image, const uint8_t *rgba, uint
+     return (uint64_t)ui_gpu_upload_image(s->gpu, (uint32_t)image, rgba, rgba_len, (uint32_t)w, (uint32_t)h);
+ }
+ 
++// Only Linux replaces part of an image. Elsewhere the caller uploads the whole one.
++uint64_t blood_ui_image_part(uint64_t host, uint64_t image, const uint8_t *rgba, uint64_t rgba_len, uint64_t x, uint64_t y, uint64_t w, uint64_t h) {
++    (void)host; (void)image; (void)rgba; (void)rgba_len; (void)x; (void)y; (void)w; (void)h;
++    return 0;
++}
++
+ // 16. blood_ui_image_release
+ uint64_t blood_ui_image_release(uint64_t host, uint64_t image) {
+     BORROW_SHELL(s, host);
+diff --git a/pkg/ui/window/shell.blood b/pkg/ui/window/shell.blood
+index 70194b3..6016d21 100644
+--- a/pkg/ui/window/shell.blood
++++ b/pkg/ui/window/shell.blood
+@@ -945,6 +945,14 @@ pub fn Window.replace_image(mut sh: ui.Window, id: ui.ImageId, rgba: [u8], w: u6
+     ui.ImageId { raw: ui.WindowHost.image(host, id.raw.to_u64(), rgba, w, h).to_u32() }
+ }
+ 
++/// Overwrites the `w` by `h` part of an uploaded image that starts at (`x`, `y`). False when the part does not
++/// fit, or the platform cannot: then replace the whole image.
++pub fn Window.replace_part(mut sh: ui.Window, id: ui.ImageId, rgba: [u8], x: u64, y: u64, w: u64, h: u64) -> bool needs { ui.WindowHost } {
++    let host = sh.core.host_handle()
++    if host == 0 || id.is_none() || id.is_external() { return false }
++    ui.WindowHost.image_part(host, id.raw.to_u64(), rgba, x, y, w, h) == 1
++}
++
+ /// Frees an uploaded image. Ignores external slots; use `Window.clear_external` to unbind one.
+ @budget(max_heap_allocs: 0)
+ pub fn Window.release_image(mut sh: ui.Window, id: ui.ImageId) needs { ui.WindowHost } {

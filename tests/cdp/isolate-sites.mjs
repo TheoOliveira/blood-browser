@@ -61,7 +61,12 @@ const attach = async target => {
 }
 const open = async (more = {}) => attach((await send('Target.createTarget', { url: 'about:blank', ...more })).targetId)
 const js = async (p, expression) => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, p.session)).result?.value
-const shown = p => until(() => events.find(e => e.sessionId === p.session && e.method === 'Page.frameNavigated' && !e.params.frame.parentId && e.params.frame.url !== 'about:blank'))
+// Runs `f` in the page with `args`.
+const run = async (p, f, ...args) => {
+  const { result } = await send('Runtime.evaluate', { expression: 'globalThis' }, p.session)
+  return send('Runtime.callFunctionOn', { objectId: result.objectId, functionDeclaration: String(f), arguments: args.map(value => ({ value })) }, p.session)
+}
+const leave = (p, url) => run(p, u => { location.href = u }, url)
 const loaded = p => until(() => events.find(e => e.sessionId === p.session && e.method === 'Page.loadEventFired'))
 const go = async (p, url) => { events.length = 0; const r = await send('Page.navigate', { url }, p.session); if (!r.errorText && !r.error) await loaded(p); return r }
 const next = p => until(() => events.find(e => e.method === 'Target.targetCreated' && e.params.targetInfo.replaces === p.target))
@@ -129,12 +134,12 @@ try {
     check('sessionStorage follows the tab', await js(a3, 'sessionStorage.s') === 'tab-a')
     // The page goes elsewhere.
     events.length = 0
-    await js(a3, `location.href=${JSON.stringify(at('b.test', '/linked'))};0`)
+    await leave(a3, at('b.test', '/linked'))
     const a4 = await follow(a3)
     check('a page that leaves gets a new process', a4 && await js(a4, 'location.href') === at('b.test', '/linked'))
-    check('with its referrer', seen.at(-1).referer.startsWith('http://a.test'), seen.at(-1))
+    check('with its referrer', seen.at(-1).referer === at('a.test', '/'), seen.at(-1))
     events.length = 0
-    await js(a4, `(()=>{const f=document.createElement('form');f.method='post';f.action=${JSON.stringify(at('a.test', '/form'))};f.innerHTML='<input name=x value=yes>';document.documentElement.append(f);f.submit()})()`)
+    await run(a4, u => { const f = document.createElement('form'); f.method = 'post'; f.action = u; f.innerHTML = '<input name=x value=yes>'; document.documentElement.append(f); f.submit() }, at('a.test', '/form'))
     const a5 = await follow(a4)
     check('a form is sent once, whole', a5 && seen.filter(x => x.path === '/form').length === 1 && seen.at(-1).method === 'POST' && seen.at(-1).body === 'x=yes' && seen.at(-1).type.startsWith('application/x-www-form'), seen.at(-1))
     // A server sends it elsewhere.
@@ -155,20 +160,20 @@ try {
     check('there and back again', f3 && await js(f3, 'location.href') === at('a.test', '/returned') && seen.at(-1).cookie.includes('there=1'), seen.at(-1))
     // A popup that nobody holds, and one that is held.
     events.length = 0
-    await js(f3, `window.open(${JSON.stringify(at('b.test', '/popup'))},'','noopener');0`)
+    await run(f3, u => { window.open(u, '', 'noopener') }, at('b.test', '/popup'))
     await until(() => seen.some(x => x.path === '/popup'))
     check('a popup on its own has its cookies', seen.findLast(x => x.path === '/popup')?.cookie.includes('SECRET-b-test-COOKIE'), seen.at(-1))
-    await js(f3, `window.w=window.open(${JSON.stringify(at('b.test', '/held'))},'','popup,width=300');0`)
+    await run(f3, u => { window.w = window.open(u, '', 'popup,width=300') }, at('b.test', '/held'))
     await until(() => seen.some(x => x.path === '/held'))
     check('one its opener holds has none', seen.findLast(x => x.path === '/held')?.cookie === '', seen.at(-1))
     // A frame.
-    await js(f3, `(()=>{const f=document.createElement('iframe');f.src=${JSON.stringify(at('b.test', '/frame'))};document.documentElement.append(f)})()`)
+    await run(f3, u => { const f = document.createElement('iframe'); f.src = u; document.documentElement.append(f) }, at('b.test', '/frame'))
     await until(() => seen.some(x => x.path === '/frame'))
     check('nor a frame of another site', seen.findLast(x => x.path === '/frame')?.cookie === '', seen.at(-1))
     // A file.
     await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: profile, eventsEnabled: true })
     events.length = 0
-    await js(f3, `location.href=${JSON.stringify(at('b.test', '/file'))};0`)
+    await leave(f3, at('b.test', '/file'))
     const e = await next(f3), g = await attach(e.params.targetInfo.targetId)
     await send('Runtime.runIfWaitingForDebugger', {}, g.session)
     check('a file from another site arrives', await until(() => events.find(x => x.method === 'Browser.downloadProgress' && x.params.state === 'completed')))

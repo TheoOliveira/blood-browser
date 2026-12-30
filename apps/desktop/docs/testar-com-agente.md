@@ -289,6 +289,14 @@ Antes de entregar:
 4. Rode `desligar`. Não apague nada: diga à pessoa que ela pode apagar a pasta `seiva-teste` quando quiser.
 5. Mostre a ela o resumo e onde estão o arquivo e as fotos.
 
-**Para enviar:** a pessoa manda o report e as fotos a quem a convidou para o teste.
+**Para enviar:** com o sim da pessoa, o report vira uma [issue nova](https://github.com/TheoOliveira/blood-browser/issues/new/choose), no modelo
+"Report de teste do Seiva". Ela cola o texto e arrasta as fotos, com a própria conta do GitHub. Se ela pedir que você envie, e o `gh` já
+estiver conectado, rode em um terminal comum, sem o `lab.sh`:
+
+```sh
+gh issue create --repo TheoOliveira/blood-browser --title "teste: Seiva VERSÃO, SISTEMA" --body-file report-seiva.md
+```
+
+O `gh` não leva as fotos: ela as arrasta depois, em um comentário. Quem não tem conta manda tudo a quem a convidou.
 
 Um problema de segurança (por exemplo, uma página que lê arquivos ou abre um terminal) não vai para lugar público: conte só a quem a convidou.

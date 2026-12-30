@@ -13,7 +13,7 @@ Instale antes os pacotes, o motor e o compilador, como no README da raiz.
 ./build.sh install    # compila e instala em ~/.local (ou em --prefix DIR)
 ```
 
-Na primeira vez, `build.sh` baixa em `pkg/` os pacotes `ui`, `image`, `abi`, `pty`, `vt` e `verify` do Blood, no mesmo commit do compilador, e aplica quatro remendos. `buttons.patch` faz a janela receber os botões direito e do meio do mouse, que o `ui` ignora, e o F11, que o `ui` guarda para si. `terminal.patch` traduz o terminal e lhe tira a parte que fala com servidores. `letters.patch` busca em outras fontes do sistema as letras que faltam na da janela, e desenha os emojis em cores, no Linux. `parts.patch` troca só um pedaço de uma imagem que já está na placa de vídeo, também no Linux. `pkg/` não vai para o git.
+Na primeira vez, `build.sh` baixa em `pkg/` os pacotes `ui`, `image`, `abi`, `pty`, `vt` e `verify` do Blood, no mesmo commit do compilador, e aplica quatro remendos. `buttons.patch` faz a janela receber os botões direito e do meio do mouse, que o `ui` ignora, e o F11, que o `ui` guarda para si. `terminal.patch` traduz o terminal e lhe tira a parte que fala com servidores; também acerta detalhes das imagens (as do Chafa, e o `clear`). `letters.patch` busca em outras fontes do sistema as letras que faltam na da janela, e desenha os emojis em cores, no Linux. `parts.patch` troca só um pedaço de uma imagem que já está na placa de vídeo, também no Linux. `pkg/` não vai para o git.
 
 ## Pacotes
 
@@ -93,6 +93,7 @@ SEIVA_DATA=$(mktemp -d) out/seiva exemplo.com
 - O motor obedece às permissões, mas nunca pergunta. `permits.blood` põe em cada página um script que segura o pedido até a janela responder; o script não decide nada, quem decide é a regra dada ao motor (`Browser.setPermission`). Quadros de outros sites não podem pedir.
 - Um terminal é uma aba com `Tab.term`. Só `App.add_terminal`, chamada por um gesto na janela, e `session.json` ligam essa marca: não há endereço que leve a um terminal. O motor não sabe que essas abas existem, e `App.tell` não lhe repassa nada do que se faz nelas.
 - O que um programa imprime no terminal não toca a área de transferência nem abre nada. Um link só abre com Ctrl e clique, e só se for `http` ou `https`. Colar várias linhas pede confirmação.
+- As imagens do terminal (Kitty e Sixel) só chegam pelo que o programa imprime: o pedido do Kitty para ler um arquivo é ignorado. Só as dos terminais à vista ocupam a placa de vídeo.
 - Ao fechar um terminal, o shell recebe `SIGHUP`, para guardar o histórico, e tem 1,5 s para sair. Se outro programa está na frente dele, a janela pergunta antes. Isso e a pasta atual vêm de `/proc`, só no Linux.
 - A localização vem do GeoClue, pelo programa `where-am-i` (no Ubuntu, pacote `geoclue-2-demo`), e só depois do sim. As notificações saem por `notify-send`.
 - Com o navegador fechado, `session.json` pode ser editado à mão.

@@ -123,3 +123,60 @@
 -        Batch { name: "tests", marks: [.Test, .Leaf], include: ["pkg/pty/*_tests.blood"] }
      ]
  }
+--- a/pkg/vt/feed.blood
++++ b/pkg/vt/feed.blood
+@@ -360,12 +360,8 @@ priv fn feed_dispatch_sixel_dcs(
+     payload: [u8],
+ ) {
+     if payload.len() == 0u64 || sink.kitty.max_bytes == 0u64 { return }
+-    let bg_mode: SixelBgMode = if csi.len >= 2u8 {
+-        sixel_bg_mode_from_p2(csi.params[1u64])
+-    } else {
+-        .Opaque
+-    }
+-    let opts: SixelOptions = SixelOptions { bg_mode, max_bytes: sink.kitty.max_bytes, ..SixelOptions {} }
++    // What a picture leaves unpainted shows the terminal, as in xterm. Color 0 is one of the picture's own by now.
++    let opts: SixelOptions = SixelOptions { bg_mode: .Transparent, max_bytes: sink.kitty.max_bytes, ..SixelOptions {} }
+     let img: SixelImage = try {
+         sixel_decode(payload, opts)?
+     } catch {
+--- a/pkg/vt/kitty/graphics.blood
++++ b/pkg/vt/kitty/graphics.blood
+@@ -1095,7 +1095,23 @@ priv fn kg_base64_check_padding(raw: [u8]) -> bool {
+     true
+ }
+ 
++/// Chafa encodes each chunk by itself, so there is padding in the middle too. Kitty takes that.
+ priv fn kg_base64_decode(raw: [u8]) -> Vec<u8> fails { KgErr } {
++    let out: Vec<u8> = []
++    let from: u64 = 0u64
++    while true {
++        let end: u64 = std.bytes.find_byte(raw, from, raw.len(), '=')
++        while end < raw.len() && raw[end] == '=' { end += 1u64 }
++        let part: Vec<u8> = kg_base64_decode_one(raw[from..end])?
++        if end >= raw.len() && from == 0u64 { return part }
++        out.append_move(move part)
++        if end >= raw.len() { return out }
++        from = end
++    }
++    out
++}
++
++priv fn kg_base64_decode_one(raw: [u8]) -> Vec<u8> fails { KgErr } {
+     if raw.len() == 0u64 { return Vec.new<u8>() }
+     if !kg_base64_check_padding(raw) { fail .InvalidBase64 }
+     try {
+--- a/pkg/vt/ops.blood
++++ b/pkg/vt/ops.blood
+@@ -3003,6 +3003,11 @@ priv fn screen_dispatch_csi(mut s: Screen, mut modes: Modes, csi: CsiParams, mut
+                     screen_erase_row_reset_size(mut s, r, left, end_col)
+                     r += 1u64
+                 }
++                // `clear` takes the pictures on the screen too, as in Kitty.
++                if sink.kitty.placement_count() > 0u64 {
++                    let (alt_screen, abs_row, row_id, grid) = feed_graphics_anchor(s, modes, mut sink, s.cursor.row)
++                    let _ = sink.kitty.execute(std.bytes.of_str("a=d,d=A,q=2"), s.cursor.row.to_u32(), s.cursor.col.to_u32(), abs_row, row_id, alt_screen, grid, pixel_size)
++                }
+             } else if mode == 3u64 && s.has_scrollback {
+                 let sb_before: u64 = s.scrollback_len()
+                 s.pages.drop_oldest(s.rows)

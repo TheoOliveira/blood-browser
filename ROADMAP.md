@@ -30,7 +30,7 @@ quando foi visto funcionando.
 - [x] Abas de terminal, com o shell do computador
 - [x] Terminal: perguntar antes de sair do Seiva com algo rodando
 - [x] Emojis em cores e escritas como a chinesa e a árabe, na janela e no terminal, com as fontes do sistema (Linux)
-- [ ] Terminal: imagens
+- [x] Terminal: imagens, nos formatos Kitty e Sixel
 - [x] Importar favoritos do Chrome (e parentes), do Firefox e de um arquivo HTML
 - [x] Importar o histórico do Chrome (e parentes) e do Firefox
 - [x] Bloqueio de anúncios e rastreadores conhecidos, com exceção por site

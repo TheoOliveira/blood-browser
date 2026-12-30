@@ -375,6 +375,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
         a.sync_shells()
         a.run_shells(mut shells, sh)
         if a.tick_shells() { dirty = true }
+        if a.show_images(mut sh) { dirty = true }
         show_icons(mut a, mut sh)
         if show_frames(mut a, mut sh, mut pixels) { dirty = true }
         a.run_players(mut players, sh, data)

@@ -117,6 +117,7 @@ priv fn App.reset(mut a: App, i: u64) {
     if t.shot is .Some(s) { a.stale.push(s.image) }
     a.drop_videos(t.id)
     let Tab { id, url, title, shelf, space, seen_ns, secret, folder, term, cwd, .. } = move t
+    if term { if a.shell_of(id) is .Some(k) { a.drop_images(k) } }
     if term { a.shells.retain { s => s.tab != id }; title = "" }
     a.tabs[i] = Tab { id, url, title, shelf, space, seen_ns, secret, folder, term, cwd }
 }

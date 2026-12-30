@@ -1167,6 +1167,23 @@ test "text on a terminal's screen neither fills the clipboard nor opens anything
     assert typed_to(mut a, 0) == ""
 }
 
+test "a terminal takes the pictures programs draw, and clearing it takes them away" {
+    let a = with_terminal()
+    let _ = typed_to(mut a, 0)
+    // One red pixel in 4 columns by 2 lines, in pieces each padded by itself, as Chafa sends them.
+    a.shell_wrote(0, std.bytes.of_str("\x1b_Ga=T,f=32,s=1,v=1,c=4,r=2,m=1\x1b\\\x1b_Gm=1;/w==\x1b\\\x1b_Gm=1;AAD/\x1b\\\x1b_Gm=0\x1b\\"))
+    let _ = a.tick_shells()
+    assert a.shells[0].pane.term.sink.kitty.placement_count() == 1
+    assert a.shells[0].pane.has_pending_media_sync()
+    a.shell_wrote(0, std.bytes.of_str("\x1bPq#1;2;100;0;0#1~~~\x1b\\"))
+    assert a.shells[0].pane.term.sink.kitty.placement_count() == 2
+    // A file is not read for them.
+    a.shell_wrote(0, std.bytes.of_str("\x1b_Ga=T,t=f,f=100;L2V0Yy9wYXNzd2Q=\x1b\\"))
+    assert a.shells[0].pane.term.sink.kitty.placement_count() == 2
+    a.shell_wrote(0, std.bytes.of_str("\x1b[H\x1b[2J"))
+    assert a.shells[0].pane.term.sink.kitty.placement_count() == 0
+}
+
 test "pasting several lines asks first" {
     let a = with_terminal()
     let _ = typed_to(mut a, 0)

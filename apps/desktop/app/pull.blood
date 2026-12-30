@@ -174,6 +174,7 @@ pub fn App.pull_marks(mut a: App, i: u64) {
         let one = "{\"urlPattern\":${quoted(p.url.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?"))}}"
         list = if list.is_empty() { one } else { "$list,$one" }
     }
+    if !a.tabs[i].opened.is_empty() { list = "$list${if list.is_empty() { "" } else { "," }}{\"urlPattern\":\"file://*\"}" }
     if list.is_empty() { a.tell(i, .Nothing, "Fetch.disable", "{}") }
     else { a.tell(i, .Nothing, "Fetch.enable", "{\"patterns\":[$list]}") }
 }

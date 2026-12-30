@@ -42,7 +42,7 @@ pub fn App.refuses(a: App, i: u64, url: str, kind: u32) -> bool {
 pub fn App.paused(mut a: App, session: str, p: std.json.Value) {
     let at = a.tabs.find_index { t => t.session == session }
     // What a video fetches was judged already, and has more to say.
-    if at is .Some(i) { if a.pull_paused(i, p) { return } }
+    if at is .Some(i) { if a.disk_paused(i, session, p) || a.pull_paused(i, p) { return } }
     a.judged_ns = a.now_ns
     let id = quoted(field(p, "requestId"))
     let url = match p.get_view("request") { .Some(r) => field(r, "url"), .None => "" }

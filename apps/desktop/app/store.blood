@@ -2,7 +2,7 @@
 namespace seiva
 
 @derive(std.Json)
-struct SavedTab { url: str = "", title: str = "", shelf: u64 = 0, space: u64 = 0, folder: u64 = 0, term: bool = false, cwd: str = "" }
+struct SavedTab { url: str = "", title: str = "", shelf: u64 = 0, space: u64 = 0, folder: u64 = 0, term: bool = false, cwd: str = "", opened: Vec<str> = [] }
 @derive(std.Json)
 struct SavedKey { act: str = "", key: i64 = 0, mods: u64 = 0 }
 @derive(std.Json)
@@ -50,7 +50,7 @@ pub fn App.save(a: App) -> str {
         spaces.push(SavedSpace { name: s.name.clone(), color: s.color, panes, focus: s.focus })
     }
     let tabs = [SavedTab {
-        url: t.url.clone(), title: if t.term { "" } else { t.title.clone() }, space: t.space, term: t.term, cwd: t.cwd.clone()
+        url: t.url.clone(), title: if t.term { "" } else { t.title.clone() }, space: t.space, term: t.term, cwd: t.cwd.clone(), opened: t.opened.clone()
         // By its place in the list, counted from 1.
         folder: match (a.folders.find_index { f => f.id == t.folder }) { .Some(k) => k + 1, .None => 0 }
         shelf: match t.shelf { .Favorite => 0, .Pinned => 1, .Today => 2 }
@@ -83,7 +83,7 @@ pub fn App.load_from(text: str) -> Option<App> {
         let space = std.num.min(t.space, s.spaces.len() - 1)
         // Only pinned tabs are in folders, and only in those of their space.
         let folder = if shelf is .Pinned && t.folder > 0 && t.folder <= a.folders.len() && a.folders[t.folder - 1].space == space { a.folders[t.folder - 1].id } else { 0 }
-        a.tabs.push(Tab { id, url: t.url.clone(), title: t.title.clone(), shelf, space, folder, term: t.term, cwd: t.cwd.clone() })
+        a.tabs.push(Tab { id, url: t.url.clone(), title: t.title.clone(), shelf, space, folder, term: t.term, cwd: t.cwd.clone(), opened: t.opened.clone() })
         ids.push(id)
     }
     for x in s.spaces {

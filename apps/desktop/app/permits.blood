@@ -46,6 +46,8 @@ pub fn App.rule(a: App, origin: str, name: str, secret: bool) -> Option<bool> {
 pub fn App.guard(mut a: App, i: u64) {
     let script = quoted(GUARD)
     a.tell(i, .Nothing, "Page.addScriptToEvaluateOnNewDocument", "{\"source\":$script}")
+    let beside = quoted(BESIDE)
+    a.tell(i, .Nothing, "Page.addScriptToEvaluateOnNewDocument", "{\"source\":$beside}")
     if a.tabs[i].adopted { a.eval(i, .Nothing, GUARD); a.eval(i, .Asked, TAKE) }
 }
 
@@ -58,7 +60,7 @@ pub fn App.attend(mut a: App, i: u64) {
     a.waiting.retain { w => w.tab != tab }
     a.tabs[i].prompts.clear()
     a.tabs[i].hushed.clear()
-    if !origin_of(a.tabs[i].url).is_empty() { a.eval(i, .Asked, TAKE) }
+    if !origin_of(a.tabs[i].url).is_empty() || !disk_path(a.tabs[i].url).is_empty() { a.eval(i, .Asked, TAKE) }
 }
 
 /// The page asked for something, or shows a notification. It can say anything here, so nothing is taken on its word.
@@ -68,6 +70,11 @@ pub fn App.asked(mut a: App, i: u64, text: str) {
     a.eval(i, .Asked, TAKE)
     let v = std.json.Value.parse(text) catch { _ => return }
     let (id, name) = (number(v, "id"), field(v, "k"))
+    if name == "beside" {
+        let url = field(v, "u")
+        if a.tabs[i].url.starts_with("file:") && a.may_open(i, url) { let _ = a.open_from(i, url, true) }
+        return
+    }
     let origin = origin_of(a.tabs[i].url)
     let secret = a.tabs[i].secret
     if origin.is_empty() || field(v, "o") != origin { a.settle(i, [id], "no"); return }

@@ -52,7 +52,8 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
       [o que funciona e o que falta](apps/desktop/docs/video.md)
 - [ ] **Segurança.** Auditoria do TLS e das bibliotecas de imagem e fonte; atualização automática. Sem isso, não serve para banco
 - [x] No Linux, o motor isolado do resto do computador (Landlock e seccomp): não alcança chaves, senhas nem outros programas
-- [ ] Isolar também os documentos à vista na pasta pessoal, e uma página da outra
+- [x] No Linux, os documentos da pasta pessoal também fora do alcance do motor: ele recebe só o arquivo que a pessoa abre ou envia
+- [ ] Isolar uma página da outra
 - [ ] **JavaScript mais rápido.** Hoje é interpretado: aplicativos pesados ficam lentos. Um JIT básico é o próximo degrau
 - [ ] **Compatibilidade.** Medir os sites mais usados no Brasil contra o Chrome e corrigir o que diverge
 - [x] **Seleção de texto.** O motor não a pinta; a janela o faz por cima, também em campos de formulário, com o

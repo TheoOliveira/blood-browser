@@ -125,18 +125,22 @@ priv fn listen(data: str) -> i32 needs { Os, std.os.Libc } {
     std.os.Libc.open(path, std.os.O_RDWR | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0) catch { _ => -1 }
 }
 
-/// The file at `path` where the engine can read it: a copy, when its cage leaves it out.
-priv fn at_hand(rooms: str, data: str, path: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    // The cage looks at where a link leads, not at where it is.
-    let real = std.sys.Fs.resolve(path) catch { _ => return path.clone() }
-    if rooms.is_empty() || reaches(rooms, real) { return path.clone() }
-    let dir = "$data/$SENT/${std.sys.Clock.now()}"
-    let name = path[(path.rfind("/") catch { _ => return path.clone() }) + 1..path.len()].clone()
-    std.sys.Fs.make_dir_all(dir) catch { _ => return path.clone() }
-    let cp = std.sys.command("cp")
-    cp.args = ["-L", "--", path.clone(), "$dir/$name"]
-    let done = std.sys.Process.run_status(cp) catch { _ => return path.clone() }
-    if done.status is .Code { code: 0 } { "$dir/$name" } else { path.clone() }
+priv fn resolved(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.resolve(path) catch { _ => path.clone() } }
+
+/// Whether the engine can read the file at `path`. Its cage looks at where a link leads, not at where it is.
+priv fn at_hand(rooms: str, path: str) -> bool needs { std.sys.Fs } {
+    rooms.is_empty() || reaches(rooms, std.sys.Fs.resolve(path) catch { _ => return true })
+}
+
+/// Copies files to where the engine can read them, in the folder `$2`, and answers through the FIFO `$1`
+/// as the file picker does. `$3` says what for. It takes a while when they are large.
+priv const FETCH_IN: str = "f=$$1 d=$$2 h=$$3; shift 3; ( r= n=0; for p; do n=$$((n+1)); mkdir -p \"$$d/$$n\" && cp -L -- \"$$p\" \"$$d/$$n/\" && p=$$d/$$n/$${p##*/}; r=$$(printf '%s\\t%s' \"$$r\" \"$$p\"); done; printf '\\tbrought\\t%s%s\\n' \"$$h\" \"$$r\" >\"$$f\" ) >/dev/null 2>&1 </dev/null &"
+
+priv fn bring(data: str, tab: u64, node: u64, paths: Vec<str>) needs { std.sys.Process, std.sys.Clock } {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", FETCH_IN, "seiva", "$data/links", "$data/$SENT/${std.sys.Clock.now()}", "$tab\t$node"]
+    for p in paths { cmd.args.push(p.clone()) }
+    let _ = std.sys.Process.run_status(cmd) catch { _ => return }
 }
 
 /// Copies of files to send, for as long as the window is open. The start also clears it, after a window that ended badly.
@@ -148,7 +152,7 @@ priv fn read_links(mut a: App, fd: i32, data: str, rooms: str, mut scratch: buf<
     let text = std.text.from_utf8_lossy(scratch.view_of()[0..n.to_u64()])
     for line in text.split("\n") {
         // What a file picker of ours sends back: the tab, the field and the files, with tabs between.
-        if line.starts_with("\tfiles\t") {
+        if line.starts_with("\tfiles\t") || line.starts_with("\tbrought\t") {
             let parts = line.split("\t")
             if parts.len() < 5 { continue }
             let tab = std.num.parse_u64(parts[2]) catch { _ => continue }
@@ -156,7 +160,9 @@ priv fn read_links(mut a: App, fd: i32, data: str, rooms: str, mut scratch: buf<
             let paths = [parts[k].clone() for k in 4..parts.len() if parts[k].starts_with("/")]
             // No tab has the number 0: these are bookmarks or, with a 1, passwords to bring in.
             if tab == 0 { for p in paths { a.errands.push(if node == 1 { Errand.ReadKeys { path: p.clone() } } else { Errand.ReadMarks { path: p.clone() } }) }; continue }
-            a.chosen(tab, node, [at_hand(rooms, data, p) for p in paths])
+            let near = parts[1] == "brought"
+            if !near { near = true; for p in paths { if !at_hand(rooms, p) { near = false } } }
+            if near { a.chosen(tab, node, paths) } else { bring(data, tab, node, paths) }
             continue
         }
         // Where this is, from `LOCATE`. Nothing after the word when it could not tell.
@@ -387,6 +393,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
     let locale = ""
     for name in ["LC_ALL", "LC_MESSAGES", "LANG"] { if locale.is_empty() { locale = env(name) } }
     a.system = lang_from(locale)
+    a.home = env("HOME")
     if text.is_empty() { a.spaces[0].name = a.tr(a.spaces[0].name) }
     a.now_ns = std.sys.Clock.now()
     for u in urls { a.open(u) }
@@ -551,6 +558,16 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
                 .ReadKeys { path } => {
                     let text = std.sys.Fs.read_text(path) catch { _ => "" }
                     a.bring_keys(text)
+                }
+                .ReadPage { session, request, path, pages } => {
+                    // A link beside the page may lead anywhere.
+                    let real = resolved(path)
+                    let home = resolved(a.home)
+                    let there = pages.contains(path)
+                    for p in pages { if goes_with(resolved(p), real, home) { there = true } }
+                    if !there { a.refuse_file(session, request); continue }
+                    let read = std.sys.Fs.read_regular_bounded(path, 64_000_000) catch { _ => { there = false; std.bytes.Bytes.new() } }
+                    if there { a.give_file(session, request, path, read.view_of()) } else { a.refuse_file(session, request) }
                 }
                 .ReadMarks { path } => {
                     let text = std.sys.Fs.read_text(path) catch { _ => "" }

@@ -75,6 +75,8 @@ pub struct Tab {
     failed: str = ""
     /// The page still there behind an error that a link led to.
     beneath: str = ""
+    /// The files the user opened here (see `disk.blood`).
+    opened: Vec<str> = []
     /// Where the page was when the user sent it elsewhere.
     before: str = ""
     /// What the page asks to be allowed. The first is on show.
@@ -217,6 +219,8 @@ pub enum Errand {
     FetchLists
     Vault { job: Vault }
     ChooseMarks
+    /// A file for a page that waits for it.
+    ReadPage { session: str, request: str, path: str, pages: Vec<str> }
     ReadMarks { path: str }
     /// The same for passwords, in a file another browser wrote.
     ChooseKeys
@@ -225,7 +229,7 @@ pub enum Errand {
     EndTerminal { tab: u64 }
 }
 
-pub struct Closed { url: str, title: str }
+pub struct Closed { url: str, title: str, opened: Vec<str> = [] }
 
 pub struct App {
     tabs: Vec<Tab> = []
@@ -283,6 +287,8 @@ pub struct App {
     /// The language the user chose, as in the session, or nothing for the system's.
     tongue: str = ""
     system: Lang = .Pt
+    /// The user's folder.
+    home: str = ""
     toast: str = ""
     toast_ns: u64 = 0
     link: bool = false
@@ -392,6 +398,7 @@ pub fn App.open_from(mut a: App, i: u64, url: str, show: bool) -> u64 {
     let space = a.tabs[i].space
     let id = a.add(url, .Today)
     let last = a.tabs.len() - 1
+    a.pass_on(i, last, url)
     a.tabs[last].secret = secret
     if !(a.tabs[i].shelf is .Favorite) { a.tabs[last].space = space }
     if show { a.select(id) } else { a.say("Aberta em outra aba") }
@@ -417,6 +424,7 @@ pub fn App.select(mut a: App, id: u64) {
 
 pub fn App.open(mut a: App, url: str) {
     let id = a.add(url, .Today)
+    a.grant(a.tabs.len() - 1, url)
     a.select(id)
 }
 
@@ -478,7 +486,7 @@ pub fn App.shut(mut a: App, id: u64) {
         s.focus = 0
     }
     if !kept {
-        if !a.tabs[i].secret && !a.tabs[i].term { a.closed.push(Closed { url: a.tabs[i].url.clone(), title: a.tabs[i].title.clone() }) }
+        if !a.tabs[i].secret && !a.tabs[i].term { a.closed.push(Closed { url: a.tabs[i].url.clone(), title: a.tabs[i].title.clone(), opened: a.tabs[i].opened.clone() }) }
         if a.closed.len() > CLOSED_CAP { a.closed.remove(0) catch { std.NotFound {} => Closed { url: "", title: "" } } }
         a.tabs.retain { t => t.id != id }
     }
@@ -499,7 +507,9 @@ pub fn App.shut(mut a: App, id: u64) {
 pub fn App.reopen(mut a: App) {
     if a.closed.is_empty() { return }
     let c = a.closed.pop() catch { std.NotFound {} => return }
-    a.open(c.url)
+    let id = a.add(c.url, .Today)
+    a.tabs[a.tabs.len() - 1].opened = c.opened.clone()
+    a.select(id)
 }
 
 /// Goes `by` tabs down the sidebar, around its ends.
@@ -761,6 +771,7 @@ pub fn App.choose(mut a: App, at: u64) {
         .Address => a.navigate(url)
         .Split => {
             let id = a.add(url, .Today)
+            a.grant(a.tabs.len() - 1, url)
             a.split_with(id)
         }
     }
@@ -769,6 +780,7 @@ pub fn App.choose(mut a: App, at: u64) {
 pub fn App.open_secret(mut a: App, url: str) {
     let id = a.add(url, .Today)
     a.tabs[a.tabs.len() - 1].secret = true
+    a.grant(a.tabs.len() - 1, url)
     a.select(id)
 }
 

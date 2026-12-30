@@ -902,6 +902,17 @@ test "a page cannot make FFmpeg read the disk, reach a blocked host or send head
     for junk in ["", "[]", "{\"op\":\"place\",\"id\":9}", "{\"op\":\"load\"}"] { page_says(mut a, junk) }
 }
 
+test "a video stops when an error takes the place of its page" {
+    let a = with_video()
+    let play = "{\"op\":\"play\",\"id\":1,\"run\":2,\"from\":0,\"still\":false,\"volume\":1}"
+    page_says(mut a, play)
+    a.fail_with(0, "net::ERR_CONNECTION_REFUSED")
+    assert said(mut a).contains("(1,2,'halt')")
+    page_says(mut a, "{\"op\":\"pause\",\"id\":1,\"run\":3}")
+    page_says(mut a, play)
+    assert !a.video_playing(a.tabs[0].id) && a.videos.len() == 1
+}
+
 test "the videos go away with their page" {
     let a = with_video()
     hear(mut a, "{\"method\":\"Page.frameNavigated\",\"params\":{\"frame\":{\"id\":\"T\",\"url\":\"https://b.test/\"}},\"sessionId\":\"S\"}")

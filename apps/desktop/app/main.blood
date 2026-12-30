@@ -59,7 +59,8 @@ priv const PICTURES_DIR: str = "seiva-pages-"
 
 priv fn drop_pictures(dir: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree(dir) catch { _ => () } }
 
-priv fn start_engine(data: str, pictures: str) -> Engine needs { Os, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+/// `rooms` is where it may go (see `cage.blood`). Empty, on a system without the cage, it runs loose.
+priv fn start_engine(data: str, pictures: str, rooms: str) -> Engine needs { Os, std.sys.ProcSys, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
     let fifo = "$data/engine.${std.sys.Process.pid()}"
     let mk = std.sys.command("mkfifo")
     mk.args = ["-m", "600", fifo.clone()]
@@ -69,7 +70,13 @@ priv fn start_engine(data: str, pictures: str) -> Engine needs { Os, std.os.Libc
     errdefer { std.sys.close_raw(fd) }
     // The engine reads commands on descriptor 3 and answers on 4.
     let cmd = std.sys.command("/bin/sh")
-    cmd.args = ["-c", "exec 3<&0 4>\"$$1\" 0</dev/null; rm -f \"$$1\"; exec \"$$2\" --remote-debugging-pipe --no-startup-window --user-data-dir=\"$$3\" $${4:+\"--screencast-dir=$$4\"}", "seiva", fifo, engine_path(), "$data/profile", pictures.clone()]
+    cmd.args = ["-c", "exec 3<&0 4>\"$$1\" 0</dev/null; rm -f \"$$1\"; p=$$3 d=$$4; set -- \"$$2\" --remote-debugging-pipe --no-startup-window --user-data-dir=\"$$p\" $${d:+\"--screencast-dir=$$d\"}; [ -z \"$$SEIVA_ROOMS\" ] || set -- \"$$SEIVA_SELF\" --cage-engine \"$$@\"; exec \"$$@\"", "seiva", fifo, engine_path(), "$data/profile", pictures.clone()]
+    if !rooms.is_empty() {
+        let all = std.sys.inherited_env()
+        all.push("$ROOMS=$rooms")
+        all.push("SEIVA_SELF=${std.sys.Process.self_path() catch { _ => "seiva" }}")
+        cmd.env = .Some(all)
+    }
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdout: .Null, stderr: .Inherit, ..std.sys.SpawnOptions.piped() })?
     Engine { child, fd }
 }
@@ -118,7 +125,22 @@ priv fn listen(data: str) -> i32 needs { Os, std.os.Libc } {
     std.os.Libc.open(path, std.os.O_RDWR | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 0) catch { _ => -1 }
 }
 
-priv fn read_links(mut a: App, fd: i32, data: str, mut scratch: buf<u8>) needs { std.os.Libc, std.sys.Fs, std.sys.Clock } {
+/// The file at `path` where the engine can read it: a copy, when its cage leaves it out.
+priv fn at_hand(rooms: str, data: str, path: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if rooms.is_empty() || reaches(rooms, path) { return path.clone() }
+    let dir = "$data/$SENT/${std.sys.Clock.now()}"
+    let name = path[(path.rfind("/") catch { _ => return path.clone() }) + 1..path.len()].clone()
+    std.sys.Fs.make_dir_all(dir) catch { _ => return path.clone() }
+    let cp = std.sys.command("cp")
+    cp.args = ["-L", "--", path.clone(), "$dir/$name"]
+    let done = std.sys.Process.run_status(cp) catch { _ => return path.clone() }
+    if done.status is .Code { code: 0 } { "$dir/$name" } else { path.clone() }
+}
+
+/// Copies of files to send, for as long as the window is open.
+priv const SENT: str = "profile/seiva-envios"
+
+priv fn read_links(mut a: App, fd: i32, data: str, rooms: str, mut scratch: buf<u8>) needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let n: i64 = std.os.Libc.read(fd, mut scratch.slice_mut(0, scratch.len())) catch { _ => return }
     if n <= 0 { return }
     let text = std.text.from_utf8_lossy(scratch.view_of()[0..n.to_u64()])
@@ -132,7 +154,7 @@ priv fn read_links(mut a: App, fd: i32, data: str, mut scratch: buf<u8>) needs {
             let paths = [parts[k].clone() for k in 4..parts.len() if parts[k].starts_with("/")]
             // No tab has the number 0: these are bookmarks or, with a 1, passwords to bring in.
             if tab == 0 { for p in paths { a.errands.push(if node == 1 { Errand.ReadKeys { path: p.clone() } } else { Errand.ReadMarks { path: p.clone() } }) }; continue }
-            a.chosen(tab, node, paths)
+            a.chosen(tab, node, [at_hand(rooms, data, p) for p in paths])
             continue
         }
         // Where this is, from `LOCATE`. Nothing after the word when it could not tell.
@@ -343,6 +365,7 @@ priv fn show_frames(mut a: App, mut sh: ui.Window, mut pixels: Vec<u8>, dir: str
 pub fn main() -> u8 {
     let args = provide { std.sys.Host } { std.os.args() }
     if args.len() > 1 && args[0] == CAGE { return provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, Cage } { enter_cage(args[1..args.len()].to_vec()) } }
+    if args.len() > 1 && args[0] == CAGE_ENGINE { return provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, Cage } { enter_engine_cage(args[1..args.len()].to_vec()) } }
     if args.len() == 1 && args[0] == VOICE { return provide { Voice } { voice() } }
     provide { std.sys.Host, std.sys.ProcSys, ui.WindowHost, std.os.Libc, pty.PtySys } { run() }
 }
@@ -375,11 +398,13 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
     if !sh.is_open() { std.sys.Stdio.eprintln(a.tr("seiva: não consegui abrir uma janela (falta um driver Vulkan?)")); return 2 }
     let pictures = pictures_dir()
     a.raw = !pictures.is_empty()
-    let engine = start_engine(data, pictures) catch {
+    std.sys.Fs.remove_tree("$data/$SENT") catch { _ => () }
+    let downloads = "${env("HOME")}/Downloads"
+    let rooms = if std.os.target_os() == 0 && env("SEIVA_SOLTO") != "1" { engine_rooms(engine_path(), data, pictures, downloads) } else { "" }
+    let engine = start_engine(data, pictures, rooms) catch {
         _ => { std.sys.Stdio.eprintln(a.tr("seiva: não consegui iniciar o motor ${engine_path()}")); sh.close(); return 1 }
     }
     a.hello()
-    let downloads = "${env("HOME")}/Downloads"
     if (std.sys.Fs.exists(downloads) ?? false) { a.downloads_to(downloads) }
 
     a.patches = std.os.target_os() == 0
@@ -467,7 +492,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
             let ev = events.get(k)
             if ev.kind == WAKE || ev.kind == PICTURES || ev.kind == CALLS || ev.kind == SHELLS || ev.kind == VAULTS { continue }
             if ev.kind == LINKS {
-                read_links(mut a, links, data, mut scratch)
+                read_links(mut a, links, data, rooms, mut scratch)
                 if links_watch is .Some(w) { let _ = w.rearm() }
                 dirty = true
                 continue
@@ -534,7 +559,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
                 .Paste => if sh.clipboard_read() is .Some(text) { a.page_text(text) }
                 .Restart => {
                     if std.mem.replace(mut watch, Option<ui.FdWake>.None) is .Some(old) { let w = old; w.close() }
-                    let again = start_engine(data, pictures) catch { _ => { watch = .None; continue } }
+                    let again = start_engine(data, pictures, rooms) catch { _ => { watch = .None; continue } }
                     std.mem.replace(mut engine, move again).stop()
                     heard.clear()
                     a.revived()

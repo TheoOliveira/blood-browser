@@ -1874,3 +1874,12 @@ test "the language is the system's until the user chooses one" {
     b.act(.Speak { at: 0 })
     assert b.lang() == .Pt
 }
+
+test "the engine is kept out of what is hidden in the home folder" {
+    let rooms = home_rooms("/home/ana", [".ssh", ".config", "snap", "Documentos", "Downloads", "dados", "Fotos de 2026"], "/home/ana/dados/seiva", "/home/ana/Downloads")
+    assert rooms == ["-/home/ana/Documentos", "-/home/ana/Fotos de 2026"]
+    let text = "/usr\n-/home/ana/Documentos\n+/home/ana/Downloads\n"
+    assert reaches(text, "/home/ana/Documentos/a.pdf") && reaches(text, "/home/ana/Downloads/b.zip")
+    assert !reaches(text, "/home/ana/.ssh/id_ed25519") && !reaches(text, "/home/ana/Documentos2/a.pdf")
+    assert !reaches(text, "/home/ana/Documentos/../.ssh/id_ed25519") && !reaches(text, "/")
+}

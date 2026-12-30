@@ -42,6 +42,7 @@ Os programas são ligados contra o Ubuntu 22.04 (`pack/clang`), e abrem dele em 
 | | |
 | --- | --- |
 | `SEIVA_ENGINE` | caminho do motor. Senão: `blood-browser` ao lado do programa, ou no `PATH` |
+| `SEIVA_SOLTO` | com `1`, o motor roda sem isolamento, para descobrir se um problema vem dele |
 | `SEIVA_DATA` | pasta de dados. Senão: `$XDG_DATA_HOME/seiva`, ou `~/.local/share/seiva` |
 
 Para testar sem tocar na sua sessão:
@@ -77,7 +78,7 @@ SEIVA_DATA=$(mktemp -d) out/seiva exemplo.com
 | `pull.blood` | busca os vídeos pelo motor, porque esses processos não têm rede |
 | `frames.blood` | os `<iframe>` de uma página, e a página em tela cheia |
 | `voice.c` | o som dos vídeos, no compasso da imagem |
-| `cage.blood`, `cage.c` | o isolamento desses processos |
+| `cage.blood`, `cage.c` | o isolamento desses processos e do motor |
 | `terminal.blood` | as abas de terminal: a tela de cada shell e o que se faz nela |
 | `shell.blood` | os shells por trás dos terminais |
 | `engine.blood` | o protocolo DevTools |
@@ -87,6 +88,7 @@ SEIVA_DATA=$(mktemp -d) out/seiva exemplo.com
 ## Como as partes conversam
 
 - O motor roda como `blood-browser --remote-debugging-pipe`: comandos entram por um pipe, respostas voltam por um FIFO na pasta de dados. Nenhuma porta é aberta.
+- No Linux o motor e os processos das páginas rodam isolados (`cage.blood`, com Landlock e seccomp). Leem o sistema, `/tmp`, discos externos e o que não está escondido na sua pasta pessoal; gravam só no perfil do motor, em Downloads e na pasta das imagens. Não veem `~/.ssh`, `~/.config`, os outros navegadores, nem as abas e o histórico do Seiva; não falam com o D-Bus, o cofre, o X11 ou o som; não recebem suas variáveis de ambiente, fora uma lista curta. A rede é livre, como um navegador precisa. O que há em `/etc` e os seus documentos à vista continuam ao alcance da leitura. Um arquivo que você escolhe enviar e que está fora dali é copiado para o perfil até a janela fechar. As pastas são decididas ao abrir: uma nova na pasta pessoal só abre em `file://` na vez seguinte. Sem Landlock (Linux anterior ao 5.13), o motor roda assim mesmo, e um aviso sai no terminal.
 - As páginas chegam como imagens (`Page.startScreencast`) e viram texturas. No Linux são pixels sem compressão (`format: "raw"`): os pedaços pequenos vêm na mensagem, e os grandes em arquivos de `seiva-pages-<pid>`, uma pasta só nossa na memória (`XDG_RUNTIME_DIR` ou `/dev/shm`), apagados ao ler. Nos outros sistemas, ou com um motor antigo, são JPEG. No Linux o motor manda só a parte que mudou (`changesOnly`, que o Chrome não tem) e a janela a põe por cima da anterior; páginas com vídeo e um motor sem essa opção mandam a imagem inteira.
 - `model`, `view` e `engine` não fazem E/S: mensagens para o motor se juntam em `App.out`, pedidos ao sistema em `App.errands`, e `main` os executa. Por isso os testes rodam sem janela.
 - Um segundo `seiva` sobre os mesmos dados entrega seus links ao primeiro, pelo FIFO `links`, e sai.

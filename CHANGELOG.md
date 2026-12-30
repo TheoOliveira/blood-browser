@@ -22,6 +22,8 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Added
 
+- `--isolate-sites` gives each page process the cookies and storage of one site
+  only, and `--page-wrapper` starts page processes inside a sandbox.
 - GitHub community files: issue forms for bugs, features, and site
   compatibility; a Contributor Covenant Code of Conduct; CODEOWNERS;
   Dependabot configuration; and CI checks for repository metadata and the web

@@ -81,6 +81,21 @@ pub struct Tab {
     on_disk: bool = false
     /// Where the page was when the user sent it elsewhere.
     before: str = ""
+    /// The page it shows only while the next one, of another site, is on its way (see `sites.blood`).
+    behind: Vec<Tab> = []
+    /// Its page has shown a document, not only the blank one it starts with.
+    came: bool = false
+    /// The page that was here sent it on, and the engine knows where to.
+    led: bool = false
+    /// The site its process is for, by the engine's word. "" when it does not say.
+    site: str = ""
+    /// A popup in the process of the page that opened it.
+    guest: bool = false
+    /// The addresses in the list of its page, and where it is in it. Before and after them, those of other sites.
+    trail: Vec<str> = []
+    trail_at: u64 = 0
+    older: Vec<str> = []
+    newer: Vec<str> = []
     /// What the page asks to be allowed. The first is on show.
     prompts: Vec<Prompt> = []
     /// The engine was told where this is, for the page in this tab.
@@ -146,10 +161,9 @@ pub enum Row {
 }
 
 @derive(Copy, Eq)
-pub enum Want { Nothing, Create, Attach, Navigate, History, Ready, Copy, Cut, Hover, Menu, Beside, Icon, Find, Pdf, Context, Shown, Title, Asked, Filled, Typed, Body { n: u64 }, Owner { world: u64 }, Box { world: u64 }, Stretch { on: bool }, Cast }
+pub enum Want { Nothing, Create, Attach, Navigate, History, Ready, Copy, Cut, Hover, Menu, Beside, Icon, Find, Pdf, Context, Shown, Title, Asked, Filled, Typed, Body { n: u64 }, Owner { world: u64 }, Box { world: u64 }, Stretch { on: bool }, Cast, Carried }
 
-@derive(Copy)
-pub struct Ask { id: u64, want: Want, tab: u64 }
+pub struct Ask { id: u64, want: Want, tab: u64, session: str = "" }
 
 /// A site's icon: 32 by 32 pixels, as a PNG in base64.
 pub struct Icon { host: str, png: str, image: ui.ImageId = ui.ImageId.none() }
@@ -186,7 +200,7 @@ pub enum Pick {
 @derive(Copy, Eq)
 pub enum Progress { Running, Done, Stopped }
 
-pub struct Download { guid: str, name: str, path: str = "", got: u64 = 0, total: u64 = 0, state: Progress = .Running, secret: bool = false }
+pub struct Download { guid: str, name: str, path: str = "", got: u64 = 0, total: u64 = 0, state: Progress = .Running, secret: bool = false, from: str = "" }
 
 /// How far a download is, in words.
 pub fn Download.note(d: Download) -> str {
@@ -336,6 +350,8 @@ pub struct App {
     lists_asked: bool = false
     /// Newest last. Finished ones stay until dismissed.
     fetching: Vec<Download> = []
+    /// Pages out of sight that bring files, or were just left.
+    carriers: Vec<Carrier> = []
     drag: Option<Drag> = .None
     /// What the user decided about sites, and about sites in private tabs.
     rules: Vec<Rule> = []

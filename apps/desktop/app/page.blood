@@ -106,8 +106,8 @@ pub fn App.page_menu(mut a: App, i: u64, d: std.json.Value) {
     if editable { items.push(Item { label: "Colar", does: .Paste }) }
     else if !text.trim().is_empty() { items.push(Item { label: "Buscar o texto na web", does: .Search { text: text.trim() } }) }
     if items.is_empty() {
-        if a.tabs[i].back is .Some(_) { items.push(Item { label: "Voltar", does: .Do { act: .Back } }) }
-        if a.tabs[i].forward is .Some(_) { items.push(Item { label: "Avançar", does: .Do { act: .Forward } }) }
+        if a.can_go(i, false) { items.push(Item { label: "Voltar", does: .Do { act: .Back } }) }
+        if a.can_go(i, true) { items.push(Item { label: "Avançar", does: .Do { act: .Forward } }) }
         items.push(Item { label: "Recarregar", does: .Do { act: .Reload } })
         items.push(Item { label: "Buscar na página", does: .Do { act: .Find } })
         items.push(Item { label: "Salvar como PDF", does: .Do { act: .Pdf } })

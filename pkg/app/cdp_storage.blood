@@ -19,11 +19,18 @@ priv fn storage_change_value(v: std.json.Value) -> Option<str> { if v.is_null() 
 
 /// Give a context's cookies to its pages, except the one they came from.
 priv fn share_cookies(mut f: Front, ctx: u64, from: Option<u64>) needs { std.sys.Poll, Sys } {
-    let msg = "{\"op\":\"cookies\",\"list\":${f.contexts[ctx].cookies}}"
+    let isolate = f.cfg.page.isolate
+    let whole = if isolate { "" } else { "{\"op\":\"cookies\",\"list\":${f.contexts[ctx].cookies}}" }
     let id = f.contexts[ctx].id.clone()
     for i in 0..f.targets.len() {
         if from is .Some(t) && host_of(f, t) == i { continue }
-        if (f.targets[i].fd >= 0 || f.targets[i].waiting) && f.targets[i].ctx == id { to_page(mut f, i, FRAME_CTL, 0, msg) }
+        if !(f.targets[i].fd >= 0 || f.targets[i].waiting) || f.targets[i].ctx != id { continue }
+        if isolate {
+            if from is .Some(t) && !sites_meet(site_at(f, t), f.targets[i].site) { continue }
+            // A client's change is for frames of other sites too.
+            let msg = "{\"op\":\"cookies\",\"all\":${from.is_none()},\"list\":${cookies_for(f, ctx, i)}}"
+            to_page(mut f, i, FRAME_CTL, 0, msg)
+        } else { to_page(mut f, i, FRAME_CTL, 0, whole) }
     }
 }
 
@@ -121,16 +128,19 @@ priv fn publish_databases(mut c: Cdp, mut p: web.Page) {
 /// to the front process, which only shares them with the same context.
 priv fn send_databases(mut f: Front, ctx: u64, t: u64) needs { std.sys.Poll, Sys } {
     for i in 0..f.contexts[ctx].databases.len() {
+        if !owns_origin(f, t, f.contexts[ctx].databases[i].origin) { continue }
         let msg = database_frame(f.contexts[ctx].databases[i])
         control(mut f, t, msg)
     }
 }
 
 priv fn share_database(mut f: Front, ctx: u64, from: u64, v: std.json.Value) needs { std.sys.Poll, Sys } {
+    let origin = j_str(v, "origin")
+    if !owns_origin(f, from, origin) { return }
     if !web.replace_image(mut f.contexts[ctx].databases, database_image(v)) { return }
     let msg = v.encode()
     for i in 0..f.targets.len() {
-        if i != from && f.targets[i].live && f.targets[i].ctx == f.contexts[ctx].id { control(mut f, i, msg) }
+        if i != from && f.targets[i].live && f.targets[i].ctx == f.contexts[ctx].id && owns_origin(f, i, origin) { control(mut f, i, msg) }
     }
 }
 

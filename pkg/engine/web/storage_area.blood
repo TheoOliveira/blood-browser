@@ -113,16 +113,26 @@ pub fn Host.local_storage(h: Host, origin: str) -> Vec<(str, str)> {
     out
 }
 
-pub fn Host.set_local_storage(mut h: Host, origin: str, items: Vec<(str, str)>) {
+pub fn Host.set_local_storage(mut h: Host, origin: str, items: Vec<(str, str)>) { set_storage(mut h, origin, items, false) }
+
+/// `sessionStorage` that a tab brings from another process, and the origins that have any here.
+pub fn Host.set_session_storage(mut h: Host, origin: str, items: Vec<(str, str)>) { set_storage(mut h, origin, items, true) }
+pub fn Host.session_origins(h: Host) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in h.platform.areas { if a.session { out.push(a.origin.clone()) } }
+    out
+}
+
+priv fn set_storage(mut h: Host, origin: str, items: Vec<(str, str)>, session: bool) {
     let data = StorageData {}
     for i in 0..items.len() {
         data.bytes += storage_size(items[i].0) + storage_size(items[i].1)
         data.items.insert(items[i].0.clone(), items[i].1.clone())
     }
     for i in 0..h.platform.areas.len() {
-        if !h.platform.areas[i].session && h.platform.areas[i].origin == origin { h.platform.areas[i].data = move data; return }
+        if h.platform.areas[i].session == session && h.platform.areas[i].origin == origin { h.platform.areas[i].data = move data; return }
     }
-    h.platform.areas.push(StorageArea { origin: base.own(origin), session: false, data: move data })
+    h.platform.areas.push(StorageArea { origin: base.own(origin), session, data: move data })
 }
 
 /// Preserve all unrelated responses in FIFO order, including events for

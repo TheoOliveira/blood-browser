@@ -82,6 +82,16 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         request_failed(mut c, id, "net::ERR_ABORTED", true)
         if who != 0 { c.answer(who, old_cmd, .Ok("{\"frameId\":\"$fid\",\"loaderId\":\"$old_loader\",\"errorText\":\"net::ERR_ABORTED\"}")) }
     }
+    if leaves_site(c, p, target) {
+        if cmd != 0 {
+            pack(mut c, mut p)
+            return .Some("{\"frameId\":\"$fid\",\"loaderId\":\"$loader\",\"errorText\":\"net::ERR_ABORTED\",\"otherSite\":true}")
+        }
+        let req = if c.form is .Some(f) { f.clone() } else { net.Request { url: target.clone() } }
+        req.url = target.clone()
+        hand_over(mut c, mut p, req, referrer, 0)
+        return .None
+    }
     if p.host.view.arrival is .Traverse && c.config.history_cache && !c.wanted(.Fetch) {
         let saved = p.host.cached_loader()
         if !saved.is_empty() && p.can_restore(saved) {
@@ -195,6 +205,16 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) {
             let req = net.Request { url: to.clone(), dest: .Document, mode: .Navigate, stream: true, referrer: nav.referrer.clone(), redirect: .Manual }
             if c.net.reqs.get_view(nav.req) is .Some(previous) {
                 redirect_upload(mut req, previous.req, head.status)
+            }
+            if leaves_site(c, p, to) {
+                // The answer may have set cookies. They stay with this site.
+                p.host.tools.cookies_dirty = true
+                hand_over(mut c, mut p, req, nav.referrer, nav.hops + 1)
+                c.nav = .None
+                c.opening = false
+                request_failed(mut c, nav.req, "net::ERR_ABORTED", true)
+                if nav.session != 0 { c.answer(nav.session, nav.cmd, .Ok("{\"frameId\":\"$fid\",\"loaderId\":\"${nav.loader}\"}")) }
+                return
             }
             let id = p.host.start_control_navigation(move req)
             c.nav = .Some(Nav { req: id.raw, url: to, hops: nav.hops + 1, frame: 0, referrer: nav.referrer.clone(), loader: nav.loader.clone(), session: nav.session, cmd: nav.cmd, start_ns: nav.start_ns })

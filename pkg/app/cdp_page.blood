@@ -100,6 +100,10 @@ pub struct Cdp {
     /// `Page.close` was answered; the page goes after its handlers.
     closing: bool = false
     first_url: str = ""
+    /// The request it begins with, when that comes from the process before: cdp_sites.blood.
+    first: std.json.Value = .Null
+    /// The site this process is for, with `CdpPageConfig.isolate`.
+    site: str = ""
     told_url: str = ""
     told_title: str = ""
     /// What the emulation commands set.
@@ -345,7 +349,7 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfi
     page.host.io.tap.mode = .Watch
     let c = Cdp {
         id: j_str(open, "id"), ctx: j_str(open, "context"), config: config.clone(), objects: Map.new(), functions: Map.new()
-        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }, trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: seed, first_url: j_str(open, "url")
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }, trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: seed, first_url: j_str(open, "url"), first: j_at(open, "first"), site: j_str(open, "site")
     }
     let cookies = cookies_of(j_at(open, "cookies"))
     if !cookies.is_empty() { page.host.io.send(.LoadCookies(move cookies)) }
@@ -353,6 +357,7 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfi
     for i in 0..stores.len() {
         if stores.at_view(i) is .Some(s) { if s.at_view(0) is .Some(o) && s.at_view(1) is .Some(items) { load_storage(mut page, o.as_str() ?? "", items) } }
     }
+    if config.isolate { keep_tab_storage(mut page, j_at(open, "session")) }
     let loader = c.fresh_id()
     c.frames.push(FrameRec { id: c.id.clone(), doc: 0, loader })
     page.host.tools.names.insert(0, c.id.clone())
@@ -562,7 +567,7 @@ priv fn new_windows(mut tabs: Vec<Cdp>, mut p: web.Page) -> bool {
         let c = Cdp {
             id: if known == "" { reserved_window(mut tabs[by], context) } else { known.clone() }, ctx: tabs[by].ctx.clone(), config: tabs[by].config.clone(), objects: Map.new(), functions: Map.new()
             net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }, trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: tabs[by].rng ^ context.to_u64().wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            win, window: context, lead: false
+            win, window: context, lead: false, site: tabs[by].site.clone()
         }
         // The channels of scripts it had from its opener are its own too.
         for b in tabs[by].driver.channels {
@@ -696,11 +701,10 @@ priv fn front_says(mut c: Cdp, mut p: web.Page, session: u32, v: std.json.Value)
             c.early = false
             if c.lands { land(mut c, p) }
             let url = std.mem.take(mut c.first_url)
-            if url != "" && url != "about:blank" { let _ = try navigate(mut c, mut p, 0, url, "", 0, 0) }
+            if url != "" && url != "about:blank" { set_out(mut c, mut p, url) }
         }
-        "cookies" => {
-            p.load_cookies(cookies_of(j_at(v, "list")))
-        }
+        "cookies" => renew_cookies(mut c, mut p, v)
+        "site" => take_site(mut c, mut p, v)
         "database" => {
             p.host.tools.database_revision += 1
             let _ = web.replace_image(mut p.host.tools.databases, database_image(v))

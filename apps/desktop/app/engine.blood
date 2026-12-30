@@ -21,7 +21,7 @@ pub fn quoted(s: str) -> str {
 pub fn App.ask(mut a: App, want: Want, tab: u64, session: str, method: str, params: str) {
     let id = a.next
     a.next += 1
-    if !(want is .Nothing) { a.asks.push(Ask { id, want, tab }) }
+    if !(want is .Nothing) { a.asks.push(Ask { id, want, tab, session: session.clone() }) }
     a.out.push_str("{\"id\":$id,\"method\":\"$method\",\"params\":$params")
     if !session.is_empty() { a.out.push_str(",\"sessionId\":\"$session\"") }
     a.out.push_str("}")
@@ -110,7 +110,8 @@ pub fn App.sync(mut a: App) {
 /// Ends the page of tab `i` and keeps its address, or the shell of a terminal and its folder.
 pub fn App.sleep(mut a: App, i: u64) {
     let target = std.mem.replace(mut a.tabs[i].target, "")
-    if !target.is_empty() { a.ask(.Nothing, 0, "", "Target.closeTarget", "{\"targetId\":\"$target\"}") }
+    if !target.is_empty() { a.end_target(target) }
+    for old in std.mem.replace(mut a.tabs[i].behind, []) { a.end_target(old.target) }
     a.reset(i)
 }
 
@@ -170,7 +171,7 @@ pub fn App.go(mut a: App, forward: bool) {
     let .Some(i) = a.current() else { return }
     // An error is no entry of the page's history: going back is only looking behind it.
     if !a.tabs[i].beneath.is_empty() {
-        if forward { return }
+        if forward || a.turn_back(i) { return }
         a.tabs[i].url = std.mem.replace(mut a.tabs[i].beneath, "")
         a.tabs[i].error = ""
         a.tabs[i].title = ""
@@ -180,7 +181,7 @@ pub fn App.go(mut a: App, forward: bool) {
         return
     }
     let entry = if forward { a.tabs[i].forward } else { a.tabs[i].back }
-    if entry is .Some(e) { a.tell(i, .Nothing, "Page.navigateToHistoryEntry", "{\"entryId\":$e}") }
+    if entry is .Some(e) { a.tell(i, .Nothing, "Page.navigateToHistoryEntry", "{\"entryId\":$e}") } else { a.go_beyond(i, forward) }
 }
 
 pub fn App.answer_dialog(mut a: App, i: u64, accept: bool) {
@@ -258,17 +259,22 @@ pub fn App.message(mut a: App, m: [u8]) -> bool {
         if !std.text.from_utf8_lossy(m).contains("\"type\":\"Document\"") { return false }
     }
     let v = std.json.Value.parse_bytes(m) catch { _ => return false }
+    let by = sender(m)
     if v.get_view("id") is .Some(idv) {
         let id = idv.as_u64() ?? 0
         let .Some(at) = a.asks.find_index { q => q.id == id } else { return false }
-        let q = a.asks[at]
+        let q = a.asks[at].clone()
+        // A page answers only what it was asked.
+        if !by.is_empty() && q.session != by { return false }
         let _ = a.asks.remove(at) catch { std.NotFound {} => return false }
         a.answered(q, v)
         return true
     }
     let .Some(p) = v.get_view("params") else { return false }
     let method = field(v, "method")
-    a.event(method, field(v, "sessionId"), p)
+    // Only the engine itself speaks of pages, sites and downloads.
+    if !by.is_empty() && (method.starts_with("Target.") || method.starts_with("Browser.")) { return false }
+    a.event(method, by, p)
     method != "Fetch.requestPaused"
 }
 
@@ -292,10 +298,9 @@ priv fn App.frame(mut a: App, m: [u8]) {
     let mark = "\"sessionId\":"
     let n0 = rest.find(mark) catch { _ => return }
     let n1 = rest.find_from("}", n0) catch { _ => return }
-    let count = rest[n0 + mark.len()..n1].clone()
-    let s0 = rest.find_from(mark, n1) catch { _ => return }
-    let s1 = rest.find_from("\"}", s0) catch { _ => return }
-    let session = rest[s0 + mark.len() + 1..s1].clone()
+    let count = std.num.parse_u64(rest[n0 + mark.len()..n1]) catch { _ => return }
+    let session = sender(m)
+    if session.is_empty() { return }
     let .Some(i) = a.tabs.find_index { t => t.session == session } else { return }
     a.tell(i, .Nothing, "Page.screencastFrameAck", "{\"sessionId\":$count}")
     let tab = a.tabs[i].id
@@ -340,6 +345,10 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
     let empty = std.json.Value.from_u64(0)
     let r = v.get("result") ?? empty
     if q.want is .Body { n } { a.pull_body(n, r); return }
+    if q.want is .Carried {
+        if (a.carriers.find_index { c => c.session == q.session }) is .Some(k) { let t = a.carriers[k].target.clone(); a.end_carrier(t) }
+        return
+    }
     if q.want is .Context {
         a.context = field(r, "browserContextId")
         if !a.downloads.is_empty() {
@@ -392,15 +401,22 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
             if a.tabs[i].adopted {
                 a.eval(i, .Ready, "document.readyState")
                 a.tell(i, .History, "Page.getNavigationHistory", "{}")
-            } else { a.load(i) }
+            } else if a.tabs[i].led { a.tell(i, .Nothing, "Runtime.runIfWaitingForDebugger", "{}") }
+            else { a.load(i) }
         }
         .Navigate => {
+            if flag(r, "otherSite") { a.start_over(i, .New); return }
             let e = field(r, "errorText")
             if e.is_empty() && !failed { return }
             a.tabs[i].loading = false
             let download = match r.get_view("isDownload") { .Some(b) => b.as_bool() ?? false, .None => false }
             // A newer navigation took this one's place.
-            if download || e == "net::ERR_ABORTED" { a.unveil(i); return }
+            if download || e == "net::ERR_ABORTED" {
+                let tab = q.tab
+                let more = a.asks.any { x => x.tab == tab && x.want is .Navigate }
+                if more || !a.turn_back(i) { a.unveil(i) }
+                return
+            }
             a.tabs[i].beneath = std.mem.replace(mut a.tabs[i].before, "")
             a.fail_with(i, e)
         }
@@ -409,6 +425,16 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
             let .Some(all) = r.get_view("entries") else { return }
             a.tabs[i].back = entry(all, at - 1)
             a.tabs[i].forward = entry(all, at + 1)
+            let trail: Vec<str> = []
+            let here: u64 = 0
+            for k in 0..all.len() {
+                let u = match all.at_view(k) { .Some(e) => field(e, "url"), .None => "" }
+                if k == 0 && u == "about:blank" || !a.tabs[i].site.is_empty() && !of_site(a.tabs[i].site, u) { continue }
+                if k.to_i64() == at { here = trail.len() }
+                trail.push(u)
+            }
+            a.tabs[i].trail = trail
+            a.tabs[i].trail_at = here
         }
         .Ready => if value(r) == "complete" { a.settled(i) }
         .Copy | .Cut => {
@@ -451,7 +477,7 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
         .Context => {}
         // An engine from before raw pictures, or started without a folder for them.
         .Cast => if failed && a.tabs[i].raw { a.raw = false }
-        .Nothing | .Body { .. } => {}
+        .Nothing | .Body { .. } | .Carried => {}
     }
 }
 
@@ -511,6 +537,8 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
             let .Some(t) = p.get_view("targetInfo") else { return }
             let id = field(t, "targetId")
             let .Some(i) = a.tabs.find_index { x => x.target == id } else { return }
+            a.tabs[i].site = field(t, "site")
+            a.tabs[i].guest = flag(t, "guest")
             let (url, title) = (field(t, "url"), field(t, "title"))
             if url == "about:blank" && a.tabs[i].url != url { return }
             // A page another page opened may have moved on before it was being listened to.
@@ -524,6 +552,8 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
         }
         "Target.targetCreated" => {
             let .Some(t) = p.get_view("targetInfo") else { return }
+            let old = field(t, "replaces")
+            if !old.is_empty() { a.led_on(old, field(t, "targetId"), field(t, "site")); return }
             // A page another page opened.
             let opener = field(t, "openerId")
             if opener.is_empty() || field(t, "type") != "page" { return }
@@ -536,6 +566,8 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
             a.tabs[last].loading = true
             a.tabs[last].adopted = true
             a.tabs[last].target = target.clone()
+            a.tabs[last].site = field(t, "site")
+            a.tabs[last].guest = flag(t, "guest")
             a.ask(.Attach, id, "", "Target.attachToTarget", "{\"targetId\":\"$target\",\"flatten\":true}")
             a.select(id)
             return
@@ -558,11 +590,13 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
             let guid = field(p, "guid")
             let .Some(k) = a.fetching.find_index { d => d.guid == guid } else { return }
             let state = field(p, "state")
-            if a.fetching[k].state is .Stopped { return }
+            let from = a.fetching[k].from.clone()
+            if a.fetching[k].state is .Stopped { a.end_carrier(from); return }
             let (got, total) = (number(p, "receivedBytes"), number(p, "totalBytes"))
             if state != "canceled" { a.fetching[k].got = got; a.fetching[k].total = total }
             if state == "completed" { a.fetching[k].state = .Done; a.fetching[k].path = field(p, "filePath") }
             if state == "canceled" { a.fetching[k].state = .Stopped }
+            a.end_carrier(from)
             return
         }
         "Browser.downloadWillBegin" => {
@@ -572,7 +606,7 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
             let secret = match from { .Some(i) => a.tabs[i].secret, .None => false }
             // A finished one makes room.
             if a.fetching.len() >= 4 { if (a.fetching.find_index { d => !(d.state is .Running) }) is .Some(k) { let _ = a.fetching.remove(k) catch { std.NotFound {} => return } } }
-            a.fetching.push(Download { guid, name: if name.is_empty() { "arquivo" } else { name }, secret })
+            a.fetching.push(Download { guid, name: if name.is_empty() { "arquivo" } else { name }, secret, from: frame })
             // The page stays where it was.
             if from is .Some(i) { a.tabs[i].loading = false }
             return
@@ -580,7 +614,10 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
         "Fetch.requestPaused" => { a.paused(session, p); return }
         _ => {}
     }
-    let .Some(i) = a.tabs.find_index { t => !t.session.is_empty() && t.session == session } else { return }
+    let .Some(i) = a.tabs.find_index { t => !t.session.is_empty() && t.session == session } else {
+        if method == "Fetch.requestPaused" { a.refuse_behind(session, p) }
+        return
+    }
     match method {
         "Page.frameStartedLoading" => if field(p, "frameId") == a.tabs[i].target { a.tabs[i].loading = true }
         "Page.frameStoppedLoading" => if field(p, "frameId") == a.tabs[i].target { a.settled(i) }
@@ -597,8 +634,11 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
             a.drop_videos(tab)
             a.tabs[i].inners.clear()
             a.tabs[i].full = 0
-            a.moved(i, field(f, "url"))
+            let url = field(f, "url")
+            if !a.tabs[i].site.is_empty() && !a.tabs[i].guest && !of_site(a.tabs[i].site, url) { a.crashed(i); return }
+            a.moved(i, url)
             a.keep_cert(i)
+            if url != "about:blank" { a.settle_in(i) }
             if field(f, "url") != "about:blank" { a.veil(i) }
             a.attend(i)
             a.hide_boxes(i)
@@ -618,16 +658,23 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
         // Only a link's navigation: one the window asked for gets its answer.
         "Network.loadingFailed" => {
             let e = field(p, "errorText")
-            if field(p, "requestId") != a.tabs[i].request || a.tabs[i].request.is_empty() || e.is_empty() || e == "net::ERR_ABORTED" { return }
+            if field(p, "requestId") != a.tabs[i].request || a.tabs[i].request.is_empty() || e.is_empty() { return }
             let tab = a.tabs[i].id
+            if e == "net::ERR_ABORTED" {
+                if !(a.asks.any { q => q.tab == tab && q.want is .Navigate }) { let _ = a.turn_back(i) }
+                return
+            }
             if (a.asks.find_index { q => q.tab == tab && q.want is .Navigate }) is .Some(_) || !a.tabs[i].error.is_empty() { return }
             let to = a.tabs[i].asked.clone()
-            if to.is_empty() || to == a.tabs[i].url { return }
-            a.tabs[i].beneath = std.mem.replace(mut a.tabs[i].url, to)
+            if to.is_empty() || to == a.tabs[i].url && !a.tabs[i].led { return }
+            let old = std.mem.replace(mut a.tabs[i].url, to)
+            let was = std.mem.replace(mut a.tabs[i].before, "")
+            let first = a.tabs[i].led && !a.tabs[i].came && a.tabs[i].behind.is_empty()
+            a.tabs[i].beneath = if !was.is_empty() { was } else if first { "" } else { old }
             a.tabs[i].title = ""
             a.fail_with(i, e)
         }
-        "Page.navigatedWithinDocument" => if field(p, "frameId") == a.tabs[i].target { a.moved(i, field(p, "url")) }
+        "Page.navigatedWithinDocument" => if field(p, "frameId") == a.tabs[i].target && (a.tabs[i].site.is_empty() || a.tabs[i].guest || of_site(a.tabs[i].site, field(p, "url"))) { a.moved(i, field(p, "url")) }
         "Page.javascriptDialogOpening" => {
             a.tabs[i].dialog = .Some(Dialog { kind: field(p, "type"), text: field(p, "message"), reply: field(p, "defaultPrompt") })
         }
@@ -694,6 +741,7 @@ priv fn App.crashed(mut a: App, i: u64) {
 pub fn App.engine_lost(mut a: App, heard: bool) {
     a.lost = true
     a.asks.clear()
+    a.carriers.clear()
     a.context = ""
     a.context_asked = false
     a.secret_rules.clear()

@@ -20,7 +20,8 @@ priv const FIELDS: str = "const seen=e=>e.getClientRects().length&&!e.disabled&&
 /// Where passwords may go: to a protected site, or to one in this computer.
 priv fn vault_origin(a: App, i: u64) -> str {
     let t: view Tab = a.tabs[i]
-    if t.term || !t.error.is_empty() || is_exposed(t.url) { "" } else { origin_of(t.url) }
+    // A popup of another site is in the hands of the page that opened it.
+    if t.term || !t.error.is_empty() || is_exposed(t.url) || t.guest && !of_site(t.site, t.url) { "" } else { origin_of(t.url) }
 }
 
 priv fn App.safe_place(mut a: App) -> Option<u64> {

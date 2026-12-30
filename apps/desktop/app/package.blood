@@ -4,7 +4,7 @@ Package {
     name: "seiva"
     entry: "seiva.main"
     ffi: Ffi {
-        symbols: ["seiva_cage", "seiva_cage_engine", "seiva_voice"]
+        symbols: ["seiva_cage", "seiva_cage_engine", "seiva_cage_page", "seiva_voice"]
         common: Link { c_sources: ["cage.c", "voice.c"] }
     }
     deps: [

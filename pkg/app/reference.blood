@@ -34,6 +34,7 @@ Browser control server, separate from the rendering API.
   --remote-debugging-pipe  Use the launcher pipe instead of a listener
   --no-startup-window  Do not open an initial page
   --user-data-dir=DIR  DevToolsActivePort; also persistent cookies and local storage for an unauthenticated shared browser
+  --screencast-dir=DIR  Local launch only: folder where raw screencast pictures go (docs/CDP.md)
   --enable-back-forward-cache  Enable the back/forward cache
   --host-resolver-rules=RULES  Look names up as others: MAP *.test 127.0.0.1, EXCLUDE localhost
   --site-per-process  Show frames of other sites as targets of their own (they stay in the page's process)

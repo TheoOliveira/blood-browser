@@ -7,6 +7,8 @@ namespace app
 priv struct Cast {
     session: u32
     jpeg: bool
+    /// Pixels as they are, four bytes each, for a launcher that shares the disk with the browser.
+    raw: bool
     quality: u32
     /// Pictures are scaled down to fit, 0 for any size.
     width: f64 = 0.0
@@ -28,6 +30,8 @@ priv struct Cast {
     last_w: u32 = 0
 }
 
+/// Raw pictures up to this size go in the message, in base64. Larger ones go in a file.
+priv const CAST_INLINE: u64 = 32_768
 /// Pictures are at least this far apart. Slower than a screen, and enough for any video.
 priv const CAST_GAP: u64 = 33_000_000
 /// Drawing on a canvas leaves no trace in the document, so look again this often.
@@ -37,11 +41,11 @@ priv fn cast_command(mut c: Cdp, session: u32, method: str, v: std.json.Value) -
     match method {
         "Page.startScreencast" => {
             let format = j_str(v, "format")
-            if !(format is "" | "png" | "jpeg") { fail cdp_params("Invalid screencast format: $format") }
+            if !(format is "" | "png" | "jpeg") && !(format == "raw" && !c.config.pictures.is_empty()) { fail cdp_params("Invalid screencast format: $format") }
             c.casts.retain { x => x.session != session }
             if c.casts.len() >= 16 { fail cdp_fail("Too many screencasts") }
             c.casts.push(Cast {
-                session, jpeg: format == "jpeg", quality: std.f64.clamp(j_num(v, "quality", 80.0), 1.0, 100.0).to_u32()
+                session, jpeg: format == "jpeg", raw: format == "raw", quality: std.f64.clamp(j_num(v, "quality", 80.0), 1.0, 100.0).to_u32()
                 width: j_num(v, "maxWidth", 0.0), height: j_num(v, "maxHeight", 0.0)
                 changes: j_bool(v, "changesOnly", false)
                 every: std.f64.max(1.0, j_num(v, "everyNthFrame", 1.0)).to_u64(), most: std.f64.clamp(j_num(v, "maxFramesInFlight", 2.0), 1.0, 60.0).to_u64()
@@ -74,7 +78,7 @@ priv fn page_marks(mut p: web.Page) -> u64 {
 }
 
 /// Take the pictures that are due. Returns when to look again, `std.u64.MAX` when nobody watches.
-priv fn cast_tick(mut c: Cdp, mut p: web.Page) -> u64 needs { std.tasks.Tasks } {
+priv fn cast_tick(mut c: Cdp, mut p: web.Page, line: Line) -> u64 needs { std.tasks.Tasks, Replies } {
     if c.casts.is_empty() { return std.u64.MAX }
     let now = std.perf.now_ns()
     if !c.frames[0].seen.commit { return now + CAST_GAP }
@@ -83,12 +87,12 @@ priv fn cast_tick(mut c: Cdp, mut p: web.Page) -> u64 needs { std.tasks.Tasks } 
         let x: view Cast = c.casts[i]
         if x.waiting >= x.most || now < x.at + CAST_GAP { continue }
         if x.sent > 0 && x.marks == marks && now < x.at + CAST_LOOK { continue }
-        cast_one(mut c, mut p, i, marks)
+        cast_one(mut c, mut p, i, marks, line)
     }
     now + CAST_GAP
 }
 
-priv fn cast_one(mut c: Cdp, mut p: web.Page, i: u64, marks: u64) needs { std.tasks.Tasks } {
+priv fn cast_one(mut c: Cdp, mut p: web.Page, i: u64, marks: u64, line: Line) needs { std.tasks.Tasks, Replies } {
     // A turn may have changed the DOM without reading geometry. The
     // renderer consumes an existing layout; don't paint the last one and
     // then mark the new version as seen.
@@ -116,12 +120,17 @@ priv fn cast_one(mut c: Cdp, mut p: web.Page, i: u64, marks: u64) needs { std.ta
             // Two pictures cost more than one when nearly everything changed.
             if s.w.to_u64() * s.h.to_u64() * 4 < w.to_u64() * h.to_u64() * 3 { spot = s }
         }
-        let part = if spot.w == w && spot.h == h { px.clone() } else { cut_out(px, w, spot) }
-        let bytes = try { encode_cast(c.casts[i], spot.w, spot.h, move part)? } catch { _ => return }
+        let whole = spot.w == w && spot.h == h
+        let rect = "\"changed\":{\"x\":${spot.x},\"y\":${spot.y},\"width\":$w,\"height\":$h}"
+        if c.casts[i].raw {
+            if whole { send_raw(mut c, i, px, spot, rect, size, clip, p, line) } else { send_raw(mut c, i, cut_out(px, w, spot), spot, rect, size, clip, p, line) }
+        } else {
+            let part = if whole { px.clone() } else { cut_out(px, w, spot) }
+            let bytes = try { encode_cast(c.casts[i], spot.w, spot.h, move part)? } catch { _ => return }
+            send_cast(mut c, i, bytes, "$rect,", size, clip, p.host.io.now_ms() / 1000.0)
+        }
         c.casts[i].last = move px
         c.casts[i].last_w = w
-        let rect = "\"changed\":{\"x\":${spot.x},\"y\":${spot.y},\"width\":$w,\"height\":$h},"
-        send_cast(mut c, i, bytes, rect, size, clip, p.host.io.now_ms() / 1000.0)
         return
     }
     let hash = std.bytes.load_u64_le(std.hash.blake3(px), 0)
@@ -129,6 +138,10 @@ priv fn cast_one(mut c: Cdp, mut p: web.Page, i: u64, marks: u64) needs { std.ta
     c.casts[i].hash = hash
     c.casts[i].seen += 1
     if (c.casts[i].seen - 1) % c.casts[i].every != 0 { return }
+    if c.casts[i].raw {
+        send_raw(mut c, i, px, Spot { x: 0, y: 0, w, h }, "\"changed\":{\"x\":0,\"y\":0,\"width\":$w,\"height\":$h}", size, clip, p, line)
+        return
+    }
     let bytes = try { encode_cast(c.casts[i], w, h, move px)? } catch { _ => return }
     send_cast(mut c, i, bytes, "", size, clip, p.host.io.now_ms() / 1000.0)
 }
@@ -136,6 +149,19 @@ priv fn cast_one(mut c: Cdp, mut p: web.Page, i: u64, marks: u64) needs { std.ta
 priv fn encode_cast(x: view Cast, w: u32, h: u32, move px: Vec<u8>) -> Vec<u8> fails { image.Error } {
     let img = image.Image { w, h, pixels: move px }
     if x.jpeg { image.jpeg_encode(img, x.quality)? } else { image.png_encode(img)? }
+}
+
+/// Hands over pixels as they are. `raw` in the message says how large the box is, and the file when they are in one.
+priv fn send_raw(mut c: Cdp, i: u64, px: Vec<u8>, s: Spot, rect: str, size: base.Size, clip: base.Rect, p: web.Page, line: Line) needs { Replies } {
+    let file = ""
+    if px.len() > CAST_INLINE {
+        file = "${c.id}-${std.perf.now_ns()}"
+        // With no room there, the message is the slow way.
+        if !Replies.picture(line, file, px) { file = "" }
+    }
+    let more = "$rect,\"raw\":{\"width\":${s.w},\"height\":${s.h},\"file\":\"$file\"},"
+    let none: [u8] = []
+    send_cast(mut c, i, if file.is_empty() { px.view_of() } else { none }, more, size, clip, p.host.io.now_ms() / 1000.0)
 }
 
 priv fn send_cast(mut c: Cdp, i: u64, bytes: [u8], more: str, size: base.Size, clip: base.Rect, at: f64) {

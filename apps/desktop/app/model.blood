@@ -45,6 +45,8 @@ pub struct Tab {
     casting: bool = false
     /// The engine sends only what changed since the last picture.
     parts: bool = false
+    /// It sends pixels as they are, and not JPEG.
+    raw: bool = false
     /// The viewport the page was last told about.
     size: Viewport = Viewport {}
     dialog: Option<Dialog> = .None
@@ -56,7 +58,7 @@ pub struct Tab {
     /// Lives in a throwaway profile, and leaves nothing behind here either.
     secret: bool = false
     /// The newest picture of a page with videos, encoded: it is cut anew when they move.
-    paper: Vec<u8> = []
+    paper: Option<Frame> = .None
     /// The frames in it, and the context of the document that has an element filling the screen, or 0.
     inners: Vec<Inner> = []
     full: u64 = 0
@@ -140,7 +142,7 @@ pub enum Row {
 }
 
 @derive(Copy, Eq)
-pub enum Want { Nothing, Create, Attach, Navigate, History, Ready, Copy, Cut, Hover, Menu, Beside, Icon, Find, Pdf, Context, Shown, Title, Asked, Filled, Typed, Body { n: u64 }, Owner { world: u64 }, Box { world: u64 }, Stretch { on: bool } }
+pub enum Want { Nothing, Create, Attach, Navigate, History, Ready, Copy, Cut, Hover, Menu, Beside, Icon, Find, Pdf, Context, Shown, Title, Asked, Filled, Typed, Body { n: u64 }, Owner { world: u64 }, Box { world: u64 }, Stretch { on: bool }, Cast }
 
 @derive(Copy)
 pub struct Ask { id: u64, want: Want, tab: u64 }
@@ -244,6 +246,10 @@ pub struct App {
     frames: Vec<Frame> = []
     /// This computer can draw over a part of a picture.
     patches: bool = false
+    /// The engine can leave pixels in a folder of ours in memory, until one says it cannot.
+    raw: bool = false
+    /// Pictures there that nobody will look at.
+    litter: Vec<str> = []
     /// Pictures nothing shows any more.
     stale: Vec<ui.ImageId> = []
     /// Text for the system's clipboard.
@@ -338,7 +344,8 @@ pub struct App {
 }
 
 /// A picture of a page, or the part of it that goes at (`x`, `y`) when `whole` is the size of all of it.
-pub struct Frame { tab: u64, jpeg: Vec<u8>, x: u32 = 0, y: u32 = 0, whole: Option<(u32, u32)> = .None }
+/// It is a JPEG, or `raw` pixels of that size, which may wait in `file`.
+pub struct Frame { tab: u64, data: Vec<u8>, x: u32 = 0, y: u32 = 0, whole: Option<(u32, u32)> = .None, raw: Option<(u32, u32)> = .None, file: str = "" }
 
 pub const SEARCH: str = "https://html.duckduckgo.com/html/?q="
 /// How wide the sidebar starts, and how far it goes.

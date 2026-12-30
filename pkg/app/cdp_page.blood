@@ -297,6 +297,8 @@ priv service Replies {
     fn send(bytes: [u8]) -> bool;
     /// Take the commands that have come.
     fn poll(mut line: Line, rest: std.sync.Channel<Vec<u8>>, mut wire: Vec<Vec<u8>>);
+    /// Leave the pixels of a screencast in the launcher's folder. The page loop names a file there, and no path.
+    fn picture(line: Line, name: str, px: Vec<u8>) -> bool;
     /// Wait until `until` for a command, which goes to `wire`, or for something on `io`'s channel.
     fn wait(mut line: Line, rest: std.sync.Channel<Vec<u8>>, io: net.Handle, until: u64, mut wire: Vec<Vec<u8>>);
 }
@@ -410,7 +412,7 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfi
             send_reply(mut tabs[k], page.host.tools)
             if gone { damaged = damaged || tabs[k].damaged; forget_window(mut tabs,k); let _ = try tabs.remove(k); continue }
             look = std.num.min(look, next_look(tabs[k], page))
-            look = std.num.min(look, cast_tick(mut tabs[k], mut page))
+            look = std.num.min(look, cast_tick(mut tabs[k], mut page, line))
             send_reply(mut tabs[k], page.host.tools)
             k += 1
         }

@@ -188,7 +188,7 @@ test "pictures are acknowledged, and only the newest is kept" {
         assert said(mut a).contains("\"sessionId\":$n}")
     }
     assert a.frames.len() == 1
-    assert a.frames[0].jpeg.len() == 3
+    assert a.frames[0].data.len() == 3
 }
 
 priv fn picture(n: u64, more: str) -> str { "{\"method\":\"Page.screencastFrame\",\"params\":{\"data\":\"AAEC\",$more\"metadata\":{\"offsetTop\":0},\"sessionId\":$n},\"sessionId\":\"S\"}" }
@@ -219,6 +219,40 @@ test "parts of a picture are kept in order, and pages with videos send whole one
     a.videos.clear()
     a.sync()
     assert said(mut a).contains("\"changesOnly\":true")
+}
+
+test "raw pictures come in the message or in a file of our folder, and an older engine sends JPEG" {
+    let a = live()
+    a.patches = true
+    a.raw = true
+    a.unveil(0)
+    a.sync()
+    assert said(mut a).contains("\"format\":\"raw\"")
+    let whole = "\"changed\":{\"x\":0,\"y\":0,\"width\":1280,\"height\":860},\"raw\":{\"width\":1280,\"height\":860,\"file\":\"AB-1\"},"
+    let part = "\"changed\":{\"x\":8,\"y\":40,\"width\":1280,\"height\":860},\"raw\":{\"width\":24,\"height\":18,\"file\":\"AB-2\"},"
+    hear(mut a, picture(1, part))
+    assert a.frames[0].raw == .Some((24, 18)) && a.frames[0].file == "AB-2"
+    // A whole one makes the ones before it useless, and their files go.
+    hear(mut a, picture(2, whole))
+    assert a.frames.len() == 1 && a.frames[0].file == "AB-1" && a.litter == ["AB-2"]
+    // Only files of that folder are read and deleted.
+    for name in ["../a", "a/b", ".."] { hear(mut a, picture(3, whole.replace("AB-1", name))) }
+    assert a.frames.len() == 1 && a.litter.len() == 1
+
+    // With a video in the page whole pictures were asked for. A part still on its way goes.
+    a.videos.push(Video { id: 1, tab: a.tabs[0].id, url: "" })
+    a.sync()
+    hear(mut a, picture(4, part))
+    assert a.frames.len() == 1 && a.litter.len() == 2
+
+    let _ = said(mut a)
+    a.videos.clear()
+    a.sync()
+    let asked = a.asks[a.asks.len() - 1].id
+    hear(mut a, "{\"id\":$asked,\"error\":{\"code\":-32602,\"message\":\"Invalid screencast format: raw\"},\"sessionId\":\"S\"}")
+    let _ = said(mut a)
+    a.sync()
+    assert said(mut a).contains("\"format\":\"jpeg\"")
 }
 
 test "messages arrive in pieces" {

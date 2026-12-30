@@ -446,9 +446,8 @@ pub fn App.video_said(mut a: App, i: u64, text: str, context: u64) {
 /// The page's picture may have come first, and was cut where a video used to be.
 pub fn App.cut_anew(mut a: App, i: u64) {
     let tab = a.tabs[i].id
-    if a.tabs[i].paper.is_empty() || (a.frames.find_index { f => f.tab == tab }) is .Some(_) { return }
-    let jpeg = std.mem.replace(mut a.tabs[i].paper, [])
-    a.frames.push(Frame { tab, jpeg })
+    if a.tabs[i].paper is .None || (a.frames.find_index { f => f.tab == tab }) is .Some(_) { return }
+    if std.mem.replace(mut a.tabs[i].paper, Option<Frame>.None) is .Some(f) { a.frames.push(move f) }
 }
 
 priv fn side(v: std.json.Value, key: str) -> u32 { std.num.clamp(number(v, key), 2, 16_384).to_u32() }

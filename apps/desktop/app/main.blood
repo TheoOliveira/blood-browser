@@ -127,7 +127,9 @@ priv fn listen(data: str) -> i32 needs { Os, std.os.Libc } {
 
 /// The file at `path` where the engine can read it: a copy, when its cage leaves it out.
 priv fn at_hand(rooms: str, data: str, path: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    if rooms.is_empty() || reaches(rooms, path) { return path.clone() }
+    // The cage looks at where a link leads, not at where it is.
+    let real = std.sys.Fs.resolve(path) catch { _ => return path.clone() }
+    if rooms.is_empty() || reaches(rooms, real) { return path.clone() }
     let dir = "$data/$SENT/${std.sys.Clock.now()}"
     let name = path[(path.rfind("/") catch { _ => return path.clone() }) + 1..path.len()].clone()
     std.sys.Fs.make_dir_all(dir) catch { _ => return path.clone() }
@@ -137,7 +139,7 @@ priv fn at_hand(rooms: str, data: str, path: str) -> str needs { std.sys.Fs, std
     if done.status is .Code { code: 0 } { "$dir/$name" } else { path.clone() }
 }
 
-/// Copies of files to send, for as long as the window is open.
+/// Copies of files to send, for as long as the window is open. The start also clears it, after a window that ended badly.
 priv const SENT: str = "profile/seiva-envios"
 
 priv fn read_links(mut a: App, fd: i32, data: str, rooms: str, mut scratch: buf<u8>) needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Process } {
@@ -598,6 +600,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
     for k in move keepers { stop_keeper(move k) }
     end_shells(move shells)
     if !pictures.is_empty() { drop_pictures(pictures) }
+    std.sys.Fs.remove_tree("$data/$SENT") catch { _ => () }
     if watch is .Some(w) { w.close() }
     if links_watch is .Some(w) { w.close() }
     std.sys.close_raw(links)

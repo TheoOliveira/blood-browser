@@ -277,10 +277,21 @@ priv fn show_frames(mut a: App, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool 
     for f in move std.mem.replace(mut a.frames, []) {
         let .Some(i) = a.at(f.tab) else { continue }
         pixels.clear()
-        let (w, h) = image.decode_jpeg_into(f.jpeg, image.Caps.default(), image.JpegOptions {}, mut pixels) catch { _ => continue }
+        let (w, h) = image.decode_jpeg_into(f.jpeg, image.Caps.default(), image.JpegOptions {}, mut pixels) catch { _ => {
+            // Without this part the ones after it would go over an old picture.
+            if f.whole is .Some(_) { a.tabs[i].casting = false; any = true }
+            continue
+        } }
         a.punch(f.tab, mut pixels, w, h)
         a.tabs[i].paper = if a.has_videos(f.tab) { move f.jpeg } else { [] }
         let old = match a.tabs[i].shot { .Some(s) => s.image, .None => ui.ImageId.none() }
+        if f.whole is .Some((all_w, all_h)) && (all_w, all_h) != (w, h) {
+            let fits = if a.tabs[i].shot is .Some(s) { (s.w, s.h) == (all_w, all_h) } else { false }
+            // Without the picture it belongs to, start over with a whole one.
+            if !fits || !sh.replace_part(old, pixels, f.x.to_u64(), f.y.to_u64(), w.to_u64(), h.to_u64()) { a.tabs[i].casting = false }
+            any = true
+            continue
+        }
         let id = sh.replace_image(old, pixels, w.to_u64(), h.to_u64())
         a.tabs[i].shot = if id.is_none() { .None } else { .Some(Shot { image: id, w, h }) }
         any = true
@@ -329,6 +340,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
     let downloads = "${env("HOME")}/Downloads"
     if (std.sys.Fs.exists(downloads) ?? false) { a.downloads_to(downloads) }
 
+    a.patches = std.os.target_os() == 0
     let scene = ui.Scene.open<Msg>(512, a.window.w.to_f32(), a.window.h.to_f32())
     let hand = Hand {}
     let heard = std.bytes.Bytes.new()

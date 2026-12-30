@@ -85,3 +85,20 @@ test "numbers for JSON" {
 test "tokens in a query and the address a client used" {
     assert query_token("a=1&token=x%2By") == "x+y" && query_token("") == "" && query_token("tokenx=1") == ""
 }
+
+test "a screencast of changes finds the box that changed, and cuts it out" {
+    let was = std.Vec.filled<u8>(5 * 4 * 4, 7)
+    assert changed_spot(was, was, 5).is_none() && changed_spot([], [], 0).is_none()
+    let now = was.clone()
+    // (3, 1) and (1, 2), each in one channel.
+    now[(1 * 5 + 3) * 4 + 2] = 8
+    now[(2 * 5 + 1) * 4] = 9
+    let .Some(spot) = changed_spot(was, now, 5) else { assert false; return }
+    assert spot == Spot { x: 1, y: 1, w: 3, h: 2 }
+    let cut = cut_out(now, 5, spot)
+    assert cut.len() == 3 * 2 * 4 && cut[2 * 4 + 2] == 8 && cut[3 * 4] == 9 && cut[0] == 7
+    // The first and the last pixel make it the whole picture.
+    now[0] = 0
+    now[5 * 4 * 4 - 1] = 0
+    assert changed_spot(was, now, 5) == .Some(Spot { x: 0, y: 0, w: 5, h: 4 })
+}

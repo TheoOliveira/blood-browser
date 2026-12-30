@@ -93,9 +93,12 @@ pub fn App.sync(mut a: App) {
                     a.tabs[i].size = want
                     a.tell(i, .Nothing, "Emulation.setDeviceMetricsOverride", "{\"width\":${want.w},\"height\":${want.h},\"deviceScaleFactor\":${want.scale},\"mobile\":false}")
                 }
-                if !a.tabs[i].casting && a.tabs[i].veil_ns == 0 {
+                // The picture around a video is cut anew when the video moves, which takes all of it.
+                let parts = a.patches && !a.has_videos(id)
+                if (!a.tabs[i].casting || a.tabs[i].parts != parts) && a.tabs[i].veil_ns == 0 {
                     a.tabs[i].casting = true
-                    a.tell(i, .Nothing, "Page.startScreencast", "{\"format\":\"jpeg\",\"quality\":92,\"maxFramesInFlight\":2}")
+                    a.tabs[i].parts = parts
+                    a.tell(i, .Nothing, "Page.startScreencast", "{\"format\":\"jpeg\",\"quality\":92,\"maxFramesInFlight\":2,\"changesOnly\":$parts}")
                 }
             }
         }
@@ -282,8 +285,23 @@ priv fn App.frame(mut a: App, m: [u8]) {
     if !a.tabs[i].casting { return }
     let jpeg = std.enc.base64_decode_vec(m[from..end], .Standard) catch { _ => return }
     let tab = a.tabs[i].id
-    a.frames.retain { f => f.tab != tab }
-    a.frames.push(Frame { tab, jpeg })
+    let next = Frame { tab, jpeg }
+    // ..."changed":{"x":8,"y":40,"width":1280,"height":860}, comes first when there is one.
+    if rest.starts_with("\",\"changed\":{") {
+        let to = rest.find("}") catch { _ => return }
+        let v = std.json.Value.parse_bytes(std.bytes.of_str(rest[12..to + 1])) catch { _ => return }
+        let (x, y) = (number(v, "x"), number(v, "y"))
+        let (w, h) = (number(v, "width"), number(v, "height"))
+        if std.num.max(std.num.max(x, y), std.num.max(w, h)) > 65_535 { return }
+        next.x = x.to_u32()
+        next.y = y.to_u32()
+        next.whole = .Some((w.to_u32(), h.to_u32()))
+        // One sent before the page was asked for whole pictures: a whole one is on its way.
+        if !a.tabs[i].parts { return }
+    }
+    // Each part goes over the ones before it. Only a whole picture makes those useless.
+    if next.whole is .None || !a.tabs[i].parts { a.frames.retain { f => f.tab != tab } }
+    a.frames.push(move next)
     a.find_frames(i)
 }
 

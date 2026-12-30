@@ -191,6 +191,36 @@ test "pictures are acknowledged, and only the newest is kept" {
     assert a.frames[0].jpeg.len() == 3
 }
 
+priv fn picture(n: u64, more: str) -> str { "{\"method\":\"Page.screencastFrame\",\"params\":{\"data\":\"AAEC\",$more\"metadata\":{\"offsetTop\":0},\"sessionId\":$n},\"sessionId\":\"S\"}" }
+
+test "parts of a picture are kept in order, and pages with videos send whole ones" {
+    let a = live()
+    a.patches = true
+    a.unveil(0)
+    a.sync()
+    assert said(mut a).contains("\"changesOnly\":true")
+    let part = "\"changed\":{\"x\":8,\"y\":40,\"width\":1280,\"height\":860},"
+    hear(mut a, picture(1, part))
+    hear(mut a, picture(2, part))
+    assert a.frames.len() == 2
+    assert (a.frames[1].x, a.frames[1].y) == (8, 40) && a.frames[1].whole == .Some((1280, 860))
+    // Junk in place of a box is no picture.
+    hear(mut a, picture(3, "\"changed\":{\"x\":99999999,\"y\":0,\"width\":1,\"height\":1},"))
+    assert a.frames.len() == 2
+    hear(mut a, picture(4, ""))
+    assert a.frames.len() == 1 && a.frames[0].whole is .None
+
+    let _ = said(mut a)
+    a.videos.push(Video { id: 1, tab: a.tabs[0].id, url: "" })
+    a.sync()
+    assert said(mut a).contains("\"changesOnly\":false")
+    hear(mut a, picture(5, part))
+    assert a.frames.len() == 1 && a.frames[0].whole is .None
+    a.videos.clear()
+    a.sync()
+    assert said(mut a).contains("\"changesOnly\":true")
+}
+
 test "messages arrive in pieces" {
     let a = live()
     let b = std.bytes.Bytes.new()

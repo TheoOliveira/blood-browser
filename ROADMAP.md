@@ -8,6 +8,23 @@ A lista junta duas fontes: o que falta na **janela** e o que o próprio motor de
 [docs/SUPPORT.md](docs/SUPPORT.md), a mesma lista da página oficial do Blood Browser. Não há datas. Um item só é marcado
 quando foi visto funcionando.
 
+## Resumo
+
+Em 30/12/2026: **38 de 54 itens prontos.**
+
+| Parte | Prontos | O que falta |
+| --- | --- | --- |
+| [Uso diário](#1-uso-diário) | 29 de 31 | Câmera e microfone; senhas no Keychain do macOS |
+| [O motor](#2-o-motor) | 5 de 11 | Áudio e vídeo completos (MP4, WebM e HLS já tocam); auditoria de segurança e atualização automática; JavaScript mais rápido; compatibilidade com os sites mais usados no Brasil; notificações, WebRTC e outras APIs; WebGL na placa de vídeo |
+| [Janela mais leve](#3-janela-mais-leve) | 2 de 3 | Medir memória e bateria com placa de vídeo real |
+| [Chegar às pessoas](#4-chegar-às-pessoas) | 2 de 9 | Testar em Wayland, macOS e Windows; `.deb` e Flatpak; assinatura da Apple; versão para Windows; integração contínua própria; leitor de tela dentro das páginas; mais idiomas |
+
+Em andamento:
+
+- Versão 0.2.0: testar em um computador comum com Linux, o YouTube inclusive, antes de lançar
+
+Quem marcar um item na lista abaixo atualiza também este resumo.
+
 ## 1. Uso diário
 
 - [x] Barra lateral, espaços, favoritos, abas fixadas, tela dividida, sessão restaurada
@@ -54,7 +71,8 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 - [x] Aviso de versão nova, com um botão que abre a página dela
 - [x] No Linux, o motor isolado do resto do computador (Landlock e seccomp): não alcança chaves, senhas nem outros programas
 - [x] No Linux, os documentos da pasta pessoal também fora do alcance do motor: ele recebe só o arquivo que a pessoa abre ou envia
-- [ ] Isolar uma página da outra
+- [x] Isolar uma página da outra. Cada processo de página serve a um site e só recebe os cookies e o armazenamento dele; no Linux, cada um
+  roda em uma jaula própria. Fora do Linux falta a jaula, e quadros de outros sites seguem no processo da página, sem a conta de lá
 - [ ] **JavaScript mais rápido.** Hoje é interpretado: aplicativos pesados ficam lentos. Um JIT básico é o próximo degrau
 - [ ] **Compatibilidade.** Medir os sites mais usados no Brasil contra o Chrome e corrigir o que diverge
 - [x] **Seleção de texto.** O motor não a pinta; a janela o faz por cima, também em campos de formulário, com o
@@ -80,8 +98,3 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 - [ ] Acessibilidade: leitor de tela dentro das páginas
 - [x] Interface em inglês e em espanhol, conforme o idioma do sistema ou a escolha nos ajustes. As traduções estão em `app/lang.blood`
 - [ ] Interface em mais idiomas
-
-## A seguir
-
-1. Vídeo: testar o YouTube em um computador comum, e os próximos passos do [estudo](apps/desktop/docs/video.md)
-2. Senhas no Keychain do macOS

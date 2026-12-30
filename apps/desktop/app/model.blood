@@ -77,6 +77,8 @@ pub struct Tab {
     beneath: str = ""
     /// The files the user opened here (see `disk.blood`).
     opened: Vec<str> = []
+    /// The page now there came from the disk. `url` may already be of the one to come.
+    on_disk: bool = false
     /// Where the page was when the user sent it elsewhere.
     before: str = ""
     /// What the page asks to be allowed. The first is on show.

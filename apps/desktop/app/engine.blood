@@ -587,7 +587,12 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
         "Page.loadEventFired" => a.settled(i)
         "Page.frameNavigated" => {
             let .Some(f) = p.get_view("frame") else { return }
-            if !field(f, "parentId").is_empty() { return }
+            if !field(f, "parentId").is_empty() {
+                let frame = field(f, "id")
+                if (a.tabs[i].inners.find_index { x => x.frame == frame }) is .Some(k) { a.tabs[i].inners[k].url = field(f, "url") }
+                return
+            }
+            a.tabs[i].on_disk = field(f, "url").starts_with("file:")
             let tab = a.tabs[i].id
             a.drop_videos(tab)
             a.tabs[i].inners.clear()

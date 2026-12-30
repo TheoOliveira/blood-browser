@@ -1904,6 +1904,11 @@ test "a page on disk brings what is beside it, and nothing hidden" {
     assert disk_path("file:///home/ana/a%20b.html?x#y") == "/home/ana/a b.html" && disk_path("file://outra/a") == "" && disk_path("https://a.test/") == ""
 }
 
+priv fn wants(a: App, frame: str, kind: str, by: str) -> bool {
+    let v = std.json.Value.parse("{\"requestId\":\"K\",\"frameId\":\"$frame\",\"resourceType\":\"$kind\",\"request\":{\"url\":\"file:///d/x.png\",\"headers\":{$by}}}") catch { _ => return false }
+    a.from_disk(0, v)
+}
+
 test "the window reads for a page only the files the user opened" {
     let a = with_video()
     let asks_for = "{\"method\":\"Fetch.requestPaused\",\"params\":{\"requestId\":\"J\",\"frameId\":\"T\",\"resourceType\":\"Document\",\"request\":{\"url\":\"file:///d/a.html\"}},\"sessionId\":\"S\"}"
@@ -1914,6 +1919,16 @@ test "the window reads for a page only the files the user opened" {
     assert out.contains("file://*") && out.contains("Page.navigate")
     hear(mut a, asks_for)
     assert a.errands.len() == 1
+    // Its frames too, but not a site in one of them, whatever it sends for a referrer.
+    assert !wants(a, "T", "Image", "")
+    a.tabs[0].on_disk = true
+    a.frame_came(0, "F", "T")
+    a.frame_came(0, "G", "F")
+    assert wants(a, "T", "Image", "") && wants(a, "F", "Document", "") && !wants(a, "F", "Image", "") && !wants(a, "G", "Document", "")
+    hear(mut a, "{\"method\":\"Page.frameNavigated\",\"params\":{\"frame\":{\"id\":\"F\",\"parentId\":\"T\",\"url\":\"file:///d/b.html\"}},\"sessionId\":\"S\"}")
+    assert wants(a, "F", "Image", "") && wants(a, "G", "Document", "") && !wants(a, "F", "Image", "\"Referer\":\"https://b.test/\"")
+    hear(mut a, "{\"method\":\"Page.frameNavigated\",\"params\":{\"frame\":{\"id\":\"F\",\"parentId\":\"T\",\"url\":\"https://b.test/\"}},\"sessionId\":\"S\"}")
+    assert !wants(a, "F", "Image", "") && !wants(a, "F", "Document", "") && !wants(a, "G", "Document", "") && !wants(a, "Z", "Image", "")
     // A link to a new tab, only as far as the page itself reaches.
     a.tabs[0].url = "file:///d/a.html"
     a.asked(0, "{\"k\":\"beside\",\"u\":\"file:///e/b.html\"}")

@@ -1938,3 +1938,31 @@ test "the window reads for a page only the files the user opened" {
     let b = App.load_from(a.save()) ?? App.new()
     assert b.may_open(0, "file:///d/x.png") && !b.may_open(0, "file:///e/x.png")
 }
+
+test "a newer version is told of once a day, and only a real one" {
+    assert newer("0.2.0", "0.1.9") && newer("0.10.0", "0.9.0") && newer("1.0.0", "0.99.99")
+    assert !newer("0.1.0", "0.1.0") && !newer("0.1.0", "0.2.0") && !newer("", "0.1.0") && !newer("1.0", "0.1.0") && !newer("9.0.0x", "0.1.0")
+    let page = "https://github.com/TheoOliveira/blood-browser/releases/tag/v"
+    assert version_at("${page}1.2.3") == "1.2.3" && version_at("${page}1.2.3/../x") == "" && version_at("https://b.test/v9.9.9") == ""
+    let day: u64 = 86_400
+    let a = App.new()
+    a.look_for_news(100 * day)
+    a.look_for_news(100 * day)
+    assert a.errands.len() == 1
+    a.news_came("", 100 * day)
+    assert a.toast.is_empty()
+    a.look_for_news(100 * day + 60)
+    assert a.errands.len() == 1
+    a.look_for_news(100 * day + 3600)
+    assert a.errands.len() == 2
+    a.news_came("${page}99.0.0", 101 * day)
+    assert a.toast.contains("99.0.0")
+    let .Some(b) = App.load_from(a.save()) else { assert false; return }
+    b.look_for_news(101 * day + 3600)
+    assert b.errands.is_empty() && b.newest == "99.0.0"
+    b.want_news()
+    assert b.tabs[b.tabs.len() - 1].url == "${page}99.0.0"
+    b.tell_news = false
+    b.look_for_news(200 * day)
+    assert b.errands.is_empty()
+}

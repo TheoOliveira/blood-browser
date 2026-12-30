@@ -79,6 +79,7 @@ need() {
 }
 
 build() {
+    grep -q "VERSION: str = \"$(cat VERSION)\"" app/news.blood || { echo "o número em VERSION difere do de app/news.blood" >&2; exit 1; }
     test -e /usr/local/include/webgpu/webgpu.h || test "$(uname -s)" != Linux || { echo "falta o wgpu-native: rode ./build.sh deps" >&2; exit 1; }
     need; packages
     mkdir -p out

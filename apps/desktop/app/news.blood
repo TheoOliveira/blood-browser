@@ -1,0 +1,75 @@
+/// Says when a newer Seiva is out. It only tells: the user gets it from its page.
+namespace seiva
+
+/// The same as in the file `VERSION`, which `build.sh` checks.
+pub const VERSION: str = "0.1.0"
+pub const RELEASES: str = "https://github.com/TheoOliveira/blood-browser/releases"
+/// How long an answer lasts, and how long to wait after failing to get one.
+priv const NEWS_LAST: u64 = 86_400
+priv const NEWS_RETRY: u64 = 3600
+
+/// Asks where the page `$2` of the latest version leads, and answers through the FIFO `$1`. Nothing about this
+/// computer goes along.
+pub const NEWS: str = "( if command -v curl >/dev/null 2>&1; then u=$$(curl -s --proto =https --max-time 20 -A Seiva -o /dev/null -w '%{redirect_url}' \"$$2\"); else u=$$(LC_ALL=C wget -S --spider --max-redirect=0 -U Seiva -T 20 -t 1 \"$$2\" 2>&1 | sed -n 's/^ *Location: \\([^ ]*\\)$$/\\1/p'); fi; printf '\\tnews\\t%s\\n' \"$$u\" >\"$$1\" ) >/dev/null 2>&1 </dev/null &"
+pub const LATEST: str = "https://github.com/TheoOliveira/blood-browser/releases/latest"
+
+/// The three numbers of `1.2.3`, or nothing.
+priv fn triple(text: str) -> Vec<u64> {
+    let all: Vec<u64> = []
+    for part in text.split(".") {
+        let n = std.num.parse_u64(part) catch { _ => return [] }
+        if "$n" != part { return [] }
+        all.push(n)
+    }
+    if all.len() == 3 { all } else { [] }
+}
+
+pub fn newer(a: str, b: str) -> bool {
+    let x = triple(a)
+    let y = triple(b)
+    if x.is_empty() || y.is_empty() { return false }
+    for i in 0..3 { if x[i] != y[i] { return x[i] > y[i] } }
+    false
+}
+
+/// The version whose page is at `url`, or nothing.
+pub fn version_at(url: str) -> str {
+    let mark = "$RELEASES/tag/v"
+    if !url.starts_with(mark) { return "" }
+    let v = url[mark.len()..url.len()].clone()
+    if triple(v).is_empty() { "" } else { v }
+}
+
+/// `now` is the time of day in seconds.
+pub fn App.look_for_news(mut a: App, now: u64) {
+    if !a.tell_news || a.looking || now < a.news_tried + NEWS_RETRY || (now < a.news_at + NEWS_LAST && a.news_at <= now) { return }
+    a.news_tried = now
+    a.looking = true
+    a.errands.push(.LookForNews)
+}
+
+/// The button in the settings: opens the page of the version that is out, or looks for one.
+pub fn App.want_news(mut a: App) {
+    if newer(a.newest, VERSION) {
+        a.act(.CloseSettings)
+        a.open("$RELEASES/tag/v${a.newest}")
+        return
+    }
+    a.news_asked = true
+    if a.looking { return }
+    a.looking = true
+    a.errands.push(.LookForNews)
+}
+
+/// What came: the address of the latest version's page, or nothing.
+pub fn App.news_came(mut a: App, url: str, now: u64) {
+    a.looking = false
+    let asked = std.mem.replace(mut a.news_asked, false)
+    let v = version_at(url)
+    if v.is_empty() { if asked { a.say("Não deu para procurar uma versão nova") }; return }
+    a.news_at = now
+    a.newest = v.clone()
+    a.unsaved = true
+    if newer(v, VERSION) { a.say("Saiu o Seiva $v. Ele está em Ajustes.") }
+    else if asked { a.say("Este é o Seiva mais novo") }
+}

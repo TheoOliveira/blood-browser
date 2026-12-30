@@ -50,7 +50,8 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
       AAC, VP9, AV1, H.264), saída de som, sincronia e MSE, sem o qual o YouTube não toca. É a maior obra da lista.
       O Seiva já toca MP4, WebM, HLS e MSE pelo FFmpeg do sistema, sem mudar o motor:
       [o que funciona e o que falta](apps/desktop/docs/video.md)
-- [ ] **Segurança.** Auditoria do TLS e das bibliotecas de imagem e fonte; atualização automática. Sem isso, não serve para banco
+- [ ] **Segurança.** Auditoria do TLS e das bibliotecas de imagem e fonte; instalar a versão nova sozinho. Sem isso, não serve para banco
+- [x] Aviso de versão nova, com um botão que abre a página dela
 - [x] No Linux, o motor isolado do resto do computador (Landlock e seccomp): não alcança chaves, senhas nem outros programas
 - [x] No Linux, os documentos da pasta pessoal também fora do alcance do motor: ele recebe só o arquivo que a pessoa abre ou envia
 - [ ] Isolar uma página da outra

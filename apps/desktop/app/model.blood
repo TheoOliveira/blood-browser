@@ -219,6 +219,7 @@ pub enum Errand {
     ImportMarks
     ImportPast
     FetchLists
+    LookForNews
     Vault { job: Vault }
     ChooseMarks
     /// A file for a page that waits for it.
@@ -321,6 +322,13 @@ pub struct App {
     /// When they came, and when they were last looked for, in seconds since 1970.
     lists_at: u64 = 0
     lists_tried: u64 = 0
+    /// Whether to look for newer versions of Seiva (see `news.blood`).
+    tell_news: bool = true
+    newest: str = ""
+    news_at: u64 = 0
+    news_tried: u64 = 0
+    looking: bool = false
+    news_asked: bool = false
     /// When a request last waited for an answer.
     judged_ns: u64 = 0
     renewing: bool = false
@@ -831,6 +839,7 @@ pub fn commands(l: Lang = .Pt) -> Vec<Command> {
         Command { act: .Keep, label: "Guardar a senha digitada nesta página" }
         Command { act: .Trust, label: "Liberar ou bloquear anúncios neste site" }
         Command { act: .Blocking, label: "Ligar ou desligar o bloqueio de anúncios" }
+        Command { act: .News, label: "Procurar versão nova" }
         Command { act: .FetchLists, label: "Atualizar as listas de bloqueio" }
         Command { act: .ClearHistory, label: "Limpar o histórico" }
         Command { act: .ClearCookies, label: "Limpar cookies e sair dos sites" }

@@ -67,7 +67,7 @@ pub fn App.run_shells(mut a: App, mut all: Vec<Running>, sh: ui.Window) needs { 
     let failed: Vec<(u64, str)> = []
     for k in 0..a.shells.len() {
         let (tab, run) = (a.shells[k].tab, a.shells[k].run)
-        let size = win_size(a.shells[k].pane.term.size())
+        let size = win_size(a.shells[k].pane.term.size(), a.shells[k].pane.term.pixel_size())
         let at = match (all.find_index { r => r.run == run }) {
             .Some(at) => at
             .None => {
@@ -123,6 +123,20 @@ pub fn App.read_shells(mut a: App, mut all: Vec<Running>, mut into: std.bytes.By
     news
 }
 
+/// Hands the pictures of the terminals on show to the graphics card, and takes back those of the others.
+/// True when something new is there to draw.
+pub fn App.show_images(mut a: App, mut sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let news = false
+    for k in 0..a.shells.len() {
+        if a.shows(a.shells[k].tab) {
+            if !a.shells[k].pane.has_pending_media_sync() { continue }
+            a.shells[k].pane.sync_gpu_media(mut sh)
+            if a.shells[k].pane.dirty { a.shells[k].pane.dirty = false; news = true }
+        } else if a.shells[k].pane.media_cache.len() > 0 { a.shells[k].pane.release_gpu_media(mut sh) }
+    }
+    news
+}
+
 /// Closes the terminal `tab`, or asks first when something other than its shell has the screen.
 pub fn App.end_terminal(mut a: App, all: Vec<Running>, tab: u64) needs { std.sys.Fs } {
     let .Some(k) = a.shell_of(tab) else { a.shut(tab); return }
@@ -173,7 +187,11 @@ priv fn end_shell(move r: Running, now: bool) needs { ui.WindowHost, std.os.Libc
     let _ = if now { (move p).kill_and_close() } else { (move p).close() }
 }
 
-priv fn win_size(g: vt.GridSize) -> pty.WinSize { pty.WinSize.new(std.num.min(g.rows, 1000).to_u16(), std.num.min(g.cols, 1000).to_u16()) }
+/// Programs that draw pictures ask how many pixels the screen has.
+priv fn win_size(g: vt.GridSize, px: Option<vt.PixelSize>) -> pty.WinSize {
+    let (w, h) = match px { .Some(p) => (std.num.min(p.width, 65_535).to_u16(), std.num.min(p.height, 65_535).to_u16()), .None => (0u16, 0u16) }
+    pty.WinSize { rows: std.num.min(g.rows, 1000).to_u16(), cols: std.num.min(g.cols, 1000).to_u16(), xpixel: w, ypixel: h }
+}
 
 priv fn start_shell(program: str, cwd: str, size: pty.WinSize) -> pty.Pty needs { Os, pty.PtySys } fails { std.sys.IoError } {
     let dir = if !cwd.is_empty() && (std.sys.Fs.exists(cwd) ?? false) { cwd.clone() } else { env("HOME") }

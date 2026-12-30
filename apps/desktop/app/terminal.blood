@@ -6,6 +6,11 @@
 /// these tabs exist, so nothing a page does reaches them.
 namespace seiva
 
+/// The most a terminal keeps on the graphics card: pictures, letters that programs draw, and their bytes.
+priv const IMAGES: u64 = 40
+priv const GLYPHS: u64 = 8
+priv const IMAGE_BYTES: u64 = 67_108_864
+
 /// The screen of one running shell.
 pub struct Shell {
     tab: u64
@@ -72,6 +77,8 @@ pub fn App.sync_shells(mut a: App) {
             let pane = ui.terminal.PaneState.with_scrollback(grid.rows, grid.cols, .Dark, SCROLLBACK, ui.terminal.HostPlatform.current())
             pane.set_custom_theme(ui.terminal.Theme { bg: ui.terminal.Srgb { r: 0x17, g: 0x17, b: 0x1b }, ..ui.terminal.Theme.dark() }, .Dark)
             pane.focused = false
+            // Four terminals on show leave the window's other pictures room: it holds 256 in all.
+            pane.media_cache = ui.terminal.MediaCache.with_budget(IMAGES, GLYPHS, IMAGE_BYTES, IMAGE_BYTES / 2)
             // A blinking cursor would draw the window twice a second for nothing.
             pane.cursor_blink_enabled = false
             let run = a.next
@@ -156,6 +163,13 @@ pub fn App.shell_wait(a: App, most: u64) -> u64 {
         wait = std.num.min(wait, if at <= a.now_ns { 1 } else { (at - a.now_ns) / 1_000_000 + 1 })
     }
     wait
+}
+
+/// Takes the pictures of terminal `k` off the screen's card: its tab is closing. The window frees them.
+pub fn App.drop_images(mut a: App, k: u64) {
+    let ops: Vec<ui.terminal.MediaGpuOp> = []
+    a.shells[k].pane.plan_release_media(mut ops)
+    for op in move ops { if op is .Release { image_id } { a.stale.push(image_id) } }
 }
 
 /// The shell of `tab` ended by itself, and its tab goes with it.

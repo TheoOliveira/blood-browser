@@ -87,7 +87,7 @@ SEIVA_DATA=$(mktemp -d) out/seiva exemplo.com
 ## Como as partes conversam
 
 - O motor roda como `blood-browser --remote-debugging-pipe`: comandos entram por um pipe, respostas voltam por um FIFO na pasta de dados. Nenhuma porta é aberta.
-- As páginas chegam como imagens JPEG (`Page.startScreencast`) e viram texturas. No Linux o motor manda só a parte que mudou (`changesOnly`, que o Chrome não tem) e a janela a põe por cima da anterior; páginas com vídeo e um motor sem essa opção mandam a imagem inteira.
+- As páginas chegam como imagens (`Page.startScreencast`) e viram texturas. No Linux são pixels sem compressão (`format: "raw"`): os pedaços pequenos vêm na mensagem, e os grandes em arquivos de `seiva-pages-<pid>`, uma pasta só nossa na memória (`XDG_RUNTIME_DIR` ou `/dev/shm`), apagados ao ler. Nos outros sistemas, ou com um motor antigo, são JPEG. No Linux o motor manda só a parte que mudou (`changesOnly`, que o Chrome não tem) e a janela a põe por cima da anterior; páginas com vídeo e um motor sem essa opção mandam a imagem inteira.
 - `model`, `view` e `engine` não fazem E/S: mensagens para o motor se juntam em `App.out`, pedidos ao sistema em `App.errands`, e `main` os executa. Por isso os testes rodam sem janela.
 - Um segundo `seiva` sobre os mesmos dados entrega seus links ao primeiro, pelo FIFO `links`, e sai.
 - O motor obedece às permissões, mas nunca pergunta. `permits.blood` põe em cada página um script que segura o pedido até a janela responder; o script não decide nada, quem decide é a regra dada ao motor (`Browser.setPermission`). Quadros de outros sites não podem pedir.

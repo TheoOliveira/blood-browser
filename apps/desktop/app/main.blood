@@ -36,7 +36,30 @@ priv fn engine_path() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
     if (std.sys.Fs.exists("$dir/blood-browser") ?? false) { "$dir/blood-browser" } else { "blood-browser" }
 }
 
-priv fn start_engine(data: str) -> Engine needs { Os, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+/// A folder in memory, for us alone, where the engine leaves the pictures of the pages. Empty where there is none.
+/// The folders of windows that ended without a goodbye go.
+priv fn pictures_dir() -> str needs { Os } {
+    if std.os.target_os() != 0 { return "" }
+    for base in [env("XDG_RUNTIME_DIR"), "/dev/shm"] {
+        if !base.starts_with("/") { continue }
+        for e in std.sys.Fs.list(base) catch { _ => continue } {
+            if !e.name.starts_with(PICTURES_DIR) || (std.sys.Fs.exists("/proc/${e.name[PICTURES_DIR.len()..e.name.len()]}") ?? true) { continue }
+            drop_pictures("$base/${e.name}")
+        }
+        let dir = "$base/$PICTURES_DIR${std.sys.Process.pid()}"
+        drop_pictures(dir)
+        // It fails when the folder exists: then it may be somebody else's.
+        std.sys.Fs.create_dir_mode(dir, 448) catch { _ => continue } // 0700
+        return dir
+    }
+    ""
+}
+
+priv const PICTURES_DIR: str = "seiva-pages-"
+
+priv fn drop_pictures(dir: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree(dir) catch { _ => () } }
+
+priv fn start_engine(data: str, pictures: str) -> Engine needs { Os, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
     let fifo = "$data/engine.${std.sys.Process.pid()}"
     let mk = std.sys.command("mkfifo")
     mk.args = ["-m", "600", fifo.clone()]
@@ -46,7 +69,7 @@ priv fn start_engine(data: str) -> Engine needs { Os, std.os.Libc } fails { std.
     errdefer { std.sys.close_raw(fd) }
     // The engine reads commands on descriptor 3 and answers on 4.
     let cmd = std.sys.command("/bin/sh")
-    cmd.args = ["-c", "exec 3<&0 4>\"$$1\" 0</dev/null; rm -f \"$$1\"; exec \"$$2\" --remote-debugging-pipe --no-startup-window --user-data-dir=\"$$3\"", "seiva", fifo, engine_path(), "$data/profile"]
+    cmd.args = ["-c", "exec 3<&0 4>\"$$1\" 0</dev/null; rm -f \"$$1\"; exec \"$$2\" --remote-debugging-pipe --no-startup-window --user-data-dir=\"$$3\" $${4:+\"--screencast-dir=$$4\"}", "seiva", fifo, engine_path(), "$data/profile", pictures.clone()]
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdout: .Null, stderr: .Inherit, ..std.sys.SpawnOptions.piped() })?
     Engine { child, fd }
 }
@@ -272,18 +295,34 @@ priv fn show_icons(mut a: App, mut sh: ui.Window) needs { ui.WindowHost } {
     a.icons.retain { c => !c.png.is_empty() }
 }
 
-priv fn show_frames(mut a: App, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool needs { ui.WindowHost } {
+/// The pixels of a picture, and its size.
+priv fn unpack(mut f: Frame, dir: str, mut pixels: Vec<u8>) -> Option<(u32, u32)> needs { std.sys.Fs } {
+    pixels.clear()
+    let .Some((w, h)) = f.raw else { return .Some(image.decode_jpeg_into(f.data, image.Caps.default(), image.JpegOptions {}, mut pixels) catch { _ => return .None }) }
+    if !f.file.is_empty() {
+        let path = "$dir/${std.mem.replace(mut f.file, "")}"
+        f.data = std.sys.Fs.read(path) catch { _ => [] }
+        std.sys.Fs.remove(path) catch { _ => () }
+    }
+    if f.data.len() != w.to_u64() * h.to_u64() * 4 { return .None }
+    pixels = std.mem.replace(mut f.data, [])
+    .Some((w, h))
+}
+
+priv fn show_frames(mut a: App, mut sh: ui.Window, mut pixels: Vec<u8>, dir: str) -> bool needs { ui.WindowHost, std.sys.Fs } {
     let any = false
     for f in move std.mem.replace(mut a.frames, []) {
-        let .Some(i) = a.at(f.tab) else { continue }
-        pixels.clear()
-        let (w, h) = image.decode_jpeg_into(f.jpeg, image.Caps.default(), image.JpegOptions {}, mut pixels) catch { _ => {
+        let .Some(i) = a.at(f.tab) else { a.throw_away(f); continue }
+        let .Some((w, h)) = unpack(mut f, dir, mut pixels) else {
             // Without this part the ones after it would go over an old picture.
             if f.whole is .Some(_) { a.tabs[i].casting = false; any = true }
             continue
-        } }
-        a.punch(f.tab, mut pixels, w, h)
-        a.tabs[i].paper = if a.has_videos(f.tab) { move f.jpeg } else { [] }
+        }
+        if a.has_videos(f.tab) {
+            if f.raw is .Some(_) { f.data = pixels.clone() }
+            a.tabs[i].paper = .Some(f.clone())
+            a.punch(f.tab, mut pixels, w, h)
+        } else { a.tabs[i].paper = .None }
         let old = match a.tabs[i].shot { .Some(s) => s.image, .None => ui.ImageId.none() }
         if f.whole is .Some((all_w, all_h)) && (all_w, all_h) != (w, h) {
             let fits = if a.tabs[i].shot is .Some(s) { (s.w, s.h) == (all_w, all_h) } else { false }
@@ -296,6 +335,7 @@ priv fn show_frames(mut a: App, mut sh: ui.Window, mut pixels: Vec<u8>) -> bool 
         a.tabs[i].shot = if id.is_none() { .None } else { .Some(Shot { image: id, w, h }) }
         any = true
     }
+    for name in move std.mem.replace(mut a.litter, []) { std.sys.Fs.remove("$dir/$name") catch { _ => () } }
     for s in move std.mem.replace(mut a.stale, []) { sh.release_image(s) }
     any
 }
@@ -333,7 +373,9 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
 
     let sh = ui.Window.open(a.window.w.to_f32(), a.window.h.to_f32(), "Seiva", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { min_w_pt: 560.0, min_h_pt: 380.0 })
     if !sh.is_open() { std.sys.Stdio.eprintln(a.tr("seiva: não consegui abrir uma janela (falta um driver Vulkan?)")); return 2 }
-    let engine = start_engine(data) catch {
+    let pictures = pictures_dir()
+    a.raw = !pictures.is_empty()
+    let engine = start_engine(data, pictures) catch {
         _ => { std.sys.Stdio.eprintln(a.tr("seiva: não consegui iniciar o motor ${engine_path()}")); sh.close(); return 1 }
     }
     a.hello()
@@ -377,7 +419,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
         if a.tick_shells() { dirty = true }
         if a.show_images(mut sh) { dirty = true }
         show_icons(mut a, mut sh)
-        if show_frames(mut a, mut sh, mut pixels) { dirty = true }
+        if show_frames(mut a, mut sh, mut pixels, pictures) { dirty = true }
         a.run_players(mut players, sh, data)
         let hungry = a.feed_players(mut players)
         if a.exchange(mut calls, sh) && any_silent(players) { hungry = true }
@@ -492,7 +534,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
                 .Paste => if sh.clipboard_read() is .Some(text) { a.page_text(text) }
                 .Restart => {
                     if std.mem.replace(mut watch, Option<ui.FdWake>.None) is .Some(old) { let w = old; w.close() }
-                    let again = start_engine(data) catch { _ => { watch = .None; continue } }
+                    let again = start_engine(data, pictures) catch { _ => { watch = .None; continue } }
                     std.mem.replace(mut engine, move again).stop()
                     heard.clear()
                     a.revived()
@@ -530,6 +572,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
     close_exchange(move calls)
     for k in move keepers { stop_keeper(move k) }
     end_shells(move shells)
+    if !pictures.is_empty() { drop_pictures(pictures) }
     if watch is .Some(w) { w.close() }
     if links_watch is .Some(w) { w.close() }
     std.sys.close_raw(links)

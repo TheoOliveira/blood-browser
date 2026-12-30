@@ -65,6 +65,11 @@ changed, and `changed` in `Page.screencastFrame` says where the box goes (`x`, `
 (`width`, `height`), in pixels. In a JPEG the box is made of whole 8 by 8 blocks, so that it covers what the format smears. A change of nearly everything, or of the size, sends a whole picture again. `everyNthFrame`
 has no effect with it.
 
+`format: "raw"` sends pixels without encoding them, four bytes each (RGBA, rows from the top). It needs
+`--screencast-dir=DIR`, which only the program that starts the browser can give, not `serve`. `raw` in the event holds the
+`width` and `height` of the box. Up to 32 KB the pixels are in `data`. Larger ones are in the file `raw.file` of that
+folder, and the client deletes it after reading. Keep the folder private, and in memory: `/dev/shm` on Linux.
+
 ## Files
 
 All in `pkg/app` unless a path is given.

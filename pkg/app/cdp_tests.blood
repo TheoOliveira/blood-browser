@@ -5,6 +5,9 @@ test "Chrome's command line is understood, and unknown flags are let through" {
     assert c.port == 0 && c.page.width == 640 && c.page.height == 480 && c.page.user_agent == "X/1" && c.page.insecure && c.first_page
     let p = cdp_config(["--remote-debugging-pipe", "--no-startup-window"], "")?
     assert p.pipe && !p.first_page
+    // Only the launcher names a folder for raw pictures.
+    assert cdp_config(["--remote-debugging-pipe", "--screencast-dir=/dev/shm/x"], "")?.page.pictures == "/dev/shm/x"
+    assert cdp_config(["serve", "--cdp", "--screencast-dir=/dev/shm/x"], "")?.page.pictures == ""
     assert cdp_config(["serve", "--cdp", "--port", "9333"], "")?.port == 9333
     assert cdp_config(["serve", "--cdp", "--page-memory-mb", "1024"], "")?.page.memory_limit == 1024 * 1_048_576
     assert (try cdp_config(["serve", "--cdp", "--page-memory-mb=767"], "")).is_err()

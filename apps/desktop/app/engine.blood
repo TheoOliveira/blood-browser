@@ -95,10 +95,12 @@ pub fn App.sync(mut a: App) {
                 }
                 // The picture around a video is cut anew when the video moves, which takes all of it.
                 let parts = a.patches && !a.has_videos(id)
-                if (!a.tabs[i].casting || a.tabs[i].parts != parts) && a.tabs[i].veil_ns == 0 {
+                if (!a.tabs[i].casting || a.tabs[i].parts != parts || a.tabs[i].raw != a.raw) && a.tabs[i].veil_ns == 0 {
                     a.tabs[i].casting = true
                     a.tabs[i].parts = parts
-                    a.tell(i, .Nothing, "Page.startScreencast", "{\"format\":\"jpeg\",\"quality\":92,\"maxFramesInFlight\":2,\"changesOnly\":$parts}")
+                    a.tabs[i].raw = a.raw
+                    let format = if a.raw { "raw" } else { "jpeg" }
+                    a.tell(i, .Cast, "Page.startScreencast", "{\"format\":\"$format\",\"quality\":92,\"maxFramesInFlight\":2,\"changesOnly\":$parts}")
                 }
             }
         }
@@ -269,6 +271,18 @@ pub fn App.message(mut a: App, m: [u8]) -> bool {
     method != "Fetch.requestPaused"
 }
 
+/// The name of a file the engine made, or none.
+priv fn plain_name(name: str) -> bool {
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !(b >= '0' && b <= '9' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b == '-') { return false }
+    }
+    true
+}
+
+/// The file of a picture that will not be shown can go.
+pub fn App.throw_away(mut a: App, f: Frame) { if !f.file.is_empty() { a.litter.push(f.file.clone()) } }
+
 priv fn App.frame(mut a: App, m: [u8]) {
     let from = FRAME.len()
     let end = std.bytes.find_byte(m, from, m.len, '"')
@@ -283,25 +297,38 @@ priv fn App.frame(mut a: App, m: [u8]) {
     let session = rest[s0 + mark.len() + 1..s1].clone()
     let .Some(i) = a.tabs.find_index { t => t.session == session } else { return }
     a.tell(i, .Nothing, "Page.screencastFrameAck", "{\"sessionId\":$count}")
-    if !a.tabs[i].casting { return }
-    let jpeg = std.enc.base64_decode_vec(m[from..end], .Standard) catch { _ => return }
     let tab = a.tabs[i].id
-    let next = Frame { tab, jpeg }
+    let next = Frame { tab, data: [] }
+    // ..."raw":{"width":24,"height":18,"file":"AB-7"}: pixels, here or in that file.
+    if (try rest.find("\"raw\":{")) is .Ok(at) {
+        let to = rest.find_from("}", at) catch { _ => return }
+        let v = std.json.Value.parse_bytes(std.bytes.of_str(rest[at + 6..to + 1])) catch { _ => return }
+        let (w, h) = (number(v, "width"), number(v, "height"))
+        next.file = field(v, "file")
+        // A page that took over its process must not have other files read and deleted.
+        if !plain_name(next.file) || w == 0 || h == 0 || std.num.max(w, h) > 65_535 { return }
+        next.raw = .Some((w.to_u32(), h.to_u32()))
+    }
+    if !a.tabs[i].casting { a.throw_away(next); return }
+    next.data = std.enc.base64_decode_vec(m[from..end], .Standard) catch { _ => return }
     // ..."changed":{"x":8,"y":40,"width":1280,"height":860}, comes first when there is one.
     if rest.starts_with("\",\"changed\":{") {
         let to = rest.find("}") catch { _ => return }
         let v = std.json.Value.parse_bytes(std.bytes.of_str(rest[12..to + 1])) catch { _ => return }
         let (x, y) = (number(v, "x"), number(v, "y"))
         let (w, h) = (number(v, "width"), number(v, "height"))
-        if std.num.max(std.num.max(x, y), std.num.max(w, h)) > 65_535 { return }
+        if std.num.max(std.num.max(x, y), std.num.max(w, h)) > 65_535 { a.throw_away(next); return }
         next.x = x.to_u32()
         next.y = y.to_u32()
         next.whole = .Some((w.to_u32(), h.to_u32()))
         // One sent before the page was asked for whole pictures: a whole one is on its way.
-        if !a.tabs[i].parts { return }
+        if !a.tabs[i].parts && next.raw != next.whole { a.throw_away(next); return }
     }
     // Each part goes over the ones before it. Only a whole picture makes those useless.
-    if next.whole is .None || !a.tabs[i].parts { a.frames.retain { f => f.tab != tab } }
+    if next.whole is .None || !a.tabs[i].parts || next.raw == next.whole {
+        for f in a.frames { if f.tab == tab && !f.file.is_empty() { a.litter.push(f.file.clone()) } }
+        a.frames.retain { f => f.tab != tab }
+    }
     a.frames.push(move next)
     a.find_frames(i)
 }
@@ -420,6 +447,8 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
         .Shown => if value(r) == "ok" { a.unveil(i) }
         .Title => { let t = value(r); if !t.is_empty() { a.tabs[i].title = t } }
         .Context => {}
+        // An engine from before raw pictures, or started without a folder for them.
+        .Cast => if failed && a.tabs[i].raw { a.raw = false }
         .Nothing | .Body { .. } => {}
     }
 }

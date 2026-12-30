@@ -3,9 +3,19 @@
 /// nor a poller is reused. Keep all authority outside the page loop.
 namespace app
 
-priv layer Replies.Wire: Replies needs { Sys, std.sys.Poll } {
+priv layer Replies.Wire: Replies needs { Sys, std.sys.Poll, std.sys.Fs } {
     fn send(bytes: [u8]) -> bool { write_full(bytes) }
     fn poll(mut line: Line, rest: std.sync.Channel<Vec<u8>>, mut wire: Vec<Vec<u8>>) { line_read(mut line, rest, mut wire) }
+    fn picture(line: Line, name: str, px: Vec<u8>) -> bool {
+        for b in octets(name) { if !(b >= '0' && b <= '9' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b == '-') { return false } }
+        if line.pictures.is_empty() || name.is_empty() { return false }
+        std.sys.Fs.write("${line.pictures}/$name", px) catch { _ => {
+            // What did fit would take the room of the next ones.
+            let _ = try std.sys.Fs.remove("${line.pictures}/$name")
+            return false
+        } }
+        true
+    }
     fn wait(mut line: Line, rest: std.sync.Channel<Vec<u8>>, io: net.Handle, until: u64, mut wire: Vec<Vec<u8>>) {
         line.events.clear()
         line.bell.arm()
@@ -29,6 +39,8 @@ priv linear struct Line {
     bell: net.Bell
     events: Vec<std.sys.PollEvent>
     buf: std.bytes.Bytes
+    /// The folder for raw pictures of a screencast.
+    pictures: str = ""
 }
 
 priv fn Line.open() -> Line needs { std.sys.Poll } fails { std.sys.IoError } {
@@ -225,7 +237,7 @@ priv fn Crew.close(move q: Crew) {
 /// Return the ticket only after the page, its popups, workers and heaps
 /// have been destroyed and both input threads have dropped their handles.
 priv fn serve_assignment(q: Crew, out: std.sync.Sink<Vec<u8>>, mut line: Line, mut seed: web.WindowSeed, mut direct: bool) -> u64
-    needs { std.sys.Env, std.sys.Poll, std.tasks.Tasks, Sys } {
+    needs { std.sys.Env, std.sys.Poll, std.sys.Fs, std.tasks.Tasks, Sys } {
     let head: [u8; 4] = [0; 4]
     if !read_full(mut head) { return 0 }
     let n = std.bytes.load_u32_le(head, 0).to_u64()
@@ -235,6 +247,7 @@ priv fn serve_assignment(q: Crew, out: std.sync.Sink<Vec<u8>>, mut line: Line, m
     let v = std.json.decode_value_bytes(first.view_range(5, n), 64) ?? return 0
     if !(j_str(v, "op") is "open" | "install") { return 0 }
     let config = std.json.decode<CdpPageConfig>(j_at(v, "config").encode()) ?? return 0
+    line.pictures = config.pictures.clone()
     let job = Job { native_depth: NATIVE_DEPTH, user_agent: config.user_agent.clone(), accept_language: config.language.clone(), proxy: config.proxy.clone(), insecure: config.insecure || config.browser_insecure
         allow_private: config.private_networks, allow_file: config.files }
     job.host_rules = config.host_rules.clone()

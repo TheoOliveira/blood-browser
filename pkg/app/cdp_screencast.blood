@@ -109,7 +109,10 @@ priv fn cast_one(mut c: Cdp, mut p: web.Page, i: u64, marks: u64) needs { std.ta
     if c.casts[i].changes {
         let spot = Spot { x: 0, y: 0, w, h }
         if c.casts[i].last_w == w && c.casts[i].last.len() == px.len() {
-            let .Some(s) = changed_spot(c.casts[i].last, px, w) else { return }
+            let .Some(near) = changed_spot(c.casts[i].last, px, w) else { return }
+            let s = near
+            // JPEG smears a pixel over the rest of its block, so all of the block is drawn over.
+            if c.casts[i].jpeg { s = whole_blocks(s, w, h) }
             // Two pictures cost more than one when nearly everything changed.
             if s.w.to_u64() * s.h.to_u64() * 4 < w.to_u64() * h.to_u64() * 3 { spot = s }
         }
@@ -167,6 +170,12 @@ priv fn changed_spot(a: [u8], b: [u8], w: u32) -> Option<Spot> {
         right = x
     }
     .Some(Spot { x: left.to_u32(), y: top.to_u32(), w: (right - left).to_u32(), h: (end - top).to_u32() })
+}
+
+/// Widened to the 8 by 8 blocks of a JPEG picture `w` by `h`.
+priv fn whole_blocks(s: Spot, w: u32, h: u32) -> Spot {
+    let (x, y) = (s.x / 8 * 8, s.y / 8 * 8)
+    Spot { x, y, w: std.num.min((s.x + s.w + 7) / 8 * 8, w) - x, h: std.num.min((s.y + s.h + 7) / 8 * 8, h) - y }
 }
 
 priv fn cut_out(px: [u8], w: u32, s: Spot) -> Vec<u8> {

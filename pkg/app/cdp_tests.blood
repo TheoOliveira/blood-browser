@@ -97,6 +97,8 @@ test "a screencast of changes finds the box that changed, and cuts it out" {
     assert spot == Spot { x: 1, y: 1, w: 3, h: 2 }
     let cut = cut_out(now, 5, spot)
     assert cut.len() == 3 * 2 * 4 && cut[2 * 4 + 2] == 8 && cut[3 * 4] == 9 && cut[0] == 7
+    assert whole_blocks(Spot { x: 9, y: 8, w: 8, h: 8 }, 100, 100) == Spot { x: 8, y: 8, w: 16, h: 8 }
+    assert whole_blocks(Spot { x: 3, y: 17, w: 6, h: 2 }, 13, 20) == Spot { x: 0, y: 16, w: 13, h: 4 }
     // The first and the last pixel make it the whole picture.
     now[0] = 0
     now[5 * 4 * 4 - 1] = 0

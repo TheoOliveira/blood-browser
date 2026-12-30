@@ -29,7 +29,7 @@ struct ruleset { uint64_t fs, net, scoped; };
 struct __attribute__((packed)) beneath { uint64_t access; int32_t fd; };
 struct to_port { uint64_t access, port; };
 
-// Each path ends in a line break. What is in it can be read and run; after a `-`, only read; after a `+`, read and written.
+// Each path ends in a line break. What is in it can be read and run; after a `+`, read and written.
 // Of the network, `port` is the one it may connect to, 0 for none, or ANY_PORT.
 #define ANY_PORT UINT32_MAX
 static int allow(char *paths, size_t len, uint32_t port) {
@@ -49,13 +49,12 @@ static int allow(char *paths, size_t len, uint32_t port) {
         char *end = memchr(paths + at, '\n', len - at);
         if (!end) break;
         *end = 0;
-        char mark = paths[at];
-        int writes = mark == '+';
-        int fd = open(paths + at + (writes || mark == '-'), O_PATH | O_CLOEXEC);
+        int writes = paths[at] == '+';
+        int fd = open(paths + at + writes, O_PATH | O_CLOEXEC);
         at = (size_t)(end - paths) + 1;
         if (fd < 0) continue; // Not every system has every one of them.
         struct stat st;
-        struct beneath b = { writes ? FS_READ_FILE | FS_WRITE_FILE | FS_TRUNCATE : mark == '-' ? FS_READ_FILE : FS_EXECUTE | FS_READ_FILE, fd };
+        struct beneath b = { writes ? FS_READ_FILE | FS_WRITE_FILE | FS_TRUNCATE : FS_EXECUTE | FS_READ_FILE, fd };
         int bad = fstat(fd, &st);
         if (!bad && S_ISDIR(st.st_mode)) b.access |= writes ? FS_READ_DIR | FS_CHANGE : FS_READ_DIR;
         b.access &= r.fs;

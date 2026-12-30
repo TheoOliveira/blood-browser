@@ -1886,11 +1886,55 @@ test "the language is the system's until the user chooses one" {
     assert b.lang() == .Pt
 }
 
-test "the engine is kept out of what is hidden in the home folder" {
-    let rooms = home_rooms("/home/ana", [".ssh", ".config", "snap", "Documentos", "Downloads", "dados", "Fotos de 2026"], "/home/ana/dados/seiva", "/home/ana/Downloads")
-    assert rooms == ["-/home/ana/Documentos", "-/home/ana/Fotos de 2026"]
-    let text = "/usr\n-/home/ana/Documentos\n+/home/ana/Downloads\n"
-    assert reaches(text, "/home/ana/Documentos/a.pdf") && reaches(text, "/home/ana/Downloads/b.zip")
-    assert !reaches(text, "/home/ana/.ssh/id_ed25519") && !reaches(text, "/home/ana/Documentos2/a.pdf")
-    assert !reaches(text, "/home/ana/Documentos/../.ssh/id_ed25519") && !reaches(text, "/")
+test "the engine reaches only the folders it was given" {
+    let text = "/usr\n+/home/ana/Downloads\n"
+    assert reaches(text, "/usr/share/a.ttf") && reaches(text, "/home/ana/Downloads/b.zip")
+    assert !reaches(text, "/home/ana/.ssh/id_ed25519") && !reaches(text, "/home/ana/Downloads2/a.pdf")
+    assert !reaches(text, "/home/ana/Downloads/../.ssh/id_ed25519") && !reaches(text, "/")
+}
+
+test "a page on disk brings what is beside it, and nothing hidden" {
+    let page = "/home/ana/site/index.html"
+    assert goes_with(page, page, "/home/ana") && goes_with(page, "/home/ana/site/css/a.css", "/home/ana")
+    assert !goes_with(page, "/home/ana/site/.git/config", "/home/ana") && !goes_with(page, "/home/ana/outro.html", "/home/ana")
+    assert !goes_with(page, "/home/ana/site/../.ssh/id", "/home/ana") && !goes_with(page, "/home/ana/site2/a.css", "/home/ana")
+    // Saved in the home folder itself, it does not open the rest of it.
+    assert goes_with("/home/ana/Bolo.html", "/home/ana/Bolo_files/a.css", "/home/ana")
+    assert !goes_with("/home/ana/Bolo.html", "/home/ana/Documentos/a.pdf", "/home/ana") && !goes_with("/x.html", "/etc/passwd", "/home/ana")
+    assert disk_path("file:///home/ana/a%20b.html?x#y") == "/home/ana/a b.html" && disk_path("file://outra/a") == "" && disk_path("https://a.test/") == ""
+}
+
+priv fn wants(a: App, frame: str, kind: str, by: str) -> bool {
+    let v = std.json.Value.parse("{\"requestId\":\"K\",\"frameId\":\"$frame\",\"resourceType\":\"$kind\",\"request\":{\"url\":\"file:///d/x.png\",\"headers\":{$by}}}") catch { _ => return false }
+    a.from_disk(0, v)
+}
+
+test "the window reads for a page only the files the user opened" {
+    let a = with_video()
+    let asks_for = "{\"method\":\"Fetch.requestPaused\",\"params\":{\"requestId\":\"J\",\"frameId\":\"T\",\"resourceType\":\"Document\",\"request\":{\"url\":\"file:///d/a.html\"}},\"sessionId\":\"S\"}"
+    hear(mut a, asks_for)
+    assert a.errands.is_empty() && said(mut a).contains("AccessDenied")
+    a.navigate("file:///d/a.html")
+    let out = said(mut a)
+    assert out.contains("file://*") && out.contains("Page.navigate")
+    hear(mut a, asks_for)
+    assert a.errands.len() == 1
+    // Its frames too, but not a site in one of them, whatever it sends for a referrer.
+    assert !wants(a, "T", "Image", "")
+    a.tabs[0].on_disk = true
+    a.frame_came(0, "F", "T")
+    a.frame_came(0, "G", "F")
+    assert wants(a, "T", "Image", "") && wants(a, "F", "Document", "") && !wants(a, "F", "Image", "") && !wants(a, "G", "Document", "")
+    hear(mut a, "{\"method\":\"Page.frameNavigated\",\"params\":{\"frame\":{\"id\":\"F\",\"parentId\":\"T\",\"url\":\"file:///d/b.html\"}},\"sessionId\":\"S\"}")
+    assert wants(a, "F", "Image", "") && wants(a, "G", "Document", "") && !wants(a, "F", "Image", "\"Referer\":\"https://b.test/\"")
+    hear(mut a, "{\"method\":\"Page.frameNavigated\",\"params\":{\"frame\":{\"id\":\"F\",\"parentId\":\"T\",\"url\":\"https://b.test/\"}},\"sessionId\":\"S\"}")
+    assert !wants(a, "F", "Image", "") && !wants(a, "F", "Document", "") && !wants(a, "G", "Document", "") && !wants(a, "Z", "Image", "")
+    // A link to a new tab, only as far as the page itself reaches.
+    a.tabs[0].url = "file:///d/a.html"
+    a.asked(0, "{\"k\":\"beside\",\"u\":\"file:///e/b.html\"}")
+    let had = a.tabs.len()
+    a.asked(0, "{\"k\":\"beside\",\"u\":\"file:///d/b.html\"}")
+    assert a.tabs.len() == had + 1 && a.may_open(had, "file:///d/b.html")
+    let b = App.load_from(a.save()) ?? App.new()
+    assert b.may_open(0, "file:///d/x.png") && !b.may_open(0, "file:///e/x.png")
 }

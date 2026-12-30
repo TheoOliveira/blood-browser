@@ -9,6 +9,8 @@ pub struct Inner {
     /// The context of its document, and whether that came from the disk.
     world: u64 = 0
     local: bool = false
+    /// The address of its document, once it has one.
+    url: str = ""
     /// The engine's number for its element in the page around it, once known.
     owner: u64 = 0
     /// Where its content is, in the page's own pixels from the corner of the viewport.

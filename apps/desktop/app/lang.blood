@@ -8,7 +8,7 @@ pub enum Lang { Pt, En, Es }
 pub const LANGS: [(str, str); 4] = [("", "Do sistema"), ("pt", "Português"), ("en", "English"), ("es", "Español")]
 
 /// In Portuguese, English and Spanish. `~` stands for what varies. In the translations `~1` is the first of them as it is, and `&1` is translated too.
-priv const WORDS: [(str, str, str); 268] = [
+priv const WORDS: [(str, str, str); 269] = [
     ("Do sistema", "System", "Del sistema")
     ("Nova aba", "New tab", "Nueva pestaña")
     ("Buscar ou digitar URL", "Search or enter address", "Buscar o escribir URL")
@@ -274,6 +274,7 @@ priv const WORDS: [(str, str, str); 268] = [
     ("seiva: não consegui abrir uma janela (falta um driver Vulkan?)", "seiva: could not open a window (is a Vulkan driver missing?)", "seiva: no pude abrir una ventana (¿falta un controlador Vulkan?)")
     ("seiva: não consegui iniciar o motor ~", "seiva: could not start the engine ~1", "seiva: no pude iniciar el motor ~1")
     ("seiva: este sistema não consegue isolar o motor (falta o Landlock no Linux?)", "seiva: this system cannot isolate the engine (is Landlock missing from Linux?)", "seiva: este sistema no puede aislar el motor (¿falta Landlock en Linux?)")
+    ("Não deu para ler o arquivo. Se ele existe, digite o endereço dele para abri-lo.", "Could not read the file. If it exists, type its address to open it.", "No se pudo leer el archivo. Si existe, escribe su dirección para abrirlo.")
     (" e ", " and ", " y ")
     ("~ e mais ~", "~1 and ~2 more", "~1 y ~2 más")
     ("~, com ~", "~1, with ~2", "~1, con ~2")

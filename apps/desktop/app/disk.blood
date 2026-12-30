@@ -1,0 +1,97 @@
+/// Pages on this computer. The engine cannot read them (see `cage.blood`): the window does it, and only
+/// what the user opened and what is beside it.
+namespace seiva
+
+/// In a page on disk, a link to another in a new tab. The engine would try to read it before the window knew of
+/// the tab. `window.open` is not covered, and gets an empty tab.
+pub const BESIDE: str = "(()=>{if(window!==top||location.protocol!=='file:')return;addEventListener('click',e=>{const l=e.isTrusted&&!e.defaultPrevented&&e.target.closest&&e.target.closest('a[href][target]');if(!l||l.protocol!=='file:'||/^_(self|top|parent)$$/i.test(l.target)||!l.target)return;const A=window[Symbol.for('seiva.ask')];if(!A)return;e.preventDefault();A.say({k:'beside',u:l.href})})})()"
+
+/// The path in a `file:` address, or nothing.
+pub fn disk_path(url: str) -> str {
+    if !url.starts_with("file://") { return "" }
+    let rest = url[7..url.len()].clone()
+    if rest.starts_with("localhost/") { rest = rest[9..rest.len()].clone() }
+    if !rest.starts_with("/") { return "" }
+    for mark in ["#", "?"] { rest = rest.split(mark)[0].clone() }
+    let path = ""
+    std.url.decode_segment(rest, mut path) catch { _ => return "" }
+    if path.contains("\0") { "" } else { path }
+}
+
+/// Whether opening `page` lets its tab have `path` too: what is in the same folder and under it, but for what
+/// is hidden. In the home folder and those above it, only what is named after the page, as in `Receita_files`.
+pub fn goes_with(page: str, path: str, home: str) -> bool {
+    if path == page { return true }
+    let cut = page.rfind("/") catch { _ => return false }
+    let dir = page[0..cut + 1].clone()
+    if !path.starts_with(dir) || path.ends_with("/") { return false }
+    let rest = path[dir.len()..path.len()].clone()
+    let parts = rest.split("/")
+    if (parts.any { x => x.is_empty() || x.starts_with(".") }) { return false }
+    if !"$home/".starts_with(dir) && dir != "/tmp/" { return true }
+    let name = page[dir.len()..page.len()].clone()
+    let stem = name[0..(name.rfind(".") catch { _ => name.len() })].clone()
+    !stem.is_empty() && parts[0].starts_with(stem)
+}
+
+/// The user sends tab `i` to `url`. Only that, and never what a page says, opens a file to it.
+pub fn App.grant(mut a: App, i: u64, url: str) {
+    let path = disk_path(url)
+    if path.is_empty() || a.tabs[i].opened.contains(path) { return }
+    a.tabs[i].opened.push(path)
+    if a.tabs[i].opened.len() > 20 { let _ = a.tabs[i].opened.remove(0) catch { std.NotFound {} => "" } }
+    if a.tabs[i].life is .Live { a.pull_marks(i) }
+}
+
+pub fn App.may_open(a: App, i: u64, url: str) -> bool {
+    let path = disk_path(url)
+    !path.is_empty() && a.tabs[i].opened.any { p => goes_with(p, path, a.home) }
+}
+
+/// The page of tab `from` opened `url` in tab `to`.
+pub fn App.pass_on(mut a: App, from: u64, to: u64, url: str) {
+    if a.may_open(from, url) { a.tabs[to].opened = a.tabs[from].opened.clone() }
+}
+
+/// The engine holds a request for a file. False when it is for something else.
+pub fn App.disk_paused(mut a: App, i: u64, session: str, p: std.json.Value) -> bool {
+    let url = match p.get_view("request") { .Some(r) => field(r, "url"), .None => "" }
+    if !url.starts_with("file:") { return false }
+    let request = field(p, "requestId")
+    if a.from_disk(i, p) && a.may_open(i, url) { a.errands.push(.ReadPage { session: session.clone(), request, path: disk_path(url), pages: a.tabs[i].opened.clone() }) }
+    else { a.refuse_file(session, request) }
+    true
+}
+
+/// Whether the request is of a document from the disk. A site must not read it, be it in a frame of a page that
+/// may, or in a tab that had one.
+pub fn App.from_disk(a: App, i: u64, p: std.json.Value) -> bool {
+    if p.get_view("request") is .Some(r) {
+        if r.get_view("headers") is .Some(h) {
+            let by = field(h, "Referer")
+            if !by.is_empty() && !by.starts_with("file:") { return false }
+        }
+    }
+    let frame = field(p, "frameId")
+    let document = field(p, "resourceType") == "Document"
+    if frame == a.tabs[i].target { return document || a.tabs[i].on_disk }
+    let .Some(k) = a.tabs[i].inners.find_index { x => x.frame == frame } else { return false }
+    let now = a.tabs[i].inners[k].url.clone()
+    if now.starts_with("file:") { return true }
+    // The first document of a frame is chosen by the one around it. One from the network may not pick another.
+    if !document || !(now.is_empty() || now == "about:blank") { return false }
+    let up = a.tabs[i].inners[k].parent.clone()
+    if up == a.tabs[i].target { return a.tabs[i].on_disk }
+    match (a.tabs[i].inners.find_index { x => x.frame == up }) { .Some(n) => a.tabs[i].inners[n].url.starts_with("file:"), .None => false }
+}
+
+pub fn App.refuse_file(mut a: App, session: str, request: str) {
+    a.ask(.Nothing, 0, session, "Fetch.failRequest", "{\"requestId\":${quoted(request)},\"errorReason\":\"AccessDenied\"}")
+}
+
+/// What was in the file, for the page that waits for it.
+pub fn App.give_file(mut a: App, session: str, request: str, path: str, bytes: [u8]) {
+    let kind = std.mime.from_path(path) ?? std.mime.sniff_with(bytes, std.mime.SniffOptions { scriptable: true })
+    let body = std.enc.base64_str(bytes, .Standard)
+    a.ask(.Nothing, 0, session, "Fetch.fulfillRequest", "{\"requestId\":${quoted(request)},\"responseCode\":200,\"responseHeaders\":[{\"name\":\"Content-Type\",\"value\":${quoted("$kind")}}],\"body\":\"$body\"}")
+}

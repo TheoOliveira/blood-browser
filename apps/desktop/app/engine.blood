@@ -118,17 +118,17 @@ priv fn App.reset(mut a: App, i: u64) {
     let t = std.mem.replace(mut a.tabs[i], Tab { id: 0, url: "" })
     if t.shot is .Some(s) { a.stale.push(s.image) }
     a.drop_videos(t.id)
-    let Tab { id, url, title, shelf, space, seen_ns, secret, folder, term, cwd, .. } = move t
+    let Tab { id, url, title, shelf, space, seen_ns, secret, folder, term, cwd, opened, .. } = move t
     if term { if a.shell_of(id) is .Some(k) { a.drop_images(k) } }
     if term { a.shells.retain { s => s.tab != id }; title = "" }
-    a.tabs[i] = Tab { id, url, title, shelf, space, seen_ns, secret, folder, term, cwd }
+    a.tabs[i] = Tab { id, url, title, shelf, space, seen_ns, secret, folder, term, cwd, opened }
 }
 
 /// Sends the focused tab to `url`.
 pub fn App.navigate(mut a: App, url: str) {
     let .Some(i) = a.current() else { a.open(url); return }
     // A terminal stays one: the page goes in a tab of its own.
-    if a.tabs[i].term { let _ = a.open_from(i, url, true); return }
+    if a.tabs[i].term { let _ = a.open_from(i, url, true); a.grant(a.tabs.len() - 1, url); return }
     let old = if a.tabs[i].error.is_empty() { a.tabs[i].url.clone() } else { a.tabs[i].beneath.clone() }
     a.tabs[i].before = if a.tabs[i].life is .Live && old != "about:blank" { old } else { "" }
     a.tabs[i].url = url.clone()
@@ -136,6 +136,7 @@ pub fn App.navigate(mut a: App, url: str) {
     a.tabs[i].error = ""
     a.tabs[i].beneath = ""
     a.unsaved = true
+    a.grant(i, url)
     a.load(i)
 }
 
@@ -384,6 +385,7 @@ priv fn App.answered(mut a: App, q: Ask, v: std.json.Value) {
             a.tell(i, .Nothing, "Network.enable", "{\"maxTotalBufferSize\":0,\"maxResourceBufferSize\":0}")
             a.watch_videos(i)
             a.shield(i)
+            if !a.tabs[i].opened.is_empty() { a.pull_marks(i) }
             // A blank page is nothing to look at.
             if !a.tabs[i].adopted && a.tabs[i].url != "about:blank" { a.tabs[i].veil_ns = std.u64.MAX }
             a.sync()
@@ -486,6 +488,7 @@ priv fn reason(code: str) -> str {
         "net::ERR_INTERNET_DISCONNECTED" => "Sem conexão com a internet."
         "net::ERR_CONNECTION_REFUSED" => "O site recusou a conexão."
         "net::ERR_CONNECTION_TIMED_OUT" | "net::ERR_TIMED_OUT" => "O site demorou demais para responder."
+        "net::ERR_ACCESS_DENIED" => "Não deu para ler o arquivo. Se ele existe, digite o endereço dele para abri-lo."
         _ => if code.starts_with("net::ERR_CERT") { "O certificado de segurança do site não é válido." } else if code.is_empty() { "O endereço não pôde ser aberto." } else { "O endereço não pôde ser aberto ($code)." }
     }
 }
@@ -584,7 +587,12 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
         "Page.loadEventFired" => a.settled(i)
         "Page.frameNavigated" => {
             let .Some(f) = p.get_view("frame") else { return }
-            if !field(f, "parentId").is_empty() { return }
+            if !field(f, "parentId").is_empty() {
+                let frame = field(f, "id")
+                if (a.tabs[i].inners.find_index { x => x.frame == frame }) is .Some(k) { a.tabs[i].inners[k].url = field(f, "url") }
+                return
+            }
+            a.tabs[i].on_disk = field(f, "url").starts_with("file:")
             let tab = a.tabs[i].id
             a.drop_videos(tab)
             a.tabs[i].inners.clear()
@@ -643,6 +651,8 @@ priv fn App.event(mut a: App, method: str, session: str, p: std.json.Value) {
 
 priv fn App.moved(mut a: App, i: u64, url: str) {
     if url.is_empty() || (url == "about:blank" && a.tabs[i].url != url) { return }
+    // The engine is not believed about a file it was not given: kept, the address could be opened later as the user's.
+    if url.starts_with("file:") && !a.tabs[i].adopted && !a.may_open(i, url) { return }
     if a.tabs[i].url != url {
         a.tabs[i].url = url.clone()
         a.tabs[i].title = ""

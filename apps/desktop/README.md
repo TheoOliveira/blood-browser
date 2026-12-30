@@ -20,7 +20,7 @@ Na primeira vez, `build.sh` baixa em `pkg/` os pacotes `ui`, `image`, `abi`, `pt
 O fluxo **Pacotes do Seiva** (`.github/workflows/seiva.yml`) compila tudo e faz os pacotes. Pelo botão Run workflow, na aba
 Actions, eles ficam na página da execução e nada é publicado.
 
-Para lançar uma versão, mude o número em `VERSION` no próprio PR. Quando ele chega à `main`, o fluxo cria a tag (`v0.2.0`) e
+Para lançar uma versão, mude o número em `VERSION` e em `app/news.blood` no próprio PR. Quando ele chega à `main`, o fluxo cria a tag (`v0.2.0`) e
 publica os pacotes em [Releases](https://github.com/TheoOliveira/blood-browser/releases). O último número sobe em correções; o do meio, em
 novidades.
 
@@ -79,6 +79,7 @@ SEIVA_DATA=$(mktemp -d) out/seiva exemplo.com
 | `frames.blood` | os `<iframe>` de uma página, e a página em tela cheia |
 | `voice.c` | o som dos vídeos, no compasso da imagem |
 | `cage.blood`, `cage.c` | o isolamento desses processos e do motor |
+| `news.blood` | o aviso de versão nova: uma consulta por dia ao GitHub, que se desliga em Ajustes |
 | `disk.blood` | as páginas do seu disco, que a janela lê para o motor |
 | `terminal.blood` | as abas de terminal: a tela de cada shell e o que se faz nela |
 | `shell.blood` | os shells por trás dos terminais |

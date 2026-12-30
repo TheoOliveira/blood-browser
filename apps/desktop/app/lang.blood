@@ -8,7 +8,7 @@ pub enum Lang { Pt, En, Es }
 pub const LANGS: [(str, str); 4] = [("", "Do sistema"), ("pt", "Português"), ("en", "English"), ("es", "Español")]
 
 /// In Portuguese, English and Spanish. `~` stands for what varies. In the translations `~1` is the first of them as it is, and `&1` is translated too.
-priv const WORDS: [(str, str, str); 269] = [
+priv const WORDS: [(str, str, str); 277] = [
     ("Do sistema", "System", "Del sistema")
     ("Nova aba", "New tab", "Nueva pestaña")
     ("Buscar ou digitar URL", "Search or enter address", "Buscar o escribir URL")
@@ -275,6 +275,14 @@ priv const WORDS: [(str, str, str); 269] = [
     ("seiva: não consegui iniciar o motor ~", "seiva: could not start the engine ~1", "seiva: no pude iniciar el motor ~1")
     ("seiva: este sistema não consegue isolar o motor (falta o Landlock no Linux?)", "seiva: this system cannot isolate the engine (is Landlock missing from Linux?)", "seiva: este sistema no puede aislar el motor (¿falta Landlock en Linux?)")
     ("Não deu para ler o arquivo. Se ele existe, digite o endereço dele para abri-lo.", "Could not read the file. If it exists, type its address to open it.", "No se pudo leer el archivo. Si existe, escribe su dirección para abrirlo.")
+    ("Versão ~", "Version ~1", "Versión ~1")
+    ("Procurar versão nova", "Look for a new version", "Buscar una versión nueva")
+    ("Procurando…", "Looking…", "Buscando…")
+    ("Baixar a ~", "Get ~1", "Descargar la ~1")
+    ("Avisar de versões novas", "Tell me of new versions", "Avisar de versiones nuevas")
+    ("Não deu para procurar uma versão nova", "Could not look for a new version", "No se pudo buscar una versión nueva")
+    ("Saiu o Seiva ~. Ele está em Ajustes.", "Seiva ~1 is out. Find it in Settings.", "Salió Seiva ~1. Está en Ajustes.")
+    ("Este é o Seiva mais novo", "This is the newest Seiva", "Este es el Seiva más nuevo")
     (" e ", " and ", " y ")
     ("~ e mais ~", "~1 and ~2 more", "~1 y ~2 más")
     ("~, com ~", "~1, with ~2", "~1, con ~2")

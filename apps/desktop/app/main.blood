@@ -171,6 +171,10 @@ priv fn read_links(mut a: App, fd: i32, data: str, rooms: str, mut scratch: buf<
             a.located(if parts.len() < 5 { .None } else { place_from(parts[2], parts[3], parts[4], a.now_ns) })
             continue
         }
+        if line.starts_with("\tnews\t") {
+            a.news_came(line[6..line.len()].clone(), today())
+            continue
+        }
         // The block lists are in their folder, or did not come.
         if line.starts_with("\tlists") {
             a.lists_came(if line == "\tlists\tok" { read_lists(data) } else { Lists {} }, today())
@@ -443,7 +447,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
     while open {
         a.now_ns = std.sys.Clock.now()
         if a.tick(a.now_ns) { dirty = true }
-        if links >= 0 { a.renew_lists(today()) }
+        if links >= 0 { a.renew_lists(today()); a.look_for_news(today()) }
         a.window.scale = sh.ui_scale()
         if hand.pending && a.now_ns >= hand.moved_ns + MOVE_GAP_NS { a.pointer_moved(mut hand, 0, true) }
         a.sync()
@@ -552,6 +556,7 @@ priv fn run() -> u8 needs { Os, std.sys.ProcSys, std.sys.Net, std.sys.Random, ui
                 .ImportMarks => import_marks(mut a)
                 .ImportPast => import_past(mut a)
                 .Vault { job } => a.ask_vault(mut keepers, move job, sh, data)
+                .LookForNews => if links < 0 || !launch(NEWS, "$data/links", LATEST) { a.news_came("", 0) }
                 .FetchLists => if links < 0 || !launch(LISTS, "$data/lists", "$data/links") { a.lists_came(Lists {}, 0) }
                 .ChooseMarks => if !launch(choose_script(false), "$data/links", "0\t0") { a.say("Instale o zenity ou o kdialog para escolher arquivos") }
                 .ChooseKeys => if !launch(choose_script(false), "$data/links", "0\t1") { a.say("Instale o zenity ou o kdialog para escolher arquivos") }

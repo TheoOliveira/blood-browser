@@ -54,7 +54,8 @@ O que mais separa o Seiva de um navegador comum, do maior para o menor:
 - [x] Aviso de versão nova, com um botão que abre a página dela
 - [x] No Linux, o motor isolado do resto do computador (Landlock e seccomp): não alcança chaves, senhas nem outros programas
 - [x] No Linux, os documentos da pasta pessoal também fora do alcance do motor: ele recebe só o arquivo que a pessoa abre ou envia
-- [ ] Isolar uma página da outra
+- [ ] Isolar uma página da outra. Hoje o motor entrega a cada processo de página os cookies e o armazenamento de todos os sites, então uma jaula por
+      processo protegeria pouco. Antes, cada processo precisa receber só o que é do seu site, com a rede em um processo à parte
 - [ ] **JavaScript mais rápido.** Hoje é interpretado: aplicativos pesados ficam lentos. Um JIT básico é o próximo degrau
 - [ ] **Compatibilidade.** Medir os sites mais usados no Brasil contra o Chrome e corrigir o que diverge
 - [x] **Seleção de texto.** O motor não a pinta; a janela o faz por cima, também em campos de formulário, com o

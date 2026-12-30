@@ -70,10 +70,10 @@ test -n "$SEIVA" || echo "não achei seiva-*/bin/seiva em $RAIZ"
 LAB=$RAIZ/lab PORTA=8765 SITE=http://127.0.0.1:8765
 export HOME=$LAB/casa SEIVA_DATA=$LAB/dados XDG_RUNTIME_DIR=$LAB/run LC_ALL=C.UTF-8 LANG=pt_BR.UTF-8 SHELL=/bin/bash
 unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS XDG_DATA_HOME XDG_CONFIG_HOME DISPLAY
-mkdir -p "$HOME/Downloads" "$SEIVA_DATA" "$LAB/site" "$LAB/fotos" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 test ! -e "$LAB/tela" || export DISPLAY=$(cat "$LAB/tela")
 
-montar() {    # as páginas de teste, que contam ao servidor o que receberam
+montar() {    # as pastas, e as páginas de teste, que contam ao servidor o que receberam
+    mkdir -p "$HOME/Downloads" "$SEIVA_DATA" "$LAB/site" "$LAB/fotos" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
     cat >"$LAB/site/index.html" <<'H'
 <!doctype html><meta charset="utf-8"><title>Lab Seiva</title>
 <style>body{margin:0;font:20px sans-serif;background:#fff}#alvo{display:block;width:300px;height:80px;margin:20px}
@@ -200,7 +200,7 @@ Estes só existem depois da versão 0.1.0. Se o número dela for `0.1.0`, marque
 | B02 | Emojis e escritas | em um terminal, `texto 'cat ~/letras'` depois de `echo '🌱 👍🏽 你好 مرحبا' >$HOME/letras`; foto | sem quadradinhos, e emojis em cores (precisa das fontes Noto Color Emoji e CJK) |
 | B03 | Sair com algo rodando | em um terminal, `texto 'sleep 500'; tecla Return; tecla alt+F4`; foto; clique em "Cancelar" | o Seiva pergunta antes, e o cancelar mantém tudo |
 
-**Quando algo falhar**, repita uma vez, do zero: `desligar`, `mv lab lab-1`, `ligar` e `abrir`. Diga no report em quantas tentativas
+**Quando algo falhar**, repita uma vez, do zero: `desligar`, `mv $LAB $LAB-1`, `ligar` e `abrir $SITE/`. Diga no report em quantas tentativas
 falhou. Se for só a digitação de um acento, tente com `xdotool type --delay 200`: o `xdotool` às vezes perde letras sozinho.
 
 ## 5. Sites de verdade

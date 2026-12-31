@@ -13,4 +13,4 @@ libsecret-tools), para guardar senhas.
 
 O Seiva é jovem, e o motor dele nunca passou por uma auditoria de segurança. Não o use para banco.
 
-https://github.com/TheoOliveira/blood-browser
+https://github.com/TheoOliveira/seiva

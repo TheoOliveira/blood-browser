@@ -121,7 +121,7 @@ Medido em Linux, com placa de vídeo emulada por software. A linha da página an
 <a id="plantar"></a>
 ## Plantar: como instalar
 
-Baixe o pacote do seu sistema em [Releases](https://github.com/TheoOliveira/blood-browser/releases). O motor já vai dentro:
+Baixe o pacote do seu sistema em [Releases](https://github.com/TheoOliveira/seiva/releases). O motor já vai dentro:
 
 | Sistema | Pacote | |
 | --- | --- | --- |
@@ -139,8 +139,8 @@ No Ubuntu 24.04, **x86-64**:
 sudo apt-get install clang-19 lld-19 git curl unzip libwayland-dev libxkbcommon-dev \
   libxcb1-dev libxcb-randr0-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libdbus-1-dev
 
-git clone https://github.com/TheoOliveira/blood-browser
-cd blood-browser
+git clone https://github.com/TheoOliveira/seiva
+cd seiva
 ./install.sh                  # o motor, em ~/.local/bin
 ./install.sh toolchain        # o compilador do Blood
 

@@ -1,6 +1,6 @@
 # Testar o Seiva com um agente
 
-O [Seiva](https://github.com/TheoOliveira/blood-browser) é um navegador jovem, e ajuda muito saber como ele se sai em
+O [Seiva](https://github.com/TheoOliveira/seiva) é um navegador jovem, e ajuda muito saber como ele se sai em
 outros computadores. Este arquivo é para o seu agente de código (Claude Code, Codex, Cursor ou outro que rode comandos no
 seu computador e veja imagens): ele testa o Seiva em uma tela invisível e escreve um report.
 
@@ -48,7 +48,7 @@ Baixe o pacote da última versão, em uma pasta nova:
 
 ```sh
 mkdir -p seiva-teste && cd seiva-teste
-repo=https://github.com/TheoOliveira/blood-browser/releases
+repo=https://github.com/TheoOliveira/seiva/releases
 versao=$(curl -fsSLo /dev/null -w '%{url_effective}' $repo/latest | sed 's|.*/v||')
 case $(uname -m) in x86_64) arq=x64 ;; aarch64) arq=arm64 ;; *) echo "sem pacote para $(uname -m)" ;; esac
 curl -fLO $repo/download/v$versao/seiva-$versao-linux-$arq.tar.gz -O $repo/download/v$versao/SHA256SUMS
@@ -207,7 +207,7 @@ falhou. Se for só a digitação de um acento, tente com `xdotool type --delay 2
 
 Visite cada um com `ir`, espere 8 segundos, tire a foto, role um pouco e tire outra. Nada de contas.
 
-`https://pt.wikipedia.org/wiki/Brasil` · `https://www.w3schools.com/html/html5_video.asp` · `https://github.com/TheoOliveira/blood-browser` ·
+`https://pt.wikipedia.org/wiki/Brasil` · `https://www.w3schools.com/html/html5_video.asp` · `https://github.com/TheoOliveira/seiva` ·
 `https://news.ycombinator.com` · `https://developer.mozilla.org/pt-BR/` · `https://www.gov.br` · `https://g1.globo.com` ·
 `https://www.youtube.com`
 
@@ -224,7 +224,7 @@ dados separados, e conta o que viu; você só anota. Em um terminal comum, sem o
 SEIVA_DATA=$(mktemp -d) /caminho/seiva-teste/seiva-*/bin/seiva
 ```
 
-No macOS, abra o `.dmg` de [Releases](https://github.com/TheoOliveira/blood-browser/releases) e libere em Ajustes do Sistema, Privacidade e Segurança.
+No macOS, abra o `.dmg` de [Releases](https://github.com/TheoOliveira/seiva/releases) e libere em Ajustes do Sistema, Privacidade e Segurança.
 
 | Nº | Teste |
 | --- | --- |
@@ -289,12 +289,12 @@ Antes de entregar:
 4. Rode `desligar`. Não apague nada: diga à pessoa que ela pode apagar a pasta `seiva-teste` quando quiser.
 5. Mostre a ela o resumo e onde estão o arquivo e as fotos.
 
-**Para enviar:** com o sim da pessoa, o report vira uma [issue nova](https://github.com/TheoOliveira/blood-browser/issues/new/choose), no modelo
+**Para enviar:** com o sim da pessoa, o report vira uma [issue nova](https://github.com/TheoOliveira/seiva/issues/new/choose), no modelo
 "Report de teste do Seiva". Ela cola o texto e arrasta as fotos, com a própria conta do GitHub. Se ela pedir que você envie, e o `gh` já
 estiver conectado, rode em um terminal comum, sem o `lab.sh`:
 
 ```sh
-gh issue create --repo TheoOliveira/blood-browser --title "teste: Seiva VERSÃO, SISTEMA" --body-file report-seiva.md
+gh issue create --repo TheoOliveira/seiva --title "teste: Seiva VERSÃO, SISTEMA" --body-file report-seiva.md
 ```
 
 O `gh` não leva as fotos: ela as arrasta depois, em um comentário. Quem não tem conta manda tudo a quem a convidou.

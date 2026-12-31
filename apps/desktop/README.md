@@ -21,7 +21,7 @@ O fluxo **Pacotes do Seiva** (`.github/workflows/seiva.yml`) compila tudo e faz 
 Actions, eles ficam na página da execução e nada é publicado.
 
 Para lançar uma versão, mude o número em `VERSION` e em `app/news.blood` no próprio PR. Quando ele chega à `main`, o fluxo cria a tag (`v0.2.0`) e
-publica os pacotes em [Releases](https://github.com/TheoOliveira/blood-browser/releases). O último número sobe em correções; o do meio, em
+publica os pacotes em [Releases](https://github.com/TheoOliveira/seiva/releases). O último número sobe em correções; o do meio, em
 novidades.
 
 Aqui, para Linux x86-64 (precisa de `squashfs-tools` e `binutils`, além do que está acima):

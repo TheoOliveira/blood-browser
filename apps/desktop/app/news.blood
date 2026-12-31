@@ -3,7 +3,7 @@ namespace seiva
 
 /// The same as in the file `VERSION`, which `build.sh` checks.
 pub const VERSION: str = "0.1.0"
-pub const RELEASES: str = "https://github.com/TheoOliveira/blood-browser/releases"
+pub const RELEASES: str = "https://github.com/TheoOliveira/seiva/releases"
 /// How long an answer lasts, and how long to wait after failing to get one.
 priv const NEWS_LAST: u64 = 86_400
 priv const NEWS_RETRY: u64 = 3600
@@ -11,7 +11,7 @@ priv const NEWS_RETRY: u64 = 3600
 /// Asks where the page `$2` of the latest version leads, and answers through the FIFO `$1`. Nothing about this
 /// computer goes along.
 pub const NEWS: str = "( if command -v curl >/dev/null 2>&1; then u=$$(curl -s --proto =https --max-time 20 -A Seiva -o /dev/null -w '%{redirect_url}' \"$$2\"); else u=$$(LC_ALL=C wget -S --spider --max-redirect=0 -U Seiva -T 20 -t 1 \"$$2\" 2>&1 | sed -n 's/^ *Location: \\([^ ]*\\)$$/\\1/p'); fi; printf '\\tnews\\t%s\\n' \"$$u\" >\"$$1\" ) >/dev/null 2>&1 </dev/null &"
-pub const LATEST: str = "https://github.com/TheoOliveira/blood-browser/releases/latest"
+pub const LATEST: str = "https://github.com/TheoOliveira/seiva/releases/latest"
 
 /// The three numbers of `1.2.3`, or nothing.
 priv fn triple(text: str) -> Vec<u64> {

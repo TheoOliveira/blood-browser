@@ -1966,3 +1966,134 @@ test "a newer version is told of once a day, and only a real one" {
     b.look_for_news(200 * day)
     assert b.errands.is_empty()
 }
+
+/// A page of `https://a.test`, on show, with `T` and `S` for names.
+fn settled_page() -> App {
+    let a = live()
+    arrive(mut a, "T", "S", "https://a.test/")
+    let _ = said(mut a)
+    a
+}
+
+fn arrive(mut a: App, target: str, session: str, url: str) {
+    let site = url[0..url.find_from("/", 8) ?? url.len()].clone()
+    hear(mut a, "{\"method\":\"Target.targetInfoChanged\",\"params\":{\"targetInfo\":{\"targetId\":\"$target\",\"type\":\"page\",\"url\":\"$url\",\"title\":\"\",\"site\":\"$site\"}}}")
+    hear(mut a, "{\"method\":\"Page.frameNavigated\",\"params\":{\"frame\":{\"id\":\"$target\",\"url\":\"$url\"}},\"sessionId\":\"$session\"}")
+    let k = a.asks.find_index { q => q.want is .History && q.session == session } ?? 999
+    let id = a.asks[k].id
+    hear(mut a, "{\"id\":$id,\"result\":{\"currentIndex\":1,\"entries\":[{\"id\":1,\"url\":\"about:blank\"},{\"id\":2,\"url\":\"$url\"}]},\"sessionId\":\"$session\"}")
+}
+
+/// The page `old` is led to another site by `target`.
+fn lead(mut a: App, old: str, target: str, session: str) {
+    hear(mut a, "{\"method\":\"Target.targetCreated\",\"params\":{\"targetInfo\":{\"targetId\":\"$target\",\"type\":\"page\",\"url\":\"about:blank\",\"site\":\"https://b.test\",\"replaces\":\"$old\"}}}")
+    answer_attach(mut a, session)
+}
+
+fn answer_attach(mut a: App, session: str) {
+    let k = a.asks.find_index { q => q.want is .Attach } ?? 999
+    let id = a.asks[k].id
+    hear(mut a, "{\"id\":$id,\"result\":{\"sessionId\":\"$session\"}}")
+}
+
+test "a page that leaves for another site stays until the next one shows" {
+    let a = settled_page()
+    lead(mut a, "T", "U", "V")
+    let s = said(mut a)
+    assert s.contains("Runtime.runIfWaitingForDebugger") && !s.contains("closeTarget") && !s.contains("Page.navigate\"")
+    assert a.tabs.len() == 1 && a.tabs[0].url == "https://a.test/" && a.tabs[0].veil_ns > 0
+    arrive(mut a, "U", "V", "https://b.test/x")
+    assert said(mut a).contains("\"targetId\":\"T\"") && a.tabs[0].behind.is_empty()
+    assert a.tabs[0].url == "https://b.test/x" && a.can_go(0, false) && !a.can_go(0, true)
+    // Back is another process again.
+    a.go(false)
+    assert said(mut a).contains("\"replaces\":\"U\"") && a.tabs[0].url == "https://a.test/"
+    let k = a.asks.find_index { q => q.want is .Create } ?? 999
+    let id = a.asks[k].id
+    hear(mut a, "{\"id\":$id,\"result\":{\"targetId\":\"W\"}}")
+    answer_attach(mut a, "X")
+    assert said(mut a).contains("Page.navigate\"")
+    arrive(mut a, "W", "X", "https://a.test/")
+    assert !a.can_go(0, false) && a.can_go(0, true) && a.tabs[0].newer == ["https://b.test/x"]
+    // Hearing the same list again changes nothing. Another page of this site ends the way forward.
+    list_of(mut a, ["https://a.test/"], 0)
+    assert a.can_go(0, true)
+    list_of(mut a, ["https://a.test/", "https://a.test/more"], 1)
+    assert a.tabs[0].newer.is_empty() && !a.can_go(0, true)
+}
+
+test "going back and forth inside a site keeps the way forward to another" {
+    let a = settled_page()
+    list_of(mut a, ["https://a.test/", "https://a.test/2"], 1)
+    a.tabs[0].newer = ["https://b.test/x"]
+    list_of(mut a, ["https://a.test/", "https://a.test/2"], 0)
+    list_of(mut a, ["https://a.test/", "https://a.test/2"], 1)
+    assert a.tabs[0].newer.len() == 1
+    list_of(mut a, ["https://a.test/", "https://a.test/2"], 0)
+    list_of(mut a, ["https://a.test/", "https://a.test/3"], 1)
+    assert a.tabs[0].newer.is_empty()
+}
+
+fn list_of(mut a: App, urls: Vec<str>, at: u64) {
+    a.tell(0, .History, "Page.getNavigationHistory", "{}")
+    let q = a.asks[a.asks.len() - 1].clone()
+    let all = "{\"id\":1,\"url\":\"about:blank\"}"
+    for k in 0..urls.len() { all = "$all,{\"id\":${k + 2},\"url\":\"${urls[k]}\"}" }
+    hear(mut a, "{\"id\":${q.id},\"result\":{\"currentIndex\":${at + 1},\"entries\":[$all]},\"sessionId\":\"${q.session}\"}")
+}
+
+test "an address of another site typed by the user takes a new page" {
+    let a = settled_page()
+    a.navigate("https://b.test/x")
+    let k = a.asks.find_index { q => q.want is .Navigate } ?? 999
+    let id = a.asks[k].id
+    hear(mut a, "{\"id\":$id,\"result\":{\"frameId\":\"T\",\"errorText\":\"net::ERR_ABORTED\",\"otherSite\":true},\"sessionId\":\"S\"}")
+    assert said(mut a).contains("\"replaces\":\"T\"") && a.tabs[0].behind.len() == 1
+    let c = a.asks.find_index { q => q.want is .Create } ?? 999
+    let made = a.asks[c].id
+    hear(mut a, "{\"id\":$made,\"result\":{\"targetId\":\"U\"}}")
+    answer_attach(mut a, "V")
+    assert said(mut a).contains("Page.navigate\",\"params\":{\"url\":\"https://b.test/x\"}")
+    // It fails, and back shows the page that never went away.
+    let n = a.asks.find_index { q => q.want is .Navigate } ?? 999
+    let nid = a.asks[n].id
+    hear(mut a, "{\"id\":$nid,\"result\":{\"errorText\":\"net::ERR_CONNECTION_REFUSED\"},\"sessionId\":\"V\"}")
+    assert !a.tabs[0].error.is_empty() && a.tabs[0].beneath == "https://a.test/"
+    a.go(false)
+    assert a.tabs[0].target == "T" && a.tabs[0].url == "https://a.test/" && a.tabs[0].error.is_empty()
+}
+
+test "a file from another site leaves the page where it was" {
+    let a = settled_page()
+    lead(mut a, "T", "U", "V")
+    hear(mut a, "{\"method\":\"Network.requestWillBeSent\",\"params\":{\"requestId\":\"R\",\"frameId\":\"U\",\"type\":\"Document\",\"request\":{\"url\":\"https://b.test/a.zip\"}},\"sessionId\":\"V\"}")
+    hear(mut a, "{\"method\":\"Browser.downloadWillBegin\",\"params\":{\"frameId\":\"U\",\"guid\":\"G\",\"suggestedFilename\":\"a.zip\"}}")
+    hear(mut a, "{\"method\":\"Network.loadingFailed\",\"params\":{\"requestId\":\"R\",\"type\":\"Document\",\"errorText\":\"net::ERR_ABORTED\"},\"sessionId\":\"V\"}")
+    assert a.tabs[0].target == "T" && a.tabs[0].url == "https://a.test/"
+    let k = a.asks.find_index { q => q.want is .Carried } ?? 999
+    let id = a.asks[k].id
+    hear(mut a, "{\"id\":$id,\"result\":{},\"sessionId\":\"V\"}")
+    assert !said(mut a).contains("closeTarget")
+    hear(mut a, "{\"method\":\"Browser.downloadProgress\",\"params\":{\"guid\":\"G\",\"state\":\"completed\",\"receivedBytes\":4,\"totalBytes\":4}}")
+    assert said(mut a).contains("Target.closeTarget\",\"params\":{\"targetId\":\"U\"") && a.carriers.is_empty()
+}
+
+test "a page speaks for itself only" {
+    let a = settled_page()
+    // Not of another site than the one the engine gave it.
+    hear(mut a, "{\"method\":\"Page.navigatedWithinDocument\",\"params\":{\"frameId\":\"T\",\"url\":\"https://bank.test/\"},\"sessionId\":\"S\"}")
+    assert a.tabs[0].url == "https://a.test/"
+    // Not as the browser.
+    hear(mut a, "{\"method\":\"Target.targetCreated\",\"params\":{\"targetInfo\":{\"targetId\":\"Z\",\"type\":\"page\",\"url\":\"https://bank.test/\",\"openerId\":\"T\"}},\"sessionId\":\"S\"}")
+    assert a.tabs.len() == 1
+    // Not in answer to what another was asked.
+    a.tell(0, .Title, "Runtime.evaluate", "{}")
+    let id = a.asks[a.asks.len() - 1].id
+    hear(mut a, "{\"id\":$id,\"result\":{\"result\":{\"type\":\"string\",\"value\":\"Bank\"}},\"sessionId\":\"other\"}")
+    assert a.tabs[0].title != "Bank"
+    hear(mut a, "{\"method\":\"Page.frameNavigated\",\"params\":{\"frame\":{\"id\":\"T\",\"url\":\"https://bank.test/\"}},\"sessionId\":\"S\"}")
+    assert a.tabs[0].url == "https://a.test/" && !a.tabs[0].error.is_empty()
+    assert of_site("https://a.test", "https://www.a.test/x") && !of_site("https://a.test", "http://a.test/") && !of_site("https://a.test", "https://nota.test/")
+    assert sender(std.bytes.of_str("{\"params\":{\"x\":\",\\\"sessionId\\\":\\\"B\\\"}\"},\"sessionId\":\"A\"}")) == "A"
+    assert sender(std.bytes.of_str("{\"params\":{\"sessionId\":\"A\"}}")) == ""
+}

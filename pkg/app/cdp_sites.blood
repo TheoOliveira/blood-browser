@@ -1,0 +1,239 @@
+/// `--isolate-sites`: a page process serves one site and holds the cookies and storage of that site only, so a page
+/// that takes its process over finds nothing of the others. The front process decides. It keeps every cookie, gives
+/// each process those of its site, and believes it about no others.
+///
+/// A process gets its site from the first address its client sends it to, and keeps it. To show another site, a new
+/// target takes the place of the old one, with a process of its own:
+///
+/// - The client asked (`Page.navigate`): the answer has `"otherSite":true`. The client makes the new target, naming
+///   the old one in `replaces` of `Target.createTarget`.
+/// - The page asked (a link, a form, a script) or a server redirected: the front process makes it. Its
+///   `Target.targetCreated` has `replaces`. It waits for `Runtime.runIfWaitingForDebugger`, and the client closes
+///   the old one once the new one has something to show.
+///
+/// Frames of other sites stay in the page's process. What they store lasts as long as it does, and no other page
+/// sees it. So does a popup with a live opener, because the two may call each other. Its `targetInfo` has
+/// `"guest":true`, and nobody vouches for the address it gives.
+namespace app
+
+/// The site a process is for: `https://example.com`. "-" for files and other addresses that have no cookies.
+priv fn process_site(url: str) -> str {
+    let site = net.cookie_site(url)
+    if site == "" { "-" } else { site }
+}
+
+/// Whether a process for `site` may hold the cookie: it's of that site, or was partitioned under it.
+priv fn cookie_in_site(c: net.Cookie, site: str) -> bool {
+    if c.partition != "" { return c.partition == site }
+    let u = std.url.parse(site) ?? return false
+    net.site_of(c.domain) == u.host && (!c.secure || net.is_trustworthy(u))
+}
+
+/// Whether processes of two sites have cookies in common: `http` and `https` of one name do.
+priv fn sites_meet(a: str, b: str) -> bool {
+    let x = std.url.parse(a) ?? return false
+    let y = std.url.parse(b) ?? return false
+    x.host != "" && x.host == y.host
+}
+
+priv fn site_at(f: Front, t: u64) -> str { f.targets[host_of(f, t)].site.clone() }
+
+/// Whether target `t` may have, or speak for, what `origin` stores.
+priv fn owns_origin(f: Front, t: u64, origin: str) -> bool {
+    !f.cfg.page.isolate || net.cookie_site(origin) != "" && net.cookie_site(origin) == site_at(f, t)
+}
+
+/// The cookies for the process of target `t`, as JSON.
+priv fn cookies_for(f: Front, ctx: u64, t: u64) -> str {
+    if !f.cfg.page.isolate { return f.contexts[ctx].cookies.clone() }
+    let site = site_at(f, t)
+    if site is "" | "-" { return "[]" }
+    let all = jar_of(f, ctx)
+    all.retain { c => cookie_in_site(c, site) }
+    cookies_json(all)
+}
+
+/// All cookies after a process for `site` said that its own are now `told`.
+priv fn merge_cookies(move all: Vec<net.Cookie>, move told: Vec<net.Cookie>, site: str) -> Vec<net.Cookie> {
+    all.retain { c => !cookie_in_site(c, site) }
+    told.retain { c => cookie_in_site(c, site) }
+    // It isn't shown the secure cookies of its name when it came over plain HTTP, and must not put others in their way.
+    told.retain { c => !all.any({ x => x.secure && x.partition == "" && x.name == c.name && (x.domain == c.domain || x.domain.ends_with(".${c.domain}") || c.domain.ends_with(".${x.domain}")) }) }
+    for c in told { all.push(c.clone()) }
+    all
+}
+
+priv fn take_cookies(mut f: Front, ctx: u64, t: u64, list: std.json.Value) {
+    if !f.cfg.page.isolate { f.contexts[ctx].cookies = list.encode(); return }
+    let site = site_at(f, t)
+    if site is "" | "-" { return }
+    let all = jar_of(f, ctx)
+    f.contexts[ctx].cookies = cookies_json(merge_cookies(move all, cookies_of(list), site))
+}
+
+/// What the process of target `t` may know of `localStorage`: `[[origin,items],...]`.
+priv fn stores_for(f: Front, ctx: u64, t: u64) -> str {
+    let stores: Vec<str> = []
+    f.contexts[ctx].storage.for_each { origin, items => if owns_origin(f, t, origin) { stores.push("[${q(origin)},$items]") } }
+    "[${std.text.join(stores, ",")}]"
+}
+
+/// The same of the `sessionStorage` that the tab brought from the processes it had before.
+priv fn session_for(f: Front, t: u64) -> str {
+    let stores: Vec<str> = []
+    f.targets[t].kept.for_each { origin, items => if owns_origin(f, t, origin) { stores.push("[${q(origin)},$items]") } }
+    "[${std.text.join(stores, ",")}]"
+}
+
+/// Give the blank process of target `t` its site, before it goes to `url`.
+priv fn bind_site(mut f: Front, at: u64, url: str) needs { std.sys.Poll, Sys } {
+    let t = host_of(f, at)
+    if !f.cfg.page.isolate || f.targets[t].site != "" { return }
+    let ctx = find_context(f, f.targets[t].ctx) ?? return
+    // An address without a scheme goes nowhere.
+    if (try std.url.parse(url)).is_err() { return }
+    f.targets[t].site = process_site(url)
+    control(mut f, t, "{\"op\":\"site\",\"site\":${q(f.targets[t].site)},\"cookies\":${cookies_for(f, ctx, t)},\"storage\":${stores_for(f, ctx, t)},\"session\":${session_for(f, t)}}")
+    send_databases(mut f, ctx, t)
+}
+
+/// The `sessionStorage` of a page that is about to be replaced.
+priv fn keep_session(mut f: Front, t: u64, v: std.json.Value) {
+    let items = j_at(v, "items")
+    for i in 0..std.num.min(items.len(), 64) {
+        let .Some(s) = items.at_view(i) else { continue }
+        if s.at_view(0) is .Some(o) && s.at_view(1) is .Some(all) {
+            let origin = o.as_str() ?? continue
+            if f.cfg.page.isolate && all.is_object() && owns_origin(f, t, origin) { f.targets[t].kept.insert(base.own(origin), all.to_owned().encode()) }
+        }
+    }
+}
+
+/// The page in target `t` goes to another site: start the target that takes its place.
+priv fn leave_site(mut f: Front, t: u64, v: std.json.Value) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+    let url = j_str(v, "url")
+    let site = net.cookie_site(url)
+    if !f.cfg.page.isolate || site == "" || site == site_at(f, t) { return }
+    // One at a time: a script could ask for thousands. The first wins, until the client gives it up.
+    let id = f.targets[t].id.clone()
+    if f.targets.any({ x => x.live && x.replaces == id }) { return }
+    let ctx = f.targets[t].ctx.clone()
+    let first = std.json.object()
+    for k in ["referrer", "policy", "method", "headers", "body", "hops"] { first.push(k, j_at(v, k)) }
+    let _ = start_target(mut f, ctx, url, "", AddonStart {}, "", false, .Some(Arrival { from: t, first: std.json.ObjectBuilder.finish(move first).encode() }))
+}
+
+/// How a target takes the place of target `from`, and the request it begins with, as JSON.
+priv struct Arrival { from: u64, first: str }
+
+/// Whether the message of a page process is one, and of its own session. Clients tell by the session which page
+/// speaks, and by its absence that the browser does.
+priv fn honest(body: [u8], sid: str) -> bool {
+    if sid == "" { return true }
+    let end = std.bytes.of_str(",\"sessionId\":\"$sid\"}")
+    body.len() > end.len() && std.bytes.starts_with(body[body.len() - end.len()..], end) && std.bytes.find_byte(body, 0, body.len(), 0) == body.len()
+}
+
+/// Whether the process of target `t` may show `url`. One that names another site isn't itself any more.
+priv fn may_show(f: Front, t: u64, url: str) -> bool {
+    let site = net.cookie_site(url)
+    !f.cfg.page.isolate || site == "" || site == site_at(f, t) || f.targets[t].host.is_some()
+}
+
+// -- In the page process ---------------------------------------------------------------------------
+
+/// Whether going to `url` takes another process.
+priv fn leaves_site(c: Cdp, p: web.Page, url: str) -> bool {
+    if !c.config.isolate || !(url.starts_with("http:") || url.starts_with("https:") || url.starts_with("file:")) || process_site(url) == c.site { return false }
+    // A popup and its opener stay together. It gets no cookies of its site.
+    !p.host.answers_opener(c.window)
+}
+
+priv fn stores_json(all: Vec<(str, Vec<(str, str)>)>) -> str {
+    let out: Vec<str> = []
+    for s in all {
+        let items: Vec<str> = []
+        for kv in s.1 { items.push("${q(kv.0)}:${q(kv.1)}") }
+        out.push("[${q(s.0)},{${std.text.join(items, ",")}}]")
+    }
+    "[${std.text.join(out, ",")}]"
+}
+
+/// Tell the front process what the next one has to know of this one.
+priv fn pack(mut c: Cdp, mut p: web.Page) {
+    share_page_storage(mut c, mut p)
+    publish_storage(mut c, mut p)
+    publish_databases(mut c, mut p)
+    let mine: Vec<(str, Vec<(str, str)>)> = []
+    for o in p.host.session_origins() { if process_site(o) == c.site { mine.push((o.clone(), p.host.storage_items(o, true))) } }
+    c.tell_front("{\"op\":\"session\",\"items\":${stores_json(mine)}}")
+}
+
+/// Have another process make this request for the window.
+priv fn hand_over(mut c: Cdp, mut p: web.Page, req: net.Request, referrer: str, hops: u32) {
+    pack(mut c, mut p)
+    let headers: Vec<str> = []
+    for h in req.headers { headers.push("[${q(h.name)},${q(h.value)}]") }
+    let body = std.enc.base64_str(req.body, .Standard)
+    c.tell_front("{\"op\":\"leave\",\"url\":${q(req.url)},\"referrer\":${q(referrer)},\"policy\":${q(req.referer_policy)},\"method\":${q(req.method)},\"headers\":[${std.text.join(headers, ",")}],\"body\":\"$body\",\"hops\":$hops}")
+}
+
+/// The request that `hand_over` described in the process before.
+priv fn handed_request(v: std.json.Value, url: str) -> net.Request {
+    let req = net.Request { url: base.own(url), method: j_str(v, "method"), referer_policy: j_str(v, "policy") }
+    if req.method == "" { req.method = "GET" }
+    let headers = j_at(v, "headers")
+    for i in 0..headers.len() {
+        if headers.at_view(i) is .Some(h) && h.at_view(0) is .Some(name) && h.at_view(1) is .Some(value) {
+            req.headers.push(net.Header { name: name.as_str() ?? "", value: value.as_str() ?? "" })
+        }
+    }
+    req.body = std.enc.base64_decode_vec(j_str(v, "body"), .Standard) ?? []
+    req
+}
+
+/// Set out for the address the target was opened with.
+priv fn set_out(mut c: Cdp, mut p: web.Page, url: str) {
+    let first = std.mem.replace(mut c.first, .Null)
+    if first.is_null() { let _ = try navigate(mut c, mut p, 0, url, "", 0, 0); return }
+    c.form = .Some(handed_request(first, url))
+    let _ = try navigate(mut c, mut p, 0, url, j_str(first, "referrer"), 0, 0)
+    c.form = .None
+    if c.nav is .Some(n) {
+        let after = n.clone()
+        after.hops = j_num(first, "hops", 0.0).to_u32()
+        c.nav = .Some(after)
+    }
+}
+
+/// Take what the front process says is this process's.
+priv fn take_site(mut c: Cdp, mut p: web.Page, v: std.json.Value) {
+    c.site = j_str(v, "site")
+    let cookies = cookies_of(j_at(v, "cookies"))
+    if !cookies.is_empty() { p.host.io.send(.LoadCookies(move cookies)) }
+    let stores = j_at(v, "storage")
+    for i in 0..stores.len() {
+        if stores.at_view(i) is .Some(s) && s.at_view(0) is .Some(o) && s.at_view(1) is .Some(items) { load_storage(mut p, o.as_str() ?? "", items) }
+    }
+    keep_tab_storage(mut p, j_at(v, "session"))
+}
+
+/// The `sessionStorage` this tab had in the processes before.
+priv fn keep_tab_storage(mut p: web.Page, stores: std.json.Value) {
+    for i in 0..stores.len() {
+        if stores.at_view(i) is .Some(s) && s.at_view(0) is .Some(o) && s.at_view(1) is .Some(items) {
+            let all: Vec<(str, str)> = []
+            for k in j_keys(items) { all.push((k.clone(), j_str(items, k))) }
+            p.host.set_session_storage(o.as_str() ?? "", all)
+        }
+    }
+}
+
+/// Exchange the cookies of this process's site for the front process's. Those of frames and popups are only here.
+priv fn renew_cookies(mut c: Cdp, mut p: web.Page, v: std.json.Value) {
+    let list = cookies_of(j_at(v, "list"))
+    if c.config.isolate && !j_bool(v, "all", false) {
+        for x in p.all_cookies() { if !cookie_in_site(x, c.site) { list.push(x.clone()) } }
+    }
+    p.load_cookies(move list)
+}

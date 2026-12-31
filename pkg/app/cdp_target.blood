@@ -23,8 +23,9 @@ priv fn target_info(f: Front, t: u32, kind: SessKind) -> str {
     let tab = kind is .Tab
     let data = if tab { tab_data(f,t) } else { "" }
     let address = if tab && x.addon != "" { "" } else { x.url.clone() }
+    let place = if !f.cfg.page.isolate { "" } else { ",\"site\":${q(site_at(f, t.to_u64()))}${if x.replaces == "" { "" } else { ",\"replaces\":\"${x.replaces}\"" }}${if x.host.is_some() { ",\"guest\":true" } else { "" }}" }
     let opener = if x.opener == "" || tab { "" } else { ",\"openerId\":\"${x.opener}\"" }
-    "{\"targetId\":\"${if tab { x.tab } else { x.id }}\",\"type\":\"${if tab { "tab" } else if x.inspected != "" { "other" } else if x.background { "service_worker" } else { "page" }}\",\"title\":${q(x.title)},\"url\":${q(address)},\"attached\":${attached(f, t, kind)}$data$opener,\"canAccessOpener\":false,\"browserContextId\":\"${x.ctx}\"}"
+    "{\"targetId\":\"${if tab { x.tab } else { x.id }}\",\"type\":\"${if tab { "tab" } else if x.inspected != "" { "other" } else if x.background { "service_worker" } else { "page" }}\",\"title\":${q(x.title)},\"url\":${q(address)},\"attached\":${attached(f, t, kind)}$data$opener,\"canAccessOpener\":false,\"browserContextId\":\"${x.ctx}\"$place}"
 }
 
 priv fn browser_info(f: Front) -> str { "{\"targetId\":\"${f.browser_id}\",\"type\":\"browser\",\"title\":\"\",\"url\":\"\",\"attached\":true,\"canAccessOpener\":false}" }
@@ -34,7 +35,7 @@ priv fn open_target(mut f: Front, ctx: str, url: str, opener: str) -> Option<u32
     start_target(mut f,ctx,url,opener,AddonStart {})
 }
 
-priv fn start_target(mut f:Front, ctx:str, url:str, opener:str, addon:AddonStart, inspected:str = "", standalone:bool = false) -> Option<u32> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+priv fn start_target(mut f:Front, ctx:str, url:str, opener:str, addon:AddonStart, inspected:str = "", standalone:bool = false, arrival:Option<Arrival> = .None, before:Option<u32> = .None) -> Option<u32> needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
     let c = find_context(f, ctx) ?? return .None
     if f.cfg.tool_policy.enabled {
         let tabs:u64 = 0
@@ -55,6 +56,9 @@ priv fn start_target(mut f:Front, ctx:str, url:str, opener:str, addon:AddonStart
         id: id.clone(), tab: hex_id(), ctx: f.contexts[c].id.clone(), opener: base.own(opener), url: if url is "" | "about:blank" { "about:blank" } else { "" }
         rx: std.bytes.Bytes.new(), tx: std.bytes.Bytes.new()
     }
+    if f.cfg.page.isolate && url != "" && url != "about:blank" { made.site = process_site(url) }
+    if arrival is .Some(a) { made.replaces = f.targets[a.from].id.clone(); made.kept = f.targets[a.from].kept.clone() }
+    if before is .Some(b) && f.targets[b].ctx == made.ctx { made.kept = f.targets[b].kept.clone() }
     if addon.id != "" {
         made.background = addon.background
         made.addon = addon.id.clone()
@@ -86,9 +90,9 @@ priv fn start_target(mut f:Front, ctx:str, url:str, opener:str, addon:AddonStart
         page.files = false
         extra = ",\"inspected\":${q(inspected)}"
     }
-    let stores: Vec<str> = []
-    f.contexts[c].storage.for_each { origin, items => stores.push("[${q(origin)},$items]") }
-    control(mut f, t, "{\"op\":\"open\"$extra,\"id\":\"$id\",\"context\":\"${f.contexts[c].id}\",\"url\":${q(url)},\"config\":${std.json.encode<CdpPageConfig>(page)},\"cookies\":${f.contexts[c].cookies},\"storage\":[${std.text.join(stores, ",")}],\"downloads\":${f.contexts[c].downloads},\"grants\":${f.contexts[c].grants}}")
+    if arrival is .Some(a) { extra = "$extra,\"first\":${a.first}" }
+    if f.cfg.page.isolate { extra = "$extra,\"site\":${q(f.targets[t].site)},\"session\":${session_for(f, t)}" }
+    control(mut f, t, "{\"op\":\"open\"$extra,\"id\":\"$id\",\"context\":\"${f.contexts[c].id}\",\"url\":${q(url)},\"config\":${std.json.encode<CdpPageConfig>(page)},\"cookies\":${cookies_for(f, c, t)},\"storage\":${stores_for(f, c, t)},\"downloads\":${f.contexts[c].downloads},\"grants\":${f.contexts[c].grants}}")
     if inspected == "" && !addon.background && !sole {
         f.tab_serial = f.tab_serial.wrapping_add(1)
         f.targets[t].desktop_window = ClientWindow { t:f.tab_serial,width:page.width,height:page.height }
@@ -202,6 +206,7 @@ priv fn page_control(mut f: Front, t: u64, body: [u8]) needs { std.sys.Host, std
             else { mcp_tool_reply(mut f,t,v) }
         }
         "info" => {
+            if !may_show(f, t, j_str(v, "url")) { stop_page(mut f, host_of(f, t)); page_crashed(mut f, t); return }
             f.targets[t].url = j_str(v, "url")
             f.targets[t].title = j_str(v, "title")
             inspector_update(mut f,t.to_u32())
@@ -209,28 +214,33 @@ priv fn page_control(mut f: Front, t: u64, body: [u8]) needs { std.sys.Host, std
             changed(mut f, t.to_u32(), .Page)
         }
         "cookies" => {
-            f.contexts[ctx].cookies = j_at(v, "list").encode()
+            take_cookies(mut f, ctx, t, j_at(v, "list"))
             if ctx == 0 { f.unsaved = true }
             share_cookies(mut f, ctx, .Some(t))
         }
         "database" => share_database(mut f, ctx, t, v)
         "storage" => {
             let origin = j_str(v, "origin")
+            if !owns_origin(f, t, origin) { return }
             f.contexts[ctx].storage.insert(origin.clone(), j_at(v, "items").encode())
             if ctx == 0 { f.unsaved = true }
             let msg = std.text.from_utf8_slice(body) ?? return
             let from = host_of(f, t)
-            for i in 0..f.targets.len() { if i != from && (f.targets[i].fd >= 0 || f.targets[i].waiting) && f.targets[i].ctx == f.contexts[ctx].id { to_page(mut f, i, FRAME_CTL, 0, msg) } }
+            for i in 0..f.targets.len() { if i != from && (f.targets[i].fd >= 0 || f.targets[i].waiting) && f.targets[i].ctx == f.contexts[ctx].id && owns_origin(f, i, origin) { to_page(mut f, i, FRAME_CTL, 0, msg) } }
         }
         "storage_change" => {
+            let origin = j_str(v, "origin")
+            if !owns_origin(f, t, origin) { return }
             let msg = std.text.from_utf8_slice(body) ?? return
             let from = host_of(f,t)
             for i in 0..f.targets.len() {
-                if i != from && (f.targets[i].fd >= 0 || f.targets[i].waiting) && f.targets[i].ctx == f.contexts[ctx].id {
+                if i != from && (f.targets[i].fd >= 0 || f.targets[i].waiting) && f.targets[i].ctx == f.contexts[ctx].id && owns_origin(f, i, origin) {
                     to_page(mut f,i,FRAME_CTL,0,msg)
                 }
             }
         }
+        "session" => keep_session(mut f, t, v)
+        "leave" => leave_site(mut f, t, v)
         "popup" => {
             let id = f.contexts[ctx].id.clone()
             let opener = if j_bool(v, "alone", false) { "" } else { f.targets[t].id.clone() }
@@ -355,6 +365,7 @@ priv fn client_message(mut f: Front, peer: u64, move body: Vec<u8>) needs { std.
                 CdpError { code, message } => { reply(mut f, peer, id, sid, .Err(CdpError { code, message })); return }
             }
         }
+        if method == "Page.navigate" && f.cfg.page.isolate { bind_site(mut f, t, j_str(j_at(std.json.decode_value_bytes(body, 512) ?? .Null, "params"), "url")) }
         f.sessions[s].asked.push(id)
         to_page(mut f, t, FRAME_CDP, s, body)
         return
@@ -503,7 +514,8 @@ priv fn front_command(mut f: Front, s: u32, method: str, params: std.json.Value)
             let win = parse_bounds(params,initial)?
             let home = f.peers[f.sessions[s].peer].home.clone()
             let separate = j_bool(params,"newWindow",false) || j_has(params,"width") || j_has(params,"height") || j_has(params,"windowState") || j_has(params,"left") || j_has(params,"top")
-            let t = open_target(mut f, id, j_str(params, "url"), "") ?? fail cdp_fail("could not start a page process")
+            let before = if j_str(params, "replaces") == "" { Option<u32>.None } else { find_target(f, j_str(params, "replaces")) }
+            let t = start_target(mut f, id, j_str(params, "url"), "", AddonStart {}, "", false, .None, before) ?? fail cdp_fail("could not start a page process")
             init_tab(mut f,t,home,win,separate,j_bool(params,"background",false))
             "{\"targetId\":\"${if j_bool(params, "forTab", false) { f.targets[t].tab } else { f.targets[t].id }}\"}"
         }

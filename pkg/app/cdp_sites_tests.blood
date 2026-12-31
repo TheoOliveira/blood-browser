@@ -1,0 +1,41 @@
+namespace app
+
+priv fn biscuit(move name: str, move domain: str, secure: bool = false, move partition: str = "") -> net.Cookie {
+    net.Cookie { name, value: "v", domain, path: "/", secure, partition }
+}
+
+test "a process holds the cookies of its site" {
+    assert cookie_in_site(biscuit("a", "www.example.com"), "https://example.com")
+    assert cookie_in_site(biscuit("a", ".example.com", true), "https://example.com")
+    assert !cookie_in_site(biscuit("a", "example.com", true), "http://example.com")
+    assert !cookie_in_site(biscuit("a", "notexample.com"), "https://example.com")
+    assert !cookie_in_site(biscuit("a", "example.com"), "-") && !cookie_in_site(biscuit("a", "example.com"), "")
+    // Partitioned, it belongs to the site it was set under.
+    assert cookie_in_site(biscuit("a", "widget.test", true, "https://example.com"), "https://example.com")
+    assert !cookie_in_site(biscuit("a", "widget.test", true, "https://example.com"), "https://widget.test")
+}
+
+test "a process changes no cookies but its own" {
+    let all: Vec<net.Cookie> = [biscuit("id", "bank.test"), biscuit("old", "example.com")]
+    let told: Vec<net.Cookie> = [biscuit("new", "example.com"), biscuit("id", "bank.test"), biscuit("more", "bank.test")]
+    let now = merge_cookies(move all, move told, "http://example.com")
+    assert [c.name.clone() for c in now] == ["id", "new"]
+    // Over plain HTTP it cannot put one in the way of a secure one, which it is not shown.
+    let safe: Vec<net.Cookie> = [biscuit("s", "example.com", true)]
+    let plain: Vec<net.Cookie> = [biscuit("s", "www.example.com"), biscuit("t", "example.com")]
+    let kept = merge_cookies(move safe, move plain, "http://example.com")
+    assert [c.name.clone() for c in kept] == ["s", "t"] && kept[0].secure
+}
+
+test "a page process speaks for its own session" {
+    assert honest(std.bytes.of_str("{\"method\":\"A\",\"sessionId\":\"S\"}"), "S")
+    assert !honest(std.bytes.of_str("{\"method\":\"A\",\"sessionId\":\"T\"}"), "S")
+    assert !honest(std.bytes.of_str("{\"method\":\"A\"}"), "S")
+    assert !honest(std.bytes.of_str("{\"a\":1}\0{\"method\":\"A\",\"sessionId\":\"S\"}"), "S")
+}
+
+test "sites have a scheme and a registrable name" {
+    assert process_site("https://a.b.example.co.uk/x") == "https://example.co.uk"
+    assert process_site("file:///x") == "-" && process_site("data:text/html,x") == "-"
+    assert sites_meet("http://example.com", "https://example.com") && !sites_meet("https://example.com", "https://example.org")
+}

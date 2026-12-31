@@ -1,0 +1,182 @@
+/// One process for each site. The engine keeps the cookies of a site from the pages of others by never showing two sites
+/// in one process (`--isolate-sites`), so a tab that goes to another site gets a new page. The old one stays behind
+/// until the new one has something to show: the address may turn out to be a file to download, or fail.
+namespace seiva
+
+@derive(Copy, Eq)
+pub enum Way { New, Back, Forward }
+
+/// Puts an empty page in tab `i`, to be given its target. What the tab was is kept behind it.
+priv fn App.turn(mut a: App, i: u64, way: Way) {
+    if a.tabs[i].casting { a.tell(i, .Nothing, "Page.stopScreencast", "{}") }
+    let old = std.mem.replace(mut a.tabs[i], Tab { id: 0, url: "" })
+    let id = old.id
+    // Late answers of the old page say nothing of the new one.
+    a.asks.retain { q => q.tab != id }
+    a.waiting.retain { w => w.tab != id }
+    a.drop_videos(id)
+    let next = Tab {
+        id, url: old.url.clone(), title: old.title.clone(), shelf: old.shelf, space: old.space, seen_ns: old.seen_ns, secret: old.secret, folder: old.folder
+        opened: old.opened.clone(), before: old.before.clone(), shot: old.shot, life: .Starting, loading: true
+        // The picture of the old one stays until there is another.
+        veil_ns: std.u64.MAX
+        older: old.older.clone(), newer: old.newer.clone()
+    }
+    old.shot = .None
+    old.casting = false
+    if old.arrived_at_all() {
+        // Its list of pages goes on where the one of the new page ends.
+        if old.trail.is_empty() { old.trail.push(old.stood_at()); old.trail_at = 0 }
+        let at = std.num.min(old.trail_at, old.trail.len())
+        match way {
+            .New => {
+                for k in 0..old.trail.len() { if k <= at { next.older.push(old.trail[k].clone()) } }
+                next.newer = []
+            }
+            .Back => {
+                let _ = next.older.pop() catch { std.NotFound {} => "" }
+                next.newer = [u.clone() for u in old.trail[at..old.trail.len()]]
+                for u in old.newer { next.newer.push(u.clone()) }
+            }
+            .Forward => {
+                let _ = next.newer.remove(0) catch { std.NotFound {} => "" }
+                for k in 0..old.trail.len() { if k <= at { next.older.push(old.trail[k].clone()) } }
+            }
+        }
+        if next.older.len() > 50 { let _ = next.older.remove(0) catch { std.NotFound {} => "" } }
+        next.behind.push(move old)
+    } else {
+        // It only led here: a redirect, or an address that failed.
+        next.behind = std.mem.replace(mut old.behind, [])
+        if !old.target.is_empty() { a.end_target(old.target) }
+        if way is .Back { let _ = next.older.pop() catch { std.NotFound {} => "" } }
+        if way is .Forward { let _ = next.newer.remove(0) catch { std.NotFound {} => "" } }
+    }
+    a.tabs[i] = move next
+}
+
+/// The address of its page, which is not in `url` while it goes elsewhere or shows an error.
+priv fn Tab.stood_at(t: Tab) -> str { if !t.beneath.is_empty() { t.beneath.clone() } else if !t.before.is_empty() { t.before.clone() } else { t.url.clone() } }
+
+/// Whether the page in it ever showed anything.
+priv fn Tab.arrived_at_all(t: Tab) -> bool { t.came || t.adopted && t.url != "about:blank" }
+
+pub fn App.end_target(mut a: App, target: str) { a.ask(.Nothing, 0, "", "Target.closeTarget", "{\"targetId\":\"$target\"}") }
+
+/// Asks for a page of its own for the address of tab `i`, in place of the one there.
+pub fn App.start_over(mut a: App, i: u64, way: Way) {
+    let had = a.tabs[i].target.clone()
+    let within = if a.tabs[i].secret { ",\"browserContextId\":\"${a.context}\"" } else { "" }
+    let id = a.tabs[i].id
+    let mark = a.asks.len()
+    a.ask(.Create, id, "", "Target.createTarget", "{\"url\":\"about:blank\",\"replaces\":\"$had\"$within}")
+    let create = a.asks.remove(mark) catch { std.NotFound {} => return }
+    a.turn(i, way)
+    a.asks.push(create)
+}
+
+/// The page `old` goes to another site, and the engine made `target` for it.
+pub fn App.led_on(mut a: App, old: str, target: str, site: str) {
+    let .Some(i) = a.tabs.find_index { t => !t.target.is_empty() && t.target == old } else { a.end_target(target); return }
+    a.turn(i, .New)
+    a.tabs[i].target = target.clone()
+    a.tabs[i].site = site.clone()
+    a.tabs[i].led = true
+    let id = a.tabs[i].id
+    a.ask(.Attach, id, "", "Target.attachToTarget", "{\"targetId\":\"$target\",\"flatten\":true}")
+}
+
+/// The new page has something to show. The one before can go.
+pub fn App.settle_in(mut a: App, i: u64) {
+    a.tabs[i].came = true
+    for old in std.mem.replace(mut a.tabs[i].behind, []) { a.end_target(old.target) }
+}
+
+/// Shows the page behind again. False when there is none. The new one stays while it brings a file.
+pub fn App.turn_back(mut a: App, i: u64) -> bool {
+    if a.tabs[i].came || a.tabs[i].behind.is_empty() { return false }
+    let now = std.mem.replace(mut a.tabs[i], Tab { id: 0, url: "" })
+    let id = now.id
+    a.asks.retain { q => q.tab != id }
+    let old = now.behind.pop() catch { std.NotFound {} => return false }
+    // The user may have moved the tab meanwhile.
+    old.shelf = now.shelf
+    old.space = now.space
+    old.folder = now.folder
+    old.seen_ns = now.seen_ns
+    old.shot = now.shot
+    let was = old.stood_at()
+    if was != old.url { old.url = was; old.title = "" }
+    old.before = ""
+    old.beneath = ""
+    old.error = ""
+    old.loading = false
+    old.veil_ns = 0
+    a.tabs[i] = move old
+    a.unsaved = true
+    a.shield(i)
+    a.tell(i, .History, "Page.getNavigationHistory", "{}")
+    if a.tabs[i].title.is_empty() { a.eval(i, .Title, "document.title") }
+    if !now.target.is_empty() {
+        a.carriers.push(Carrier { target: now.target.clone(), session: now.session.clone() })
+        // By the time it answers, a file it brings has been told of.
+        if now.session.is_empty() { a.end_carrier(now.target) } else { a.ask(.Carried, 0, now.session, "Runtime.evaluate", "{\"expression\":\"1\"}") }
+    }
+    true
+}
+
+pub struct Carrier { target: str, session: str }
+
+/// A page out of sight is done, unless it is bringing a file.
+pub fn App.end_carrier(mut a: App, target: str) {
+    if !(a.carriers.any { c => c.target == target }) || (a.fetching.any { d => d.from == target && d.state is .Running }) { return }
+    a.carriers.retain { c => c.target != target }
+    a.end_target(target)
+}
+
+pub fn App.can_go(a: App, i: u64, forward: bool) -> bool {
+    let t: view Tab = a.tabs[i]
+    if forward { t.forward is .Some(_) || t.beneath.is_empty() && !t.newer.is_empty() } else { t.back is .Some(_) || !t.beneath.is_empty() || !t.older.is_empty() }
+}
+
+/// Goes to a page of a site this tab showed before, or after, the one it shows.
+pub fn App.go_beyond(mut a: App, i: u64, forward: bool) {
+    let list: view Vec<str> = if forward { a.tabs[i].newer } else { a.tabs[i].older }
+    if list.is_empty() || !(a.tabs[i].life is .Live) { return }
+    let url = if forward { list[0].clone() } else { list[list.len() - 1].clone() }
+    let old = a.tabs[i].url.clone()
+    a.start_over(i, if forward { .Forward } else { .Back })
+    if !a.tabs[i].behind.is_empty() { a.tabs[i].behind[0].url = old.clone() }
+    a.tabs[i].before = old
+    a.tabs[i].url = url
+    a.tabs[i].title = ""
+    a.unsaved = true
+}
+
+/// Whether `url` is of `site`, as in `https://example.com`. The engine vouches for the site of a page, and the page
+/// itself, which may have been taken over, for no more than the rest of its address.
+pub fn of_site(site: str, url: str) -> bool {
+    if !(url.starts_with("http://") || url.starts_with("https://")) { return true }
+    let a = std.url.parse(site) catch { _ => return false }
+    let b = std.url.parse(url) catch { _ => return false }
+    a.scheme == b.scheme && (a.host == b.host || b.host.ends_with(".${a.host}"))
+}
+
+/// The session of the page that sent a message, which the engine makes sure comes last in it. "" for the engine's own.
+pub fn sender(m: [u8]) -> str {
+    let mark = std.bytes.of_str(",\"sessionId\":\"")
+    let end = m.len
+    if end < 2 || m[end - 1] != '}' || m[end - 2] != '"' { return "" }
+    let at = end - 2
+    while at > 0 && end - at < 80 && m[at - 1] != '"' { at -= 1 }
+    if at < mark.len() || !std.bytes.starts_with(m[at - mark.len()..end], mark) { return "" }
+    std.text.from_utf8_lossy(m[at..end - 2])
+}
+
+/// A page out of sight waits for a word on a request, which nobody has looked at. It can ask again if it comes back.
+pub fn App.refuse_behind(mut a: App, session: str, p: std.json.Value) {
+    let known = a.carriers.any { c => c.session == session } || a.tabs.any { t => t.behind.any { b => b.session == session } }
+    if session.is_empty() || !known { return }
+    let id = quoted(field(p, "requestId"))
+    a.ask(.Nothing, 0, session, "Fetch.failRequest", "{\"requestId\":$id,\"errorReason\":\"Aborted\"}")
+}

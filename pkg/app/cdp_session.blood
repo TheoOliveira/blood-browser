@@ -74,7 +74,7 @@ priv fn attach(mut f: Front, parent: u32, t: u32, kind: SessKind, wait: bool) ->
     let peer = f.sessions[parent].peer
     let was = attached(f, t, kind)
     let s = new_session(mut f, sid, kind, peer, t, parent)
-    let holding = wait && f.targets[t].fresh
+    let holding = (wait || kind is .Page && f.targets[t].replaces != "") && f.targets[t].fresh
     f.sessions[s].holding = holding
     if !was { changed(mut f, t, kind) }
     let info = target_info(f, t, kind)
@@ -116,6 +116,8 @@ priv fn maybe_run(mut f: Front, t: u32) needs { std.sys.Poll, Sys } {
     for s in f.sessions { if s.live && s.holding && s.target == t { return } }
     // A tab that was let go before anyone attached to its page: the page may still be held.
     for s in f.sessions { if s.live && s.auto && s.wait && s.kind is .Tab && s.target == t && !attached(f, t, .Page) { return } }
+    // What takes the place of another target has events its client must not miss.
+    if f.targets[t].replaces != "" && !attached(f, t, .Page) { return }
     f.targets[t].fresh = false
     control(mut f, t.to_u64(), "{\"op\":\"run\"}")
 }

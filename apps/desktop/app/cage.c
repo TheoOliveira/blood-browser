@@ -29,7 +29,7 @@ struct ruleset { uint64_t fs, net, scoped; };
 struct __attribute__((packed)) beneath { uint64_t access; int32_t fd; };
 struct to_port { uint64_t access, port; };
 
-// Each path ends in a line break. What is in it can be read and run; after a `+`, read and written.
+// Each path ends in a line break. What is in it can be read and run; after a `+`, read and written; after a `>`, only written.
 // Of the network, `port` is the one it may connect to, 0 for none, or ANY_PORT.
 #define ANY_PORT UINT32_MAX
 static int allow(char *paths, size_t len, uint32_t port) {
@@ -49,7 +49,7 @@ static int allow(char *paths, size_t len, uint32_t port) {
         char *end = memchr(paths + at, '\n', len - at);
         if (!end) break;
         *end = 0;
-        int writes = paths[at] == '+';
+        int blind = paths[at] == '>', writes = blind || paths[at] == '+';
         int fd = open(paths + at + writes, O_PATH | O_CLOEXEC);
         at = (size_t)(end - paths) + 1;
         if (fd < 0) continue; // Not every system has every one of them.
@@ -57,6 +57,7 @@ static int allow(char *paths, size_t len, uint32_t port) {
         struct beneath b = { writes ? FS_READ_FILE | FS_WRITE_FILE | FS_TRUNCATE : FS_EXECUTE | FS_READ_FILE, fd };
         int bad = fstat(fd, &st);
         if (!bad && S_ISDIR(st.st_mode)) b.access |= writes ? FS_READ_DIR | FS_CHANGE : FS_READ_DIR;
+        if (blind) b.access &= ~(uint64_t)(FS_READ_FILE | FS_READ_DIR);
         b.access &= r.fs;
         if (!bad) bad = (int)syscall(LL_ADD, rules, 1, &b, 0);
         close(fd);
@@ -170,7 +171,17 @@ int32_t seiva_cage_engine(uint8_t *paths, size_t len) {
     int open = allow((char *)paths, len, ANY_PORT) != 0;
     return filter_engine() ? -1 : open;
 }
+
+// For a process of one page, within that of the engine: no other page's process, and not the engine's files.
+int32_t seiva_cage_page(uint8_t *paths, size_t len) {
+#ifdef __NR_close_range
+    // The engine's own line to the window. The page has another, its input.
+    syscall(__NR_close_range, 3u, ~0u, 0u);
+#endif
+    return seiva_cage_engine(paths, len);
+}
 #else
+int32_t seiva_cage_page(uint8_t *paths, size_t len) { (void)paths; (void)len; return -1; }
 int32_t seiva_cage_engine(uint8_t *paths, size_t len) { (void)paths; (void)len; return -1; }
 int32_t seiva_cage(uint8_t *paths, size_t len, uint32_t port) { (void)paths; (void)len; (void)port; return -1; }
 #endif

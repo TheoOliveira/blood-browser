@@ -271,8 +271,8 @@ priv fn sidebar(a: App, mut v: ui.View<Msg>) {
         v.row("tools", ui.Box { gap: 2.0, align: .Center }) { mut v =>
             tool(mut v, "panel", .Panel, true, .Do { act: .Sidebar })
             v.space()
-            tool(mut v, "back", .Left, match cur { .Some(i) => a.tabs[i].back is .Some(_) || !a.tabs[i].beneath.is_empty(), .None => false }, .Do { act: .Back })
-            tool(mut v, "forward", .Right, match cur { .Some(i) => a.tabs[i].forward is .Some(_), .None => false }, .Do { act: .Forward })
+            tool(mut v, "back", .Left, match cur { .Some(i) => a.can_go(i, false), .None => false }, .Do { act: .Back })
+            tool(mut v, "forward", .Right, match cur { .Some(i) => a.can_go(i, true), .None => false }, .Do { act: .Forward })
             if loading { tool(mut v, "stop", .Cross, true, .Do { act: .Stop }) }
             else { tool(mut v, "reload", .Reload, cur is .Some(_) && !a.in_terminal(), .Do { act: .Reload }) }
         }

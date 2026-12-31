@@ -70,6 +70,33 @@ has no effect with it.
 `width` and `height` of the box. Up to 32 KB the pixels are in `data`. Larger ones are in the file `raw.file` of that
 folder, and the client deletes it after reading. Keep the folder private, and in memory: `/dev/shm` on Linux.
 
+### One site per process
+
+By default every page process holds the cookies and storage of its whole context, because the network code runs in it. A
+page that takes its process over then has them all. With `--isolate-sites` a process serves one site (scheme and
+registrable name) and is given the cookies, `localStorage`, `sessionStorage` and databases of that site only. The front
+process decides, and believes a page process about no other site. `targetInfo` gains `site`.
+
+A tab that goes to another site needs another target, which the client puts in the place of the old one:
+
+- `Page.navigate` to another site asks for nothing and answers `errorText: "net::ERR_ABORTED"` and `otherSite: true`. Make the target with
+  `replaces` in `Target.createTarget`, the id of the old one, and navigate there. `sessionStorage` comes along.
+- A link, a form, a script or a redirect makes the target itself. `Target.targetCreated` has `replaces`. It waits, with the
+  request, for `Runtime.runIfWaitingForDebugger`.
+- Close the old target when the new one navigates. It may never do so: the address can be a download.
+
+What a client and its user notice:
+
+- Frames of other sites get no stored cookies, and what they store ends with the process.
+- A popup whose opener can still call it stays in the opener's process, without the stored cookies of its own site. Its `targetInfo` has
+  `guest: true`, and the address it reports is only the word of that process. Other popups get a process of their own.
+- History, `history.back()` and `history.state` stop at the edge of a site. The client keeps the list across targets.
+
+This alone does not stop a page process from reading the files or the memory of others. `--page-wrapper=PROGRAM`, which only the
+program that starts the browser can give, starts each as `PROGRAM --cage-page BROWSER ARGUMENT`, and `PROGRAM` is to give up its rights
+and become the browser. `apps/desktop/app/cage.c` does so on Linux. `node tests/cdp/isolate-sites.mjs BIN` tests the flag, and looks for cookies of two sites in the
+memory of each process.
+
 ## Files
 
 All in `pkg/app` unless a path is given.
@@ -81,6 +108,7 @@ All in `pkg/app` unless a path is given.
 | `cdp_session` | Attach, auto-attach, filters, holding new targets |
 | `cdp_target` | Targets, contexts, `Browser`, `Target` |
 | `cdp_storage`, `cdp_cookies` | What a context's pages share |
+| `cdp_sites` | `--isolate-sites` |
 | `cdp_pool`, `cdp_cycle` | Worker handoff, lifetime and teardown |
 | `cdp_page` | The page process: its loop and `settle` |
 | `cdp_nav` | Navigation, history, load states |

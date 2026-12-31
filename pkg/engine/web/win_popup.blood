@@ -53,6 +53,12 @@ priv fn know_main(mut h: Host) {
     h.tops.push(Top { context: 0, doc: 0, name: window_name(h, 0) })
 }
 
+/// Whether the window is a popup whose opener is still there: the two may be talking.
+pub fn Host.answers_opener(h: Host, context: u32) -> bool {
+    let i = top_index(h, context) ?? return false
+    h.tops[i].popup && h.tops[i].opener != NO_SLOT && h.window_doc(h.tops[i].opener) != NO_SLOT
+}
+
 /// A new window that shows a blank document of whoever opens it. Gives its context.
 priv fn open_top(mut h: Host, opener: bool, name: str, size: base.Size) -> u32 {
     know_main(mut h)

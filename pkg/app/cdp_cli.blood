@@ -80,6 +80,9 @@ priv fn cdp_config(args: [str], secret: str) -> CdpConfig fails { ApiError } {
             "--shared" => c.private_clients = false
             "--allow-private-networks" => private_networks = .Some(true)
             "--process-per-page" => c.process_per_page = true
+            "--isolate-sites" => c.page.isolate = true
+            // Only whoever starts the browser may name a program.
+            "--page-wrapper" => if !serve { c.page_wrapper = value }
             "--disable-back-forward-cache" => c.page.history_cache = false
             "--enable-back-forward-cache" => c.page.history_cache = true
             "--site-per-process" => c.page.frame_targets = true
@@ -127,6 +130,8 @@ priv fn cdp_config(args: [str], secret: str) -> CdpConfig fails { ApiError } {
     // Whoever needs a token may be on another machine, and has no business in the files of this one.
     c.addons = !serve && automation && !extensions_disabled && local && c.token == "" && (c.pipe || c.port == 0)
     c.page.files = c.token == "" || files
+    // A process that has shown one site is never lent to another.
+    if c.page.isolate || c.page_wrapper != "" { c.process_per_page = true }
     c.page.private_networks = c.token == "" || private_networks == .Some(true)
     c
 }

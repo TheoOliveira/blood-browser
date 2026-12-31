@@ -11,7 +11,14 @@ shift 2
 work=$(mktemp -d)
 number=$((RANDOM % 400 + 100))
 pids=()
-trap 'kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$work"' EXIT
+# O motor sai logo depois da janela, e até lá ainda pode gravar no perfil.
+clean() {
+    kill "${pids[@]}" 2>/dev/null || true
+    wait 2>/dev/null || true
+    for _ in {1..20}; do rm -rf "$work" 2>/dev/null && return; sleep 0.25; done
+    echo "sobrou $work" >&2
+}
+trap clean EXIT
 export SEIVA_DATA=$work/dados
 if test "$(uname -s)" = Darwin; then
     # Aqui a tela é maior que a janela.

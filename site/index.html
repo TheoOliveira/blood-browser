@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Seiva, o navegador que corre leve</title>
+<meta name="description" content="Navegador de código aberto com barra lateral, espaços, tela dividida e terminal. Escrito do zero em Blood, sem Chromium, sem Electron, sem webview.">
+<meta name="theme-color" content="#d90d2b">
+<meta property="og:title" content="Seiva, o navegador que corre leve">
+<meta property="og:description" content="Navegador de código aberto, escrito do zero em Blood. Sem Chromium, sem Electron, sem webview.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="pt_BR">
+<meta property="og:image" content="https://seiva-navegador.pages.dev/img/cartao.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/seiva.svg" type="image/svg+xml">
+<link rel="preload" href="fontes/bagel.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<a class="pular" href="#conteudo">Ir para o conteúdo</a>
+
+<header class="topo" id="topo">
+  <canvas id="liquido" aria-hidden="true"></canvas>
+  <svg class="calda" aria-hidden="true" viewBox="0 0 1440 190" preserveAspectRatio="none"><path d="M0 0H1440V92C1390 92 1385 150 1362 150S1335 88 1290 88H880C850 88 850 128 828 128S806 86 770 86H330C292 86 300 176 272 176S246 90 200 90 150 116 128 116 104 88 70 88H0Z"/></svg>
+  <nav aria-label="Principal">
+    <a class="marca" href="#topo">Seiva</a>
+    <a href="#folhas">O que ele faz</a>
+    <a href="#peso">Quanto pesa</a>
+    <a href="#podas">O que falta</a>
+    <a class="codigo" href="https://github.com/TheoOliveira/blood-browser">Código</a>
+  </nav>
+  <div class="abre">
+    <div class="fala">
+      <h1>O navegador que corre leve.</h1>
+      <p>Barra lateral, espaços e tela dividida em uma janela escrita do zero. Sem Chromium, sem Electron, sem webview.</p>
+      <div class="acoes">
+        <a class="botao" data-baixar href="#plantar">Baixar o Seiva</a>
+        <a class="liso" href="#ver">Ver funcionando</a>
+      </div>
+      <p class="nota">Versão <span data-versao>0.1.0</span> para Linux. No macOS, experimental. Código aberto, licença MIT.</p>
+    </div>
+    <div class="gota" id="gota"><img src="img/seiva.svg" alt="" width="432" height="432"></div>
+  </div>
+</header>
+
+<main id="conteudo">
+<section class="poca" id="ver">
+  <svg class="onda" aria-hidden="true" viewBox="0 0 1440 120" preserveAspectRatio="none"><path d="M0 120V62C120 20 260 18 400 52S640 100 780 70 1010 8 1160 30s210 50 280 36V120Z"/></svg>
+  <figure class="filme">
+    <video id="filme" muted loop playsinline preload="none" poster="img/poster.webp" width="1280" height="820" aria-label="Gravação do Seiva: abrir um site pela barra de comando, dividir a tela, buscar na página, trocar de espaço, esconder a barra lateral e abrir uma aba privada"><source src="seiva.mp4" type="video/mp4"></video>
+    <button id="toca" type="button">Ver o vídeo</button>
+    <figcaption>O programa de verdade, gravado da tela.</figcaption>
+  </figure>
+</section>
+
+<section class="folhas" id="folhas">
+  <svg id="veio" aria-hidden="true"><path class="leito"/><path class="corre"/><g id="pingo"><path d="M0-26C5-14 15-3 15 8A15 15 0 0 1-15 8C-15-3-5-14 0-26Z"/><path class="luz" d="M-8 4a9 9 0 0 0 1 9"/></g></svg>
+  <h2>Uma janela que acompanha o seu jeito de navegar</h2>
+
+  <article>
+    <div><h3>Uma barra para tudo</h3>
+    <p>A mesma barra abre endereços, busca na web, acha uma aba já aberta e lembra por onde você passou. Comece com <kbd>&gt;</kbd> e ela lista os comandos.</p>
+    <p class="tecla"><kbd>Ctrl</kbd><kbd>T</kbd></p></div>
+    <img src="img/barra.webp" width="860" height="640" loading="lazy" alt="A barra de comando do Seiva listando os comandos">
+  </article>
+  <article>
+    <div><h3>Cada vida no seu espaço</h3>
+    <p>Trabalho de um lado, estudos do outro. Cada espaço tem nome, cor e abas próprias. Os favoritos ficam no alto e valem em todos.</p>
+    <p class="tecla"><kbd>Alt</kbd><kbd>1</kbd> a <kbd>9</kbd></p></div>
+    <img src="img/espacos.webp" width="1224" height="660" loading="lazy" alt="Dois espaços do Seiva, um azul para estudos e um âmbar para ideias">
+  </article>
+  <article>
+    <div><h3>Duas páginas, uma janela</h3>
+    <p>Ponha outra página ao lado da atual para comparar, copiar ou consultar. Quer só a página? <kbd>Ctrl</kbd> <kbd>S</kbd> e a barra lateral some.</p>
+    <p class="tecla"><kbd>Ctrl</kbd><kbd>\</kbd></p></div>
+    <img src="img/dividida.webp" width="1280" height="820" loading="lazy" alt="Duas páginas lado a lado na mesma janela">
+  </article>
+  <article>
+    <div><h3>Um terminal é uma aba</h3>
+    <p>O seu shell, ao lado da página em que você trabalha. Fixe-o no espaço e ele volta na mesma pasta. Só você abre um terminal: nenhuma página consegue abrir, ler ou escrever em um.</p>
+    <p class="tecla"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Enter</kbd></p></div>
+    <img src="img/terminal.webp" width="1280" height="820" loading="lazy" alt="Uma página e, ao lado dela, o terminal que a serve">
+  </article>
+  <article>
+    <div><h3>Buscar sem brigar com o acento</h3>
+    <p>Digite “arvore” e ele acha “árvore”. O zoom fica guardado por site: a letra que você aumentou hoje continua grande amanhã.</p>
+    <p class="tecla"><kbd>Ctrl</kbd><kbd>F</kbd></p></div>
+    <img src="img/busca.webp" width="1040" height="640" loading="lazy" alt="Busca por arvore encontrando a palavra árvore na página">
+  </article>
+
+  <ul class="mais">
+    <li><b>Abas que dormem.</b> Escondida e intocada por 30 minutos, a página é descarregada.</li>
+    <li><b>Abas privadas.</b> O perfil delas some quando a última fecha.</li>
+    <li><b>Menos anúncios.</b> Bloqueio com as listas EasyList e EasyPrivacy.</li>
+    <li><b>Senhas no cofre do sistema.</b> No GNOME Keyring ou no KWallet.</li>
+    <li><b>Permissões por site.</b> Localização e notificações só com o seu sim.</li>
+    <li><b>Mudança fácil.</b> Traz favoritos, histórico e senhas de outros navegadores.</li>
+  </ul>
+</section>
+
+<section class="peso" id="peso">
+  <div class="numero"><h2>Parado, ele não gasta processador</h2><p class="zero">0%</p></div>
+  <div class="barras">
+    <h3>O que vai para o seu disco</h3>
+    <dl>
+      <div style="--v:5"><dt>A janela</dt><dd>menos de 5 MB</dd></div>
+      <div style="--v:27"><dt>O motor, que desenha as páginas</dt><dd>27 MB</dd></div>
+      <div style="--v:10"><dt>A biblioteca gráfica</dt><dd>10 MB</dd></div>
+    </dl>
+    <p>Cada site aberto usa de 50 a 115 MB de memória, e a janela, por volta de 180 MB.</p>
+    <p class="nota">Medido em Linux, com placa de vídeo emulada por software. Com uma placa de verdade ainda não foi medido.</p>
+  </div>
+</section>
+
+<section class="podas" id="podas">
+  <h2>Melhor saber antes de instalar</h2>
+  <p class="intro">O Seiva é jovem. Isto é o que ele ainda não faz bem.</p>
+  <ul>
+    <li class="forte"><b>Não use para banco</b> nem em páginas em que você não confia. O motor e a criptografia dele nunca passaram por uma auditoria de segurança.</li>
+    <li><b>Vídeo é experimental</b> e precisa do <code>ffmpeg</code>.</li>
+    <li><b>Aplicativos web pesados ficam lentos,</b> e alguns sites aparecem errados.</li>
+    <li><b>Sites que verificam robôs</b> podem barrar o Seiva.</li>
+    <li><b>Não há extensões.</b></li>
+    <li><b>Só foi testado em Linux com X11.</b> Não há pacote para Windows.</li>
+  </ul>
+  <a class="liso" href="https://github.com/TheoOliveira/blood-browser/blob/main/ROADMAP.md">Ver o que vem pela frente</a>
+</section>
+
+<section class="plantar" id="plantar">
+  <svg class="onda" aria-hidden="true" viewBox="0 0 1440 120" preserveAspectRatio="none"><path d="M0 120V40C150 80 270 96 420 70S700 6 860 26s240 74 370 62 160-40 210-46V120Z"/></svg>
+  <h2>Plante no seu computador</h2>
+  <p class="intro">O motor já vai dentro do pacote.</p>
+  <div class="pacotes">
+    <div><h3>Linux</h3>
+      <p>Um arquivo só: dê permissão com <code>chmod +x</code> e abra. Pede driver Vulkan e um sistema do Ubuntu 22.04 ou do Debian 12 para cá.</p>
+      <a class="botao" data-pacote="x86_64.AppImage" href="https://github.com/TheoOliveira/blood-browser/releases/download/v0.1.0/Seiva-0.1.0-x86_64.AppImage">AppImage x86-64</a>
+      <a class="botao" data-pacote="aarch64.AppImage" href="https://github.com/TheoOliveira/blood-browser/releases/download/v0.1.0/Seiva-0.1.0-aarch64.AppImage">AppImage ARM</a>
+    </div>
+    <div><h3>macOS, experimental</h3>
+      <p>Para macOS 15 ou mais novo, com Apple Silicon. O sistema barra a primeira abertura: libere em Ajustes do Sistema, Privacidade e Segurança.</p>
+      <a class="botao" data-pacote="macos-arm64.dmg" href="https://github.com/TheoOliveira/blood-browser/releases/download/v0.1.0/Seiva-0.1.0-macos-arm64.dmg">Imagem .dmg</a>
+    </div>
+  </div>
+  <p class="outros"><a href="https://github.com/TheoOliveira/blood-browser/releases">Outros pacotes e somas de verificação</a> <a href="https://github.com/TheoOliveira/blood-browser#compilar">Compilar do código</a></p>
+</section>
+</main>
+
+<footer>
+  <p class="nome" aria-hidden="true">Seiva</p>
+  <div>
+    <p>Seiva é o que corre dentro das plantas. É também o sangue delas, e este navegador é escrito em <a href="https://blood-lang.org">Blood</a>.</p>
+    <p>É um fork independente do <a href="https://github.com/context-dot-dev/blood-browser">Blood Browser</a>, criado pela Context.dev e colaboradores. O motor que desenha cada página é trabalho deles. Não há vínculo entre os projetos. A ideia da barra lateral com espaços vem do <a href="https://arc.net">Arc</a>, também sem vínculo.</p>
+    <p>Projeto pessoal, gratuito e de código aberto, com <a href="https://github.com/TheoOliveira/blood-browser/blob/main/LICENSE">licença MIT</a>. <a href="https://github.com/TheoOliveira/blood-browser/issues">Relatar um problema</a></p>
+  </div>
+</footer>
+<script src="seiva.js"></script>
+</body>
+</html>

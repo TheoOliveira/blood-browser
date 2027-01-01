@@ -11,6 +11,7 @@
 </p>
 
 <p align="center">
+  <a href="https://seiva-navegador.pages.dev">Site</a> ·
   <a href="#plantar">Instalar</a> ·
   <a href="#folhas">O que ele faz</a> ·
   <a href="#atalhos">Atalhos</a> ·
